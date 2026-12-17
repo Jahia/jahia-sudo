@@ -329,9 +329,9 @@ and removes the header that the client sent.
   name.
 - When Jahia refuses the access to the system tools during an elevation, the target account stays
   on the server thread after the request. Jahia does the same with the real user when there is no
-  elevation. While the module is switched on, it clears this identity before each access check of
-  the system tools. A later access check therefore cannot use it. The session filter of Jahia
-  clears it for every other request.
+  elevation. While the module is switched on, the module clears this identity before each access
+  check of the system tools. A later access check therefore cannot use the identity of an earlier
+  request. The session filter of Jahia clears the identity for every other request.
 
 ## Security properties
 
