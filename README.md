@@ -24,6 +24,7 @@ The version is `1.0.0-SNAPSHOT`. The module has unit tests only, and nobody ran 
 yet. Do not install it on a production server before these steps are done:
 
 - a test on a Jahia 8.2 server, on one node and in a cluster,
+- for the `totp` proof, a release of the MFA modules that provides the service `MfaStepUpVerifier`,
 - a SonarQube analysis with a Quality Gate that passes,
 - a security audit,
 - the signature of the module,
@@ -160,6 +161,11 @@ modules gives the reason.
 
 The MFA modules record the date of an enrollment in the same version that provides
 `MfaStepUpVerifier`. An authenticator that has no date counts as old enough.
+
+The value `0` keeps the first condition only. Some users can open a new HTTP session without
+their password, for example with a remember-me cookie, a token or single sign-on. A person who
+holds such a means passes the first condition. Keep a value above `0` where users have such a
+means.
 
 The two conditions delay the misuse of an HTTP session. An authenticator that another person
 enrolled earlier still passes them, so the `totp` proof is weaker than the `password` proof. Use
@@ -325,8 +331,11 @@ and removes the header that the client sent.
 - A user who holds the Jahia permission `setUsersPassword` can set a password without the current
   password. Such a user can set the password of a user that a rule names, sign in as that user,
   and then start an elevation. For a user who holds this permission, the `password` proof also
-  proves no more than the HTTP session. Give this permission only to users that a rule could also
-  name.
+  proves no more than the HTTP session. This permission therefore gives access to each target
+  account of each rule. By default, only the root account holds it.
+- A site can offer a way to set a new password without the current password, for example a link
+  that Jahia sends by email. A person who holds the HTTP session of a user can sometimes use this
+  way. The `password` proof then proves no more than the HTTP session for this user.
 - When Jahia refuses the access to the system tools during an elevation, the target account stays
   on the server thread after the request. Jahia does the same with the real user when there is no
   elevation. While the module is switched on, the module clears this identity before each access
