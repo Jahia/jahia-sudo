@@ -145,7 +145,7 @@
                             graphql.schema;version="[21.5,22)",
                             org.jahia.modules.graphql.provider.dxm;version="[3.4,4)",
                             org.jahia.modules.graphql.provider.dxm.util;version="[3.4,4)",
-                            org.jahia.modules.upa.mfa.extensions;resolution:=optional;version="[0.4,99)",
+                            org.jahia.modules.upa.mfa.extensions;resolution:=optional;version="[0.4.2,99)",
                             org.apache.commons.codec.binary;version="[1.15,2)",
                             *
                         </Import-Package>

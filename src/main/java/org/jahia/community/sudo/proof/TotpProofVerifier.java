@@ -62,7 +62,9 @@ public class TotpProofVerifier implements ProofVerifier {
         }
         try {
             return stepUpVerifier.verifyAndConsume(name, value, enrolledBefore);
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | LinkageError e) {
+            // A linkage error: the MFA bundle was removed, or it has another version of the
+            // interface. The import of its package is optional, so this can happen at any time.
             LOGGER.warn("The one-time code of the user could not be checked: treated as wrong", e);
             return false;
         }

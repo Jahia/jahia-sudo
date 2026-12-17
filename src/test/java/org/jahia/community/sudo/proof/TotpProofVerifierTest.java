@@ -115,6 +115,19 @@ public class TotpProofVerifierTest {
     }
 
     @Test
+    public void anMfaModuleThatDoesNotFitCountsAsARefusal() {
+        // The import of the MFA package is optional and dynamic: a bundle that was removed, or one
+        // with another version of the interface, fails with a linkage error, not with an exception.
+        when(stepUp.verifyAndConsume("alice", "123456", ENROLLED_BEFORE)).thenThrow(new AbstractMethodError("old MFA"));
+        assertFalse(verifier.verify(alice, "123456", ENROLLED_BEFORE));
+
+        org.mockito.Mockito.reset(stepUp);
+        when(stepUp.verifyAndConsume("alice", "123456", ENROLLED_BEFORE))
+                .thenThrow(new NoClassDefFoundError("org/jahia/modules/upa/mfa/extensions/MfaStepUpVerifier"));
+        assertFalse(verifier.verify(alice, "123456", ENROLLED_BEFORE));
+    }
+
+    @Test
     public void aFailureOfTheMfaModuleCountsAsARefusal() {
         when(stepUp.verifyAndConsume("alice", "123456", ENROLLED_BEFORE)).thenThrow(new IllegalStateException("boom"));
 
