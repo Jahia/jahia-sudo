@@ -1,0 +1,300 @@
+# Sudo for Jahia
+
+Sudo for Jahia is a Jahia module that lets a signed-in user act as another account for a limited
+time. The user must first prove their identity again.
+
+With this module, you can do these things:
+
+- Give administration rights to named users or groups, and keep the password of the root account
+  secret.
+- Limit each use of those rights to a fixed time, which is 15 minutes by default.
+- Record each elevation and each elevated request in an audit log, with the name of the real user.
+- Refuse the direct login of the root account, so that a user reaches root through an elevation
+  only.
+
+Build the module with Java 11:
+
+```bash
+JAVA_HOME=/path/to/jdk-11 mvn clean install
+```
+
+## Status
+
+The version is `1.0.0-SNAPSHOT`. The module has unit tests only, and nobody ran it on a Jahia server
+yet. Do not install it on a production server before these steps are done:
+
+- a test on a Jahia 8.2 server, on one node and in a cluster,
+- a SonarQube analysis with a Quality Gate that passes,
+- a security audit,
+- the signature of the module,
+- a release version.
+
+## Requirements
+
+- Jahia 8.2.3.0 or later.
+- The module `graphql-dxm-provider`.
+- For the `totp` proof only: the MFA modules `mfa-factors-extensions` and `mfa-factors-totp`, in a
+  version that provides the service `MfaStepUpVerifier`.
+
+## Terms
+
+- **Elevation**: the time during which the requests of an HTTP session run as another account.
+- **Real user**: the user that signed in.
+- **Target account**: the account that the real user acts as during an elevation.
+- **Proof**: what the real user gives to prove their identity again.
+- **Rule**: one entry of the configuration that names who may act as which target account.
+
+## How an elevation works
+
+1. A user signs in to Jahia as usual.
+2. The user calls the GraphQL mutation `sudo.elevate` and gives a proof.
+3. The module looks for a rule that lets this user act as the target account with this type of proof.
+4. The module checks the proof. The proof is always about the real user, never about the target
+   account.
+5. The module stores the elevation in the HTTP session of the user.
+6. During the elevation, each request of this HTTP session runs as the target account.
+7. The elevation ends at its time limit. Activity does not extend it.
+
+An elevation also ends in each of these cases:
+
+- The user calls the GraphQL mutation `sudo.drop`.
+- The user signs out, or the HTTP session ends.
+- An operator changes the configuration of the module.
+- An operator runs the Karaf command `sudo:revoke-all`.
+- The module restarts.
+- The real user does not match the rule any more, for example after a removal from a group.
+- The account of the real user or the target account is locked or deleted.
+
+The module writes nothing in the JCR for an elevation. The elevation is one attribute of the HTTP
+session, and the HTTP session always holds the real user. A servlet filter changes the identity of
+each request after the session filter of the Jahia core. The same servlet filter restores the real
+user at the end of the request.
+
+## Configuration
+
+The configuration file is `karaf/etc/org.jahia.community.sudo.cfg`. Jahia applies a change of this
+file at once, with no restart, and the change ends every elevation.
+
+| Key | Default | Meaning |
+| -- | -- | -- |
+| `enabled` | `true` | The value `false` switches the module off. Users stay signed in as themselves. |
+| `elevation.durationSeconds` | `900` | An elevation lasts this number of seconds, from 30 to 3600. |
+| `elevation.maxAttempts` | `3` | A user may give this number of wrong proofs in one window, from 1 to 10. |
+| `elevation.attemptWindowSeconds` | `600` | The window lasts this number of seconds, from 60 to 86400. |
+| `rule.<id>.users` | none | The rule names these users, separated by commas. |
+| `rule.<id>.groups` | none | The rule names the members of these groups, separated by commas. |
+| `rule.<id>.target` | `root` | The rule gives access to this target account. |
+| `rule.<id>.proofs` | `password` | The rule accepts these types of proof, separated by commas. |
+| `rootLogin` | `allow` | The value `deny` refuses the direct login of the root account. |
+| `rootLogin.allowedIps` | none | Root may still sign in directly from these addresses when `rootLogin` is `deny`. |
+| `rootLogin.trustForwardedFor` | `false` | The value `true` takes the address of the client from the `X-Forwarded-For` header. |
+
+A value that the module cannot use never gives more access. A number that is out of range becomes
+its default, and a rule that is not valid is left out. The module writes one warning in the log for
+each such value, and the Karaf command `sudo:status` shows the same warnings.
+
+After the limit of wrong proofs, the module refuses each elevation of this user until the window
+ends. The module never locks an account.
+
+### Rules
+
+Without a rule, nobody can start an elevation.
+
+- `<id>` is a name that you choose. It holds letters, digits, `-` and `_`.
+- In `users`, a name such as `alice` means the global user of that name. A JCR path such as
+  `/sites/acme/users/bob` means the user at that path.
+- In `groups`, `sudoers` means a global group, and `editors:acme` means the group `editors` of the
+  site `acme`.
+- The module ignores the groups `guest`, `users` and `site-users`, because these groups hold every
+  user.
+
+The members of the global group `sudoers` may act as root with their own password:
+
+```properties
+rule.admins.groups = sudoers
+```
+
+The user `alice` may act as the account `deployer` with a one-time code:
+
+```properties
+rule.deploy.users = alice
+rule.deploy.target = deployer
+rule.deploy.proofs = totp
+```
+
+## Proofs
+
+| Proof | What the user gives | Limits |
+| -- | -- | -- |
+| `password` | The user gives their own Jahia password. | A user that has no password in Jahia cannot use this proof. |
+| `totp` | The user gives a 6-digit code from their authenticator application. | The user must be a global user with a TOTP factor in the MFA modules. |
+
+The `password` proof writes nothing in the JCR.
+
+The `totp` proof needs the MFA modules. The MFA modules check the code and record it as used, so
+each accepted code costs one write in the JCR. The MFA modules also count the wrong codes in the
+JCR. This count allows 5 wrong codes in 10 minutes for each user, and the TOTP management operations
+of the MFA modules use the same count. The `totp` proof refuses a backup code.
+
+## GraphQL API
+
+The API is under the field `sudo` of the query type and of the mutation type. The module has no user
+interface.
+
+Read the elevation of the current session:
+
+```graphql
+query {
+  sudo {
+    status { elevated realUser targetUser expiresAt remainingSeconds }
+  }
+}
+```
+
+Start an elevation. Send the proof in a GraphQL variable, because a server can record the text of a
+query in a log:
+
+```graphql
+mutation Elevate($value: String!) {
+  sudo {
+    elevate(value: $value, proof: "password", target: "root") {
+      success
+      error
+      status { elevated targetUser expiresAt remainingSeconds }
+    }
+  }
+}
+```
+
+The arguments `proof` and `target` are optional. Their defaults are `password` and `root`.
+
+End the elevation:
+
+```graphql
+mutation {
+  sudo {
+    drop { success }
+  }
+}
+```
+
+When `success` is `false`, the field `error` holds one of these values:
+
+| Error | Meaning |
+| -- | -- |
+| `DISABLED` | The module is switched off. |
+| `NOT_SESSION_AUTHENTICATED` | The request is anonymous, or it did not sign in through an HTTP session. |
+| `ALREADY_ROOT` | The real user is the root account. |
+| `NOT_ALLOWED` | No rule lets this user act as this target account with this type of proof. |
+| `PROOF_UNAVAILABLE` | The server cannot check this type of proof, for example `totp` without the MFA modules. |
+| `PROOF_FAILED` | The proof is wrong. |
+| `THROTTLED` | The user gave too many wrong proofs in the window. |
+| `TARGET_UNAVAILABLE` | The target account does not exist or is locked. |
+
+The module looks for a rule before it checks a proof. A user that no rule names always gets
+`NOT_ALLOWED`, and the module never checks a proof for such a user.
+
+## Karaf commands
+
+| Command | Effect |
+| -- | -- |
+| `sudo:status` | The command shows the settings, the rules and the configuration warnings of the node. |
+| `sudo:revoke-all` | The command ends every elevation that the node granted. |
+
+Both commands need the role `admin` of the Karaf console.
+
+## Audit log
+
+The module writes its audit events with the logger `org.jahia.community.sudo.audit`. Send this
+logger to a file of its own in `log4j2.xml` to keep the events apart from the server log.
+
+| Event | Level | When the module writes it |
+| -- | -- | -- |
+| `GRANTED` | INFO | An elevation starts. The event names the real user, the target account, the rule and the type of proof. |
+| `REFUSED` | WARN | The module refuses an elevation. The event gives the reason. |
+| `REQUEST` | INFO | A request runs as the target account. The event names the real user, the method and the URI. |
+| `ACCESS_CHECK` | INFO | The access check of the system tools runs as the target account. |
+| `ENDED` | INFO | An elevation ends before the user asks for it. The event gives the reason. |
+| `DROPPED` | INFO | The user ends the elevation. |
+| `REVOKED_ALL` | WARN | An operator runs `sudo:revoke-all`. |
+| `ROOT_LOGIN_REFUSED` | WARN | The module refuses root, because the direct login of root is denied. |
+| `SESSION_INVALIDATED` | ERROR | The module ends an HTTP session that holds the target account of its own elevation. |
+
+During an elevated request, each line of the server log can also show the real user. The module
+sets the logging context key `sudo` to a value such as `alice as root`. Add `%X{sudo}` to the
+pattern of an appender to print it.
+
+The JCR records the target account as the author of a change made during an elevation. Use the
+`REQUEST` events to find the real user.
+
+## Direct login of the root account
+
+By default, the root account can sign in directly. The value `rootLogin = deny` refuses root however
+a request signs in:
+
+- the login form,
+- a Basic `Authorization` header,
+- a token, a cookie or single sign-on,
+- an HTTP session that root opened before the change.
+
+The root account stays the default target account of an elevation, so the users that a rule names
+still reach root. Programs that sign in as root stop when `rootLogin` is `deny`. Give such a program
+an account of its own, or add its address to `rootLogin.allowedIps`.
+
+The module refuses a login form or a Basic header that names root before Jahia checks the password.
+The answer is the same as the answer for a wrong password.
+
+### Protection against a locked root account
+
+The module ignores `rootLogin = deny`, and writes a warning in the log, in each of these cases:
+
+- The module is switched off.
+- No rule has root as its target account.
+
+The module cannot know whether a group of a rule has members, or whether those members can give a
+proof. Check that one user can start an elevation to root before you set `rootLogin = deny`.
+
+To get the direct login of root back, set `rootLogin = allow` in the configuration file on the
+server. The change applies at once. An operator can also stop the module.
+
+### Allowed addresses
+
+`rootLogin.allowedIps` holds IPv4 addresses, IPv6 addresses and CIDR blocks, separated by commas, for
+example `127.0.0.1, ::1, 10.20.0.0/16`. The module never resolves a host name.
+
+By default, the module compares the address of the network peer with this list. Tomcat can replace
+that address with the address from a forwarding header, and a client can forge such a header. When
+Tomcat did this replacement, the module allows no address.
+
+With `rootLogin.trustForwardedFor = true`, the module compares the first address of the
+`X-Forwarded-For` header. Use this value only behind a reverse proxy that sets this header itself
+and removes the header that the client sent.
+
+## Limits
+
+- An elevation is valid on the cluster node that granted it. Another node does not accept it.
+- The count of wrong proofs is in the memory of each node. A restart of the node clears it.
+- `sudo:revoke-all` acts on one node. A change of the configuration file ends the elevations of a
+  node as soon as the node gets the change.
+- The provisioning API and the JCR commands API refuse a request that signed in through an HTTP
+  session. An elevation does not apply to these two APIs.
+- The module has no user interface.
+- `rootLogin = deny` covers HTTP requests. It does not cover the Karaf SSH console.
+- Code that runs inside a request can sign a user in without the authentication pipeline, for
+  example a login mutation of another module. When `rootLogin` is `deny` and such code signs root in,
+  the module ends the HTTP session at the end of the request. The remaining part of that one request
+  already ran as root, and the answer of the login shows that the password is correct.
+
+## Security properties
+
+- A proof is always about the real user. The password of the target account is never used.
+- The module looks for a rule before it checks a proof.
+- The module never stores the target account in the HTTP session. If other code stores it there, the
+  module ends the HTTP session.
+- The module changes the identifier of the HTTP session when an elevation starts.
+- An elevation carries a random value of the node that granted it. A new configuration, the command
+  `sudo:revoke-all` and a restart change this value, and every earlier elevation ends.
+- The module checks the rule again at each request of an elevation.
+- A request that brings its own credentials, such as a token or a Basic header, is never elevated.
+- The audit log never holds a proof. The module removes control characters from each value that it
+  writes in the audit log.
