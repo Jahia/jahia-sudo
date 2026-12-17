@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.LongSupplier;
@@ -160,16 +161,17 @@ public class ElevationService {
         if (realNode == null || realNode.isAccountLocked()) {
             return refuse(request, user, ElevationError.NOT_ALLOWED, targetName, proof);
         }
-        ProofVerifier verifier = findVerifier(proof);
-        if (verifier == null) {
-            return refuse(request, user, ElevationError.PROOF_UNAVAILABLE, targetName, proof);
-        }
         // The policy comes before the proof: a user that no rule names never reaches a verifier,
-        // so it cannot use this API to test a password or to add failures to a directory account.
+        // so it cannot use this API to test a password or to add failures to a directory account,
+        // and it does not learn which proofs this server can check.
         Optional<PolicyRule> rule = targetName.length() > MAX_TARGET_LENGTH ? Optional.empty()
                 : SudoPolicy.findRule(current.getRules(), user, targetName, proof, membership);
         if (rule.isEmpty()) {
             return refuse(request, user, ElevationError.NOT_ALLOWED, targetName, proof);
+        }
+        ProofVerifier verifier = findVerifier(proof);
+        if (verifier == null) {
+            return refuse(request, user, ElevationError.PROOF_UNAVAILABLE, targetName, proof);
         }
         long windowMillis = current.getAttemptWindowSeconds() * MILLIS_PER_SECOND;
         if (limiter.isBlocked(realPath, current.getMaxAttempts(), windowMillis)) {
@@ -183,12 +185,16 @@ public class ElevationService {
         if (realPath.equals(targetNode.getPath())) {
             return refuse(request, user, ElevationError.NOT_ALLOWED, targetName, proof);
         }
+        OptionalLong enrolledBefore = enrolledBefore(session, current);
+        if (enrolledBefore.isEmpty()) {
+            return refuse(request, user, ElevationError.NOT_SESSION_AUTHENTICATED, targetName, proof);
+        }
         // The attempt is counted before the proof is checked; a proof that is accepted clears the
         // count. Proofs sent at the same time cannot all be checked.
         if (!limiter.tryAcquire(realPath, current.getMaxAttempts(), windowMillis)) {
             return refuse(request, user, ElevationError.THROTTLED, targetName, proof);
         }
-        if (!isProofValid(verifier, realNode, proofValue)) {
+        if (!isProofValid(verifier, realNode, proofValue, enrolledBefore.getAsLong())) {
             return refuse(request, user, ElevationError.PROOF_FAILED, targetName, proof);
         }
         return grant(request, session, user, targetNode.getPath(), targetUser, rule.get(), proof, grantGeneration,
@@ -400,12 +406,30 @@ public class ElevationService {
         return verifiers.stream().filter(verifier -> proof.equals(verifier.getType())).findFirst().orElse(null);
     }
 
-    private static boolean isProofValid(ProofVerifier verifier, JCRUserNode user, String value) {
+    /**
+     * The instant before which the means of a proof must have been enrolled. Whoever holds the
+     * session can enroll an authenticator of their own inside it, so it must be older than the
+     * session. A new sign-in must not be enough to make it count, so it must also have the
+     * minimum age of the configuration. The older of the two instants applies.
+     *
+     * @return empty when the session ended meanwhile
+     */
+    private OptionalLong enrolledBefore(HttpSession session, SudoSettings current) {
+        try {
+            long minimumAge = now() - current.getFactorMinAgeSeconds() * MILLIS_PER_SECOND;
+            return OptionalLong.of(Math.min(session.getCreationTime(), minimumAge));
+        } catch (IllegalStateException e) {
+            LOGGER.debug("The session ended before the proof was checked", e);
+            return OptionalLong.empty();
+        }
+    }
+
+    private static boolean isProofValid(ProofVerifier verifier, JCRUserNode user, String value, long enrolledBefore) {
         if (value == null || value.isEmpty() || value.length() > MAX_PROOF_VALUE_LENGTH) {
             return false;
         }
         try {
-            return verifier.verify(user, value);
+            return verifier.verify(user, value, enrolledBefore);
         } catch (RuntimeException e) {
             LOGGER.warn("The {} proof could not be checked: treated as wrong", verifier.getType(), e);
             return false;

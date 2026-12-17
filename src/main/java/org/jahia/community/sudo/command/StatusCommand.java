@@ -28,8 +28,9 @@ public class StatusCommand implements Action {
         StringBuilder out = new StringBuilder();
         out.append("Sudo is ").append(settings.isEnabled() ? "enabled" : "disabled").append('\n');
         out.append("Elevation duration: ").append(settings.getDurationSeconds()).append(" s\n");
-        out.append("Failed proofs allowed: ").append(settings.getMaxAttempts()).append(" per ")
+        out.append("Proof attempts allowed: ").append(settings.getMaxAttempts()).append(" per ")
                 .append(settings.getAttemptWindowSeconds()).append(" s\n");
+        out.append("Minimum age of an authenticator: ").append(settings.getFactorMinAgeSeconds()).append(" s\n");
         out.append("Proofs that can be checked: ").append(elevationService.getProofTypes()).append('\n');
         out.append("Direct login of root: ").append(describe(settings.getRootLogin())).append('\n');
         if (settings.getRules().isEmpty()) {

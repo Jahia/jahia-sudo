@@ -26,6 +26,7 @@ import java.util.Optional;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.notNull;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -65,6 +66,9 @@ public class SudoAuthValveTest {
         when(elevationService.resolve(any(), any())).thenReturn(Optional.empty());
         when(root.isRoot()).thenReturn(true);
         when(request.getRemoteAddr()).thenReturn("203.0.113.7");
+        // The common case: the run of the session filter of the core, which puts its context on
+        // the request before it runs the pipeline.
+        when(request.getAttribute(AuthValveContext.class.getName())).thenReturn(authContext);
         userManager = mock(JahiaUserManagerService.class);
         when(userManager.getRootUserName()).thenReturn("root");
         configure();
@@ -83,6 +87,11 @@ public class SudoAuthValveTest {
             properties.put(keyValues[i], keyValues[i + 1]);
         }
         when(elevationService.getSettings()).thenReturn(SudoSettings.fromProperties(properties));
+    }
+
+    /** The access check of the system tools runs the pipeline itself, before the session filter. */
+    private void runsBeforeTheSessionFilter() {
+        when(request.getAttribute(AuthValveContext.class.getName())).thenReturn(null);
     }
 
     private void postLoginForm(String username) {
@@ -135,6 +144,7 @@ public class SudoAuthValveTest {
 
     @Test
     public void letsTheOtherValvesResolveTheUserFirst() throws Exception {
+        runsBeforeTheSessionFilter();
         elevateAliceToRoot();
 
         valve.invoke(authContext, valveContext);
@@ -147,6 +157,7 @@ public class SudoAuthValveTest {
     @Test
     public void appliesTheElevationToTheAccessCheckOfTheSystemTools() throws Exception {
         // That check runs the pipeline itself and does not put its context on the request.
+        runsBeforeTheSessionFilter();
         elevateAliceToRoot();
 
         valve.invoke(authContext, valveContext);
@@ -169,24 +180,28 @@ public class SudoAuthValveTest {
 
     @Test
     public void appliesNothingWhenTheSessionHasNoElevation() throws Exception {
+        runsBeforeTheSessionFilter();
+
         valve.invoke(authContext, valveContext);
 
-        verify(sessionFactory, never()).setCurrentUser(any());
+        verify(sessionFactory, never()).setCurrentUser(notNull());
     }
 
     @Test
     public void stepsAsideWhenTheRequestCarriedItsOwnCredentials() throws Exception {
+        runsBeforeTheSessionFilter();
         elevateAliceToRoot();
         when(authContext.isAuthRetrievedFromSession()).thenReturn(false);
 
         valve.invoke(authContext, valveContext);
 
         verify(elevationService, never()).resolve(any(), any());
-        verify(sessionFactory, never()).setCurrentUser(any());
+        verify(sessionFactory, never()).setCurrentUser(notNull());
     }
 
     @Test
     public void stepsAsideForGuestAndForNoUser() throws Exception {
+        runsBeforeTheSessionFilter();
         JahiaUser guest = user("guest");
         when(sessionFactory.getCurrentUser()).thenReturn(guest);
         valve.invoke(authContext, valveContext);
@@ -199,10 +214,63 @@ public class SudoAuthValveTest {
 
     @Test
     public void anErrorMeansNoElevationAndNeverAFailedAuthentication() throws Exception {
+        runsBeforeTheSessionFilter();
         when(elevationService.resolve(any(), any())).thenThrow(new IllegalStateException("boom"));
 
         valve.invoke(authContext, valveContext);
 
+        verify(sessionFactory, never()).setCurrentUser(notNull());
+    }
+
+    // ------------------------------------------------------------ an identity left on the thread
+
+    @Test
+    public void clearsAnIdentityLeftOnTheThreadBeforeTheAccessCheckOfTheSystemTools() throws Exception {
+        // That check reads the identity of the thread after the pipeline, and it clears nothing
+        // first. A request that it refused earlier can have left a user there, or the target
+        // account of an elevation: that identity must not count for this request.
+        runsBeforeTheSessionFilter();
+
+        valve.invoke(authContext, valveContext);
+
+        InOrder order = inOrder(sessionFactory, valveContext);
+        order.verify(sessionFactory).setCurrentUser(null);
+        order.verify(valveContext).invokeNext(authContext);
+    }
+
+    @Test
+    public void aRefusedRootHeaderLeavesNoUserForTheAccessCheckOfTheSystemTools() throws Exception {
+        // The other valves do not run here, so nothing else would replace a leftover identity.
+        runsBeforeTheSessionFilter();
+        configure("rootLogin", "deny");
+        when(request.getHeader("Authorization")).thenReturn(
+                "Basic " + Base64.getEncoder().encodeToString("root:a-password".getBytes(StandardCharsets.UTF_8)));
+
+        valve.invoke(authContext, valveContext);
+
+        verify(sessionFactory).setCurrentUser(null);
+        verify(valveContext, never()).invokeNext(any());
+    }
+
+    @Test
+    public void leavesTheIdentityAloneInALaterRunOfThePipeline() throws Exception {
+        // A caller that runs the pipeline after the session filter: the identity of the thread is
+        // the one of this very request.
+        when(request.getAttribute(AuthValveContext.class.getName())).thenReturn(mock(AuthValveContext.class));
+
+        valve.invoke(authContext, valveContext);
+
+        verify(sessionFactory, never()).setCurrentUser(null);
+    }
+
+    @Test
+    public void clearsNothingWhileTheModuleIsSwitchedOff() throws Exception {
+        runsBeforeTheSessionFilter();
+        configure("enabled", "false");
+
+        valve.invoke(authContext, valveContext);
+
+        verify(valveContext).invokeNext(authContext);
         verify(sessionFactory, never()).setCurrentUser(any());
     }
 
@@ -365,13 +433,17 @@ public class SudoAuthValveTest {
     @Test
     public void anElevationToRootStillWorksWhenRootIsDenied() throws Exception {
         // The point of the block: root is reached through an elevation, not directly.
+        runsBeforeTheSessionFilter();
         configure("rootLogin", "deny");
         elevateAliceToRoot();
 
         valve.invoke(authContext, valveContext);
 
-        verify(sessionFactory).setCurrentUser(root);
-        verify(sessionFactory, never()).setCurrentUser(null);
+        // The last word is the target account: root is not refused here.
+        InOrder order = inOrder(sessionFactory);
+        order.verify(sessionFactory).setCurrentUser(null);
+        order.verify(sessionFactory).setCurrentUser(root);
+        order.verifyNoMoreInteractions();
     }
 
     @Test

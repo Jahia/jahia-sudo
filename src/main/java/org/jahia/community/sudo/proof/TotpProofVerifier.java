@@ -18,6 +18,11 @@ import org.slf4j.LoggerFactory;
  * <p>
  * Each accepted code costs one write in the JCR, done by the MFA module: it records the code as
  * used so that it cannot be replayed. The password proof writes nothing.
+ * <p>
+ * A signed-in user who has no authenticator can enroll one with no other proof than the session.
+ * The MFA module therefore refuses an authenticator that was enrolled at or after the instant
+ * that the elevation service gives. This makes the proof worth more than the session, and it does
+ * not make it worth a password: an authenticator that somebody enrolled long ago still passes.
  */
 @Component(service = ProofVerifier.class)
 public class TotpProofVerifier implements ProofVerifier {
@@ -46,7 +51,7 @@ public class TotpProofVerifier implements ProofVerifier {
     }
 
     @Override
-    public boolean verify(JCRUserNode user, String value) {
+    public boolean verify(JCRUserNode user, String value, long enrolledBefore) {
         if (user == null || value == null || value.isEmpty()) {
             return false;
         }
@@ -56,7 +61,7 @@ public class TotpProofVerifier implements ProofVerifier {
             return false;
         }
         try {
-            return stepUpVerifier.verifyAndConsume(name, value);
+            return stepUpVerifier.verifyAndConsume(name, value, enrolledBefore);
         } catch (RuntimeException e) {
             LOGGER.warn("The one-time code of the user could not be checked: treated as wrong", e);
             return false;

@@ -74,6 +74,14 @@
             <version>3.12.0</version>
             <scope>provided</scope>
         </dependency>
+        <!-- The version of Jahia 8.2.3.0: a Basic header is decoded with the very decoder that
+             the core uses, so that the module and the core read the same user name. -->
+        <dependency>
+            <groupId>commons-codec</groupId>
+            <artifactId>commons-codec</artifactId>
+            <version>1.18.0</version>
+            <scope>provided</scope>
+        </dependency>
         <dependency>
             <groupId>org.slf4j</groupId>
             <artifactId>slf4j-api</artifactId>
@@ -138,6 +146,7 @@
                             org.jahia.modules.graphql.provider.dxm;version="[3.4,4)",
                             org.jahia.modules.graphql.provider.dxm.util;version="[3.4,4)",
                             org.jahia.modules.upa.mfa.extensions;resolution:=optional;version="[0.4,99)",
+                            org.apache.commons.codec.binary;version="[1.15,2)",
                             *
                         </Import-Package>
                         <!-- The MFA modules may be installed after this one. An optional import

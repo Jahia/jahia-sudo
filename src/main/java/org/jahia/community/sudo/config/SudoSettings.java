@@ -37,10 +37,15 @@ public final class SudoSettings {
     public static final int MIN_ATTEMPT_WINDOW_SECONDS = 60;
     public static final int MAX_ATTEMPT_WINDOW_SECONDS = 86400;
 
+    public static final int DEFAULT_FACTOR_MIN_AGE_SECONDS = 86400;
+    public static final int MIN_FACTOR_MIN_AGE_SECONDS = 0;
+    public static final int MAX_FACTOR_MIN_AGE_SECONDS = 2592000;
+
     static final String KEY_ENABLED = "enabled";
     static final String KEY_DURATION = "elevation.durationSeconds";
     static final String KEY_MAX_ATTEMPTS = "elevation.maxAttempts";
     static final String KEY_ATTEMPT_WINDOW = "elevation.attemptWindowSeconds";
+    static final String KEY_FACTOR_MIN_AGE = "proof.factorMinAgeSeconds";
 
     private static final String RULE_PREFIX = "rule.";
     private static final String ATTR_USERS = "users";
@@ -59,16 +64,18 @@ public final class SudoSettings {
     private final int durationSeconds;
     private final int maxAttempts;
     private final int attemptWindowSeconds;
+    private final int factorMinAgeSeconds;
     private final List<PolicyRule> rules;
     private final RootLoginSettings rootLogin;
     private final List<String> warnings;
 
     private SudoSettings(boolean enabled, int durationSeconds, int maxAttempts, int attemptWindowSeconds,
-            List<PolicyRule> rules, RootLoginSettings rootLogin, List<String> warnings) {
+            int factorMinAgeSeconds, List<PolicyRule> rules, RootLoginSettings rootLogin, List<String> warnings) {
         this.enabled = enabled;
         this.durationSeconds = durationSeconds;
         this.maxAttempts = maxAttempts;
         this.attemptWindowSeconds = attemptWindowSeconds;
+        this.factorMinAgeSeconds = factorMinAgeSeconds;
         this.rules = Collections.unmodifiableList(new ArrayList<>(rules));
         this.rootLogin = rootLogin;
         this.warnings = Collections.unmodifiableList(new ArrayList<>(warnings));
@@ -79,8 +86,8 @@ public final class SudoSettings {
      */
     public static SudoSettings disabled() {
         return new SudoSettings(false, DEFAULT_DURATION_SECONDS, DEFAULT_MAX_ATTEMPTS,
-                DEFAULT_ATTEMPT_WINDOW_SECONDS, Collections.emptyList(), RootLoginSettings.open(),
-                Collections.emptyList());
+                DEFAULT_ATTEMPT_WINDOW_SECONDS, DEFAULT_FACTOR_MIN_AGE_SECONDS, Collections.emptyList(),
+                RootLoginSettings.open(), Collections.emptyList());
     }
 
     /**
@@ -103,11 +110,13 @@ public final class SudoSettings {
                 MAX_MAX_ATTEMPTS, warnings);
         int window = readInt(values, KEY_ATTEMPT_WINDOW, DEFAULT_ATTEMPT_WINDOW_SECONDS, MIN_ATTEMPT_WINDOW_SECONDS,
                 MAX_ATTEMPT_WINDOW_SECONDS, warnings);
+        int factorMinAge = readInt(values, KEY_FACTOR_MIN_AGE, DEFAULT_FACTOR_MIN_AGE_SECONDS,
+                MIN_FACTOR_MIN_AGE_SECONDS, MAX_FACTOR_MIN_AGE_SECONDS, warnings);
         List<PolicyRule> rules = readRules(values, warnings);
         // Root may only be refused a direct login while an elevation can still lead to it.
         boolean rootReachable = enabled && SudoPolicy.grantsTarget(rules, SudoConstants.ROOT_TARGET);
         RootLoginSettings rootLogin = RootLoginSettings.read(values, rootReachable, warnings);
-        return new SudoSettings(enabled, duration, maxAttempts, window, rules, rootLogin, warnings);
+        return new SudoSettings(enabled, duration, maxAttempts, window, factorMinAge, rules, rootLogin, warnings);
     }
 
     private static boolean readEnabled(String value, List<String> warnings) {
@@ -245,6 +254,14 @@ public final class SudoSettings {
     /** @return length of the attempt window, in seconds */
     public int getAttemptWindowSeconds() {
         return attemptWindowSeconds;
+    }
+
+    /**
+     * @return how long ago, in seconds, the user must have enrolled the means of a proof (an
+     *         authenticator, for example) for the proof to count
+     */
+    public int getFactorMinAgeSeconds() {
+        return factorMinAgeSeconds;
     }
 
     /** @return the rules, ordered by identifier; cannot be modified */

@@ -224,6 +224,29 @@ public class RootLoginGateTest {
                 new String("r\u00ff\u00fet".getBytes(StandardCharsets.ISO_8859_1), java.nio.charset.Charset.defaultCharset())));
     }
 
+    @Test
+    public void seesRootInABasicHeaderThatOnlyTheLenientDecoderOfTheCoreAccepts() {
+        // The decoder of the core stops at the padding and drops a last group that is not
+        // complete. A strict decoder refuses both headers, and the core would then go on and
+        // check the password of root.
+        String padded = Base64.getEncoder().encodeToString("root:pw".getBytes(StandardCharsets.UTF_8));
+        when(request.getHeader("Authorization")).thenReturn("Basic " + padded + "A");
+        assertEquals("basic", RootLoginGate.rootCredentialsIn(request, "root"));
+
+        String unpadded = Base64.getEncoder().encodeToString("root:pass".getBytes(StandardCharsets.UTF_8));
+        when(request.getHeader("Authorization")).thenReturn("Basic " + unpadded + "A");
+        assertEquals("basic", RootLoginGate.rootCredentialsIn(request, "root"));
+    }
+
+    @Test
+    public void aBasicHeaderWithNothingAfterTheSchemeIsNotConcerned() {
+        when(request.getHeader("Authorization")).thenReturn("Basic ");
+        assertNull(RootLoginGate.rootCredentialsIn(request, "root"));
+
+        when(request.getHeader("Authorization")).thenReturn("Basic");
+        assertNull(RootLoginGate.rootCredentialsIn(request, "root"));
+    }
+
     // ------------------------------------------------------------ the session of root
 
     @Test

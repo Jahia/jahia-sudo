@@ -1,5 +1,6 @@
 package org.jahia.community.sudo.rootlogin;
 
+import org.apache.commons.codec.binary.Base64;
 import org.jahia.api.Constants;
 import org.jahia.services.usermanager.JahiaUser;
 import org.slf4j.Logger;
@@ -8,8 +9,7 @@ import org.slf4j.LoggerFactory;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpSession;
 import java.nio.charset.Charset;
-import java.util.Base64;
-import java.util.Locale;
+import java.nio.charset.StandardCharsets;
 
 /**
  * The questions that the block of the direct root login asks about a request. No state.
@@ -126,27 +126,36 @@ public final class RootLoginGate {
         return LOGIN_SERVLET_PATH.equals(request.getServletPath()) && LOGIN_PATH_INFO.equals(request.getPathInfo());
     }
 
-    /** Wider than the lookup of the core on purpose: a refusal costs a real user nothing here. */
+    /**
+     * Wider than the lookup of the core on purpose: spaces around the name and the case of its
+     * letters are ignored, so that no spelling of the root name reaches the password check. The
+     * cost: a real user whose name differs from the name of root by its case only is refused too.
+     */
     private static boolean isRoot(String name, String rootName) {
         return name != null && name.trim().equalsIgnoreCase(rootName);
     }
 
     /**
-     * Reads the user name of a Basic header the way the core does, so that both see the same name:
-     * characters that are not Base64 are skipped, both alphabets are accepted, and the bytes are
-     * read in the default charset.
+     * Reads the user name of a Basic header with the decoder of the core itself, so that both see
+     * the same name. That decoder is lenient: it skips characters that are not Base64, accepts
+     * both alphabets, stops at the padding and drops a last group that is not complete. A stricter
+     * decoder here would call such a header unreadable while the core goes on and checks the
+     * password. The bytes are read in the default charset, as the core does. Only the scheme is
+     * read more widely than the core does: its case is ignored.
      */
     private static String basicUserName(String header) {
-        if (header == null || !header.toLowerCase(Locale.ROOT).startsWith(SCHEME_BASIC)) {
+        if (header == null || !header.regionMatches(true, 0, SCHEME_BASIC, 0, SCHEME_BASIC.length())) {
             return null;
         }
-        String encoded = header.substring(SCHEME_BASIC.length()).replace('-', '+').replace('_', '/');
+        String encoded = header.substring(SCHEME_BASIC.length()).trim();
         try {
-            String credentials = new String(Base64.getMimeDecoder().decode(encoded), Charset.defaultCharset());
+            byte[] decoded = new Base64().decode(encoded.getBytes(StandardCharsets.UTF_8));
+            String credentials = new String(decoded, Charset.defaultCharset());
             int colon = credentials.indexOf(':');
             return colon < 0 ? null : credentials.substring(0, colon);
-        } catch (IllegalArgumentException e) {
-            LOGGER.debug("Basic header that cannot be decoded: left to the core", e);
+        } catch (RuntimeException e) {
+            // The core uses the same decoder: what fails here fails there, and nobody signs in.
+            LOGGER.debug("Basic header that cannot be decoded: the core cannot decode it either", e);
             return null;
         }
     }

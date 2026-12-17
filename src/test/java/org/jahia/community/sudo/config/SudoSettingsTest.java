@@ -209,6 +209,38 @@ public class SudoSettingsTest {
     // ------------------------------------------------------------ direct root login
 
     @Test
+    public void anAuthenticatorMustBeADayOldByDefault() {
+        assertEquals(86400, SudoSettings.fromProperties(null).getFactorMinAgeSeconds());
+        assertEquals(86400, SudoSettings.disabled().getFactorMinAgeSeconds());
+    }
+
+    @Test
+    public void readsTheMinimumAgeOfAnAuthenticator() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("proof.factorMinAgeSeconds", "0");
+        assertEquals(0, SudoSettings.fromProperties(properties).getFactorMinAgeSeconds());
+
+        properties.put("proof.factorMinAgeSeconds", "2592000");
+        SudoSettings settings = SudoSettings.fromProperties(properties);
+        assertEquals(2592000, settings.getFactorMinAgeSeconds());
+        assertTrue(settings.getWarnings().isEmpty());
+    }
+
+    @Test
+    public void fallsBackToADayAndWarnsWhenTheMinimumAgeCannotBeRead() {
+        for (String wrong : new String[] {"-1", "2592001", "a day"}) {
+            Map<String, Object> properties = new HashMap<>();
+            properties.put("proof.factorMinAgeSeconds", wrong);
+
+            SudoSettings settings = SudoSettings.fromProperties(properties);
+
+            assertEquals(wrong, 86400, settings.getFactorMinAgeSeconds());
+            assertEquals(wrong, 1, settings.getWarnings().size());
+            assertTrue(wrong, settings.getWarnings().get(0).contains("proof.factorMinAgeSeconds"));
+        }
+    }
+
+    @Test
     public void rootMayLogInDirectlyUnlessTheOperatorDeniesIt() {
         SudoSettings settings = SudoSettings.fromProperties(null);
 

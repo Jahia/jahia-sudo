@@ -26,7 +26,9 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -39,6 +41,8 @@ public class ElevationServiceTest {
     private static final String ALICE_PATH = "/users/ab/alice";
     private static final String ROOT_PATH = "/users/root";
     private static final String ATTR = SudoConstants.SESSION_ATTR_ELEVATION;
+    /** The HTTP session of alice started at this instant; the clock of the tests reads 1 000 000. */
+    private static final long SESSION_STARTED_AT = 400_000L;
 
     private long now;
     private ElevationService service;
@@ -74,7 +78,7 @@ public class ElevationServiceTest {
         when(userManager.lookupRootUser()).thenReturn(rootNode);
         when(userManager.lookupUserByPath(ROOT_PATH)).thenReturn(rootNode);
 
-        when(passwordVerifier.verify(aliceNode, "s3cret")).thenReturn(true);
+        when(passwordVerifier.verify(eq(aliceNode), eq("s3cret"), anyLong())).thenReturn(true);
 
         sessionAttributes = new HashMap<>();
         session = mock(HttpSession.class);
@@ -82,6 +86,7 @@ public class ElevationServiceTest {
         doAnswer(i -> sessionAttributes.put(i.getArgument(0), i.getArgument(1)))
                 .when(session).setAttribute(anyString(), any());
         doAnswer(i -> sessionAttributes.remove(i.<String>getArgument(0))).when(session).removeAttribute(anyString());
+        when(session.getCreationTime()).thenReturn(SESSION_STARTED_AT);
         request = mock(HttpServletRequest.class);
         when(request.getSession(false)).thenReturn(session);
         when(request.getRemoteAddr()).thenReturn("192.0.2.10");
@@ -175,7 +180,7 @@ public class ElevationServiceTest {
         service.configure(rules("enabled", "false", "rule.admins.users", "alice"));
 
         assertEquals(ElevationError.DISABLED, service.elevate(request, "password", "s3cret", null).getError());
-        verify(passwordVerifier, never()).verify(any(), anyString());
+        verify(passwordVerifier, never()).verify(any(), anyString(), anyLong());
     }
 
     @Test
@@ -197,7 +202,7 @@ public class ElevationServiceTest {
         ElevationResult result = service.elevate(request, "password", "s3cret", null);
 
         assertEquals(ElevationError.THROTTLED, result.getError());
-        verify(passwordVerifier, times(3)).verify(any(), anyString());
+        verify(passwordVerifier, times(3)).verify(any(), anyString(), anyLong());
         assertTrue(sessionAttributes.isEmpty());
     }
 
@@ -227,12 +232,12 @@ public class ElevationServiceTest {
         }
 
         // 3 attempts are allowed: no more than 3 proofs reach the verifier, however many arrive.
-        verify(passwordVerifier, times(3)).verify(any(), anyString());
+        verify(passwordVerifier, times(3)).verify(any(), anyString(), anyLong());
     }
 
     @Test
     public void aNewConfigurationDuringTheProofCheckWins() {
-        when(passwordVerifier.verify(aliceNode, "s3cret")).thenAnswer(invocation -> {
+        when(passwordVerifier.verify(eq(aliceNode), eq("s3cret"), anyLong())).thenAnswer(invocation -> {
             service.configure(rules("rule.admins.users", "alice", "rule.admins.target", "deployer"));
             return true;
         });
@@ -306,25 +311,25 @@ public class ElevationServiceTest {
             assertEquals(ElevationError.NOT_ALLOWED, service.elevate(request, "password", "wrong", null).getError());
         }
 
-        verify(passwordVerifier, never()).verify(any(), anyString());
+        verify(passwordVerifier, never()).verify(any(), anyString(), anyLong());
     }
 
     @Test
     public void refusesAProofThatTheRuleDoesNotAccept() {
         ProofVerifier totp = mock(ProofVerifier.class);
         when(totp.getType()).thenReturn("totp");
-        when(totp.verify(any(), anyString())).thenReturn(true);
+        when(totp.verify(any(), anyString(), anyLong())).thenReturn(true);
         service.addVerifier(totp);
 
         assertEquals(ElevationError.NOT_ALLOWED, service.elevate(request, "totp", "123456", null).getError());
-        verify(totp, never()).verify(any(), anyString());
+        verify(totp, never()).verify(any(), anyString(), anyLong());
     }
 
     @Test
     public void acceptsAnyProofThatTheRuleLists() {
         ProofVerifier totp = mock(ProofVerifier.class);
         when(totp.getType()).thenReturn("totp");
-        when(totp.verify(aliceNode, "123456")).thenReturn(true);
+        when(totp.verify(eq(aliceNode), eq("123456"), anyLong())).thenReturn(true);
         service.addVerifier(totp);
         service.configure(rules("rule.admins.users", "alice", "rule.admins.proofs", "password,totp"));
 
@@ -338,12 +343,12 @@ public class ElevationServiceTest {
 
         assertEquals(ElevationError.PROOF_FAILED, service.elevate(request, "password", huge, null).getError());
         assertEquals(ElevationError.PROOF_FAILED, service.elevate(request, "password", "", null).getError());
-        verify(passwordVerifier, never()).verify(any(), anyString());
+        verify(passwordVerifier, never()).verify(any(), anyString(), anyLong());
     }
 
     @Test
     public void aVerifierThatFailsCountsAsAWrongProof() {
-        when(passwordVerifier.verify(aliceNode, "s3cret")).thenThrow(new IllegalStateException("boom"));
+        when(passwordVerifier.verify(eq(aliceNode), eq("s3cret"), anyLong())).thenThrow(new IllegalStateException("boom"));
 
         assertEquals(ElevationError.PROOF_FAILED, service.elevate(request, "password", "s3cret", null).getError());
     }
@@ -369,7 +374,7 @@ public class ElevationServiceTest {
 
     @Test
     public void aRevocationDuringTheProofCheckWins() {
-        when(passwordVerifier.verify(aliceNode, "s3cret")).thenAnswer(invocation -> {
+        when(passwordVerifier.verify(eq(aliceNode), eq("s3cret"), anyLong())).thenAnswer(invocation -> {
             service.revokeAll();
             return true;
         });
@@ -388,8 +393,70 @@ public class ElevationServiceTest {
     }
 
     @Test
-    public void refusesAProofTypeThatNoVerifierProvides() {
+    public void refusesAProofTypeThatARuleAcceptsButNoVerifierProvides() {
+        service.configure(rules("rule.admins.users", "alice", "rule.admins.proofs", "password,totp"));
+
         assertEquals(ElevationError.PROOF_UNAVAILABLE, service.elevate(request, "totp", "123456", null).getError());
+    }
+
+    @Test
+    public void aUserThatNoRuleNamesDoesNotLearnWhichProofsExist() {
+        // The answer must be the same whether the MFA modules are installed or not.
+        service.configure(rules("rule.admins.users", "carol", "rule.admins.proofs", "password,totp"));
+        assertEquals(ElevationError.NOT_ALLOWED, service.elevate(request, "totp", "123456", null).getError());
+
+        ProofVerifier totp = mock(ProofVerifier.class);
+        when(totp.getType()).thenReturn("totp");
+        service.addVerifier(totp);
+        assertEquals(ElevationError.NOT_ALLOWED, service.elevate(request, "totp", "123456", null).getError());
+    }
+
+    // ------------------------------------------------- how old the means of a proof must be
+
+    @Test
+    public void asksForAMeansOfProofThatIsOlderThanTheSessionWhenNoMinimumAgeIsSet() {
+        // Whoever holds the session can enroll an authenticator of their own inside it.
+        service.configure(rules("rule.admins.users", "alice", "proof.factorMinAgeSeconds", "0"));
+
+        assertTrue(service.elevate(request, "password", "s3cret", null).isSuccess());
+
+        verify(passwordVerifier).verify(aliceNode, "s3cret", SESSION_STARTED_AT);
+    }
+
+    @Test
+    public void asksForTheMinimumAgeWhenItReachesFurtherBackThanTheSession() {
+        // A new sign-in must not be enough to make a fresh authenticator count.
+        service.configure(rules("rule.admins.users", "alice", "proof.factorMinAgeSeconds", "900"));
+
+        service.elevate(request, "password", "s3cret", null);
+
+        verify(passwordVerifier).verify(aliceNode, "s3cret", now - 900_000L);
+    }
+
+    @Test
+    public void asksForTheStartOfTheSessionWhenItReachesFurtherBackThanTheMinimumAge() {
+        service.configure(rules("rule.admins.users", "alice", "proof.factorMinAgeSeconds", "60"));
+
+        service.elevate(request, "password", "s3cret", null);
+
+        verify(passwordVerifier).verify(aliceNode, "s3cret", SESSION_STARTED_AT);
+    }
+
+    @Test
+    public void asksForADayByDefault() {
+        service.elevate(request, "password", "s3cret", null);
+
+        verify(passwordVerifier).verify(aliceNode, "s3cret", now - 86_400_000L);
+    }
+
+    @Test
+    public void refusesWithoutCheckingTheProofWhenTheStartOfTheSessionCannotBeRead() {
+        when(session.getCreationTime()).thenThrow(new IllegalStateException("session ended"));
+
+        assertEquals(ElevationError.NOT_SESSION_AUTHENTICATED,
+                service.elevate(request, "password", "s3cret", null).getError());
+
+        verify(passwordVerifier, never()).verify(any(), anyString(), anyLong());
     }
 
     @Test
@@ -552,7 +619,7 @@ public class ElevationServiceTest {
         JCRUserNode siteNode = mock(JCRUserNode.class);
         when(siteNode.getPath()).thenReturn("/sites/acme/users/dave");
         when(userManager.lookupUserByPath("/sites/acme/users/dave")).thenReturn(siteNode);
-        when(passwordVerifier.verify(siteNode, "pw")).thenReturn(true);
+        when(passwordVerifier.verify(eq(siteNode), eq("pw"), anyLong())).thenReturn(true);
         when(request.getAttribute(SudoConstants.REQUEST_ATTR_SESSION_USER)).thenReturn(siteUser);
         when(groupManager.isMember("dave", "acme", "site-admins", "acme")).thenReturn(true);
         service.configure(rules("rule.site.groups", "site-admins:acme"));

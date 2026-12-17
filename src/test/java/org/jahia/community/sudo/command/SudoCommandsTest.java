@@ -42,6 +42,8 @@ public class SudoCommandsTest {
         assertTrue(output, output.contains("sudoers"));
         assertTrue(output, output.contains("WARNING: 'elevation.maxAttempts'"));
         assertTrue(output, output.contains("Direct login of root: allowed"));
+        assertTrue(output, output.contains("Proof attempts allowed: "));
+        assertTrue(output, output.contains("Minimum age of an authenticator: 86400 s"));
     }
 
     @Test

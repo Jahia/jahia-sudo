@@ -1,6 +1,7 @@
 package org.jahia.community.sudo.valve;
 
 import org.jahia.community.sudo.audit.SudoAudit;
+import org.jahia.community.sudo.config.SudoSettings;
 import org.jahia.community.sudo.elevation.ElevationService;
 import org.jahia.community.sudo.rootlogin.RootLoginGate;
 import org.jahia.community.sudo.rootlogin.RootLoginSettings;
@@ -89,7 +90,17 @@ public class SudoAuthValve extends BaseAuthValve {
         }
         AuthValveContext authContext = (AuthValveContext) context;
         HttpServletRequest request = authContext.getRequest();
-        RootLoginSettings rootLogin = elevationService.getSettings().getRootLogin();
+        SudoSettings settings = elevationService.getSettings();
+        if (settings.isEnabled() && runsBeforeTheSessionFilter(request)) {
+            // The session filter of the core clears the identity of the thread before its run of
+            // the pipeline. The access check of the system tools runs the pipeline earlier, reads
+            // that identity afterwards, and clears nothing: when no valve finds a user, an
+            // identity that an earlier request left on the thread counts as the user. A request
+            // that the check refused can leave one there, and during an elevation it is the
+            // target account. This run gets the same clean start as the run of the session filter.
+            authContext.getSessionFactory().setCurrentUser(null);
+        }
+        RootLoginSettings rootLogin = settings.getRootLogin();
         boolean rootRefused = request != null && RootLoginGate.isBlocked(rootLogin, request);
         if (rootRefused && refusesRootCredentials(request, rootLogin)) {
             // The other valves do not run: nothing checks the password.
@@ -162,6 +173,14 @@ public class SudoAuthValve extends BaseAuthValve {
         SudoAudit.LOG.warn("sudo: ROOT_LOGIN_REFUSED via={} address={} method={} uri={}", via,
                 SudoAudit.clean(RootLoginGate.clientAddress(request, rootLogin.isTrustForwardedFor())),
                 SudoAudit.clean(request.getMethod()), SudoAudit.clean(request.getRequestURI()));
+    }
+
+    /**
+     * The session filter of the core puts its context on the request before it runs the pipeline.
+     * A run that finds no context there comes before that filter.
+     */
+    private static boolean runsBeforeTheSessionFilter(HttpServletRequest request) {
+        return request != null && request.getAttribute(AuthValveContext.class.getName()) == null;
     }
 
     private void applyElevation(AuthValveContext authContext) {

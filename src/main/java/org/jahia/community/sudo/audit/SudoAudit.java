@@ -34,8 +34,14 @@ public final class SudoAudit {
         StringBuilder cleaned = new StringBuilder(cut.length());
         for (int i = 0; i < cut.length(); i++) {
             char c = cut.charAt(i);
-            cleaned.append(Character.isISOControl(c) ? '_' : c);
+            cleaned.append(breaksALogLine(c) ? '_' : c);
         }
         return cleaned.toString();
+    }
+
+    /** Control characters, and the two Unicode separators that some log viewers start a new line on. */
+    private static boolean breaksALogLine(char c) {
+        int type = Character.getType(c);
+        return Character.isISOControl(c) || type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR;
     }
 }
