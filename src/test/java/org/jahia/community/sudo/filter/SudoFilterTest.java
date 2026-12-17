@@ -282,6 +282,35 @@ public class SudoFilterTest {
     }
 
     @Test
+    public void restoresTheRealUserEvenWhenTheSessionCannotBeChecked() throws Exception {
+        elevateAliceToRoot();
+        when(request.getSession(false)).thenThrow(new IllegalArgumentException("boom"));
+
+        filter.doFilter(request, response, chain);
+
+        InOrder order = inOrder(sessionFactory, chain);
+        order.verify(sessionFactory).setCurrentUser(root);
+        order.verify(chain).doFilter(request, response);
+        order.verify(sessionFactory).setCurrentUser(alice);
+        assertNull(MDC.get(SudoConstants.MDC_KEY));
+    }
+
+    @Test
+    public void restoresTheRealUserWhenTheSwitchItselfFails() throws Exception {
+        elevateAliceToRoot();
+        doThrow(new IllegalStateException("boom")).when(sessionFactory).setCurrentUser(root);
+
+        try {
+            filter.doFilter(request, response, chain);
+            fail("a request must not go on when its identity is unknown");
+        } catch (IllegalStateException expected) {
+            verify(sessionFactory).setCurrentUser(alice);
+            verify(chain, never()).doFilter(any(), any());
+            assertNull(MDC.get(SudoConstants.MDC_KEY));
+        }
+    }
+
+    @Test
     public void stripsLineBreaksFromNamesBeforeTheyReachTheLogs() throws Exception {
         JahiaUser odd = user("ali\r\nce", "/users/alice");
         when(sessionFactory.getCurrentUser()).thenReturn(odd);

@@ -38,7 +38,7 @@ import java.util.Set;
  * an elevation can end, be revoked or be lost, and the session falls back to the real user by
  * itself.
  * <p>
- * A failure in this filter never blocks a request: the request goes on as the real user.
+ * A failure to read the elevation never blocks a request: the request goes on as the real user.
  * <p>
  * It also completes the block of the direct root login. The valve of this module refuses root in
  * the authentication pipeline, but code that runs inside a request can sign a user in without the
@@ -144,13 +144,21 @@ public class SudoFilter extends AbstractServletFilter {
         SudoAudit.LOG.info("sudo: REQUEST user={} target={} method={} uri={} ip={}", realName, targetName,
                 SudoAudit.clean(request.getMethod()), SudoAudit.clean(request.getRequestURI()),
                 SudoAudit.clean(request.getRemoteAddr()));
-        sessionFactory.setCurrentUser(targetUser);
-        MDC.put(SudoConstants.MDC_KEY, realName + " as " + targetName);
         try {
+            sessionFactory.setCurrentUser(targetUser);
+            MDC.put(SudoConstants.MDC_KEY, realName + " as " + targetName);
             chain.doFilter(request, response);
         } finally {
-            MDC.remove(SudoConstants.MDC_KEY);
+            endElevatedRequest(request, realUser, targetUser);
+        }
+    }
+
+    private void endElevatedRequest(HttpServletRequest request, JahiaUser realUser, JahiaUser targetUser) {
+        try {
+            // First, and whatever the next steps do: the thread stops being the target account.
             sessionFactory.setCurrentUser(realUser);
+        } finally {
+            MDC.remove(SudoConstants.MDC_KEY);
             guardSession(request, realUser, targetUser);
         }
     }
@@ -195,6 +203,9 @@ public class SudoFilter extends AbstractServletFilter {
             }
         } catch (IllegalStateException e) {
             LOGGER.debug("The session ended during the elevated request: nothing to check", e);
+        } catch (RuntimeException e) {
+            // Not thrown further: it would hide the outcome of the request itself.
+            LOGGER.error("Cannot check the session after an elevated request", e);
         }
     }
 }

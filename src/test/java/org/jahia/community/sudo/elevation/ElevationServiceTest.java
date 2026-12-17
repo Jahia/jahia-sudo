@@ -13,6 +13,10 @@ import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpSession;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.Optional;
 
 import static org.junit.Assert.assertEquals;
@@ -195,6 +199,57 @@ public class ElevationServiceTest {
         assertEquals(ElevationError.THROTTLED, result.getError());
         verify(passwordVerifier, times(3)).verify(any(), anyString());
         assertTrue(sessionAttributes.isEmpty());
+    }
+
+    @Test
+    public void wrongProofsSentAtTheSameTimeCannotPassTheLimit() throws Exception {
+        int threads = 32;
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        CountDownLatch start = new CountDownLatch(1);
+        CountDownLatch done = new CountDownLatch(threads);
+        try {
+            for (int i = 0; i < threads; i++) {
+                pool.execute(() -> {
+                    try {
+                        start.await();
+                        service.elevate(request, "password", "wrong", null);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    } finally {
+                        done.countDown();
+                    }
+                });
+            }
+            start.countDown();
+            assertTrue(done.await(20, TimeUnit.SECONDS));
+        } finally {
+            pool.shutdownNow();
+        }
+
+        // 3 attempts are allowed: no more than 3 proofs reach the verifier, however many arrive.
+        verify(passwordVerifier, times(3)).verify(any(), anyString());
+    }
+
+    @Test
+    public void aNewConfigurationDuringTheProofCheckWins() {
+        when(passwordVerifier.verify(aliceNode, "s3cret")).thenAnswer(invocation -> {
+            service.configure(rules("rule.admins.users", "alice", "rule.admins.target", "deployer"));
+            return true;
+        });
+
+        service.elevate(request, "password", "s3cret", null);
+
+        assertFalse("the rule no longer leads to root", service.resolve(request, alice).isPresent());
+    }
+
+    @Test
+    public void revokingKeepsTheSettings() {
+        service.configure(rules("rule.admins.users", "alice", "elevation.durationSeconds", "120"));
+
+        service.revokeAll();
+
+        assertEquals(120, service.getSettings().getDurationSeconds());
+        assertEquals(1, service.getSettings().getRules().size());
     }
 
     @Test
@@ -503,6 +558,25 @@ public class ElevationServiceTest {
         service.configure(rules("rule.site.groups", "site-admins:acme"));
 
         assertTrue(service.elevate(request, "password", "pw", null).isSuccess());
+    }
+
+    @Test
+    public void endsTheElevationWhenTheRealAccountIsLockedAfterTheGrant() {
+        // An administrator locks an account that was taken over: its elevation must end at once.
+        service.elevate(request, "password", "s3cret", null);
+        when(aliceNode.isAccountLocked()).thenReturn(true);
+
+        assertFalse(service.resolve(request, alice).isPresent());
+        assertFalse(sessionAttributes.containsKey(ATTR));
+    }
+
+    @Test
+    public void endsTheElevationWhenTheRealAccountIsDeletedAfterTheGrant() {
+        service.elevate(request, "password", "s3cret", null);
+        when(userManager.lookupUserByPath(ALICE_PATH)).thenReturn(null);
+
+        assertFalse(service.resolve(request, alice).isPresent());
+        assertFalse(sessionAttributes.containsKey(ATTR));
     }
 
     @Test

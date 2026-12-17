@@ -122,11 +122,15 @@ public class SudoAuthValve extends BaseAuthValve {
         if (via == null) {
             return false;
         }
-        if (RootLoginGate.VIA_FORM.equals(via)) {
-            request.setAttribute(LoginEngineAuthValveImpl.VALVE_RESULT, LoginEngineAuthValveImpl.UNKNOWN_USER);
+        try {
+            if (RootLoginGate.VIA_FORM.equals(via)) {
+                request.setAttribute(LoginEngineAuthValveImpl.VALVE_RESULT, LoginEngineAuthValveImpl.UNKNOWN_USER);
+            }
+            RootLoginGate.endRootSession(request);
+            auditRefusal(via, request, rootLogin);
+        } catch (RuntimeException e) {
+            LOGGER.error("The login of root is refused, but what follows the refusal failed", e);
         }
-        RootLoginGate.endRootSession(request);
-        auditRefusal(via, request, rootLogin);
         return true;
     }
 
@@ -139,13 +143,18 @@ public class SudoAuthValve extends BaseAuthValve {
         if (user == null || !user.isRoot()) {
             return false;
         }
-        HttpServletRequest request = authContext.getRequest();
+        // First, and whatever the next steps do: the request stops being root.
         authContext.getSessionFactory().setCurrentUser(null);
-        RootLoginGate.endRootSession(request);
-        if (LoginEngineAuthValveImpl.OK.equals(request.getAttribute(LoginEngineAuthValveImpl.VALVE_RESULT))) {
-            request.setAttribute(LoginEngineAuthValveImpl.VALVE_RESULT, LoginEngineAuthValveImpl.UNKNOWN_USER);
+        HttpServletRequest request = authContext.getRequest();
+        try {
+            RootLoginGate.endRootSession(request);
+            if (LoginEngineAuthValveImpl.OK.equals(request.getAttribute(LoginEngineAuthValveImpl.VALVE_RESULT))) {
+                request.setAttribute(LoginEngineAuthValveImpl.VALVE_RESULT, LoginEngineAuthValveImpl.UNKNOWN_USER);
+            }
+            auditRefusal(authContext.isAuthRetrievedFromSession() ? VIA_SESSION : VIA_VALVE, request, rootLogin);
+        } catch (RuntimeException e) {
+            LOGGER.error("Root is refused, but what follows the refusal failed", e);
         }
-        auditRefusal(authContext.isAuthRetrievedFromSession() ? VIA_SESSION : VIA_VALVE, request, rootLogin);
         return true;
     }
 

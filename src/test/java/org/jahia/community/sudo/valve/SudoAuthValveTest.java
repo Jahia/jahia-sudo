@@ -315,6 +315,18 @@ public class SudoAuthValveTest {
     }
 
     @Test
+    public void refusesRootEvenWhenItsSessionCannotBeRead() throws Exception {
+        configure("rootLogin", "deny");
+        when(sessionFactory.getCurrentUser()).thenReturn(root);
+        when(request.getSession(false)).thenThrow(new IllegalArgumentException("boom"));
+
+        valve.invoke(authContext, valveContext);
+
+        verify(sessionFactory).setCurrentUser(null);
+        verify(elevationService, never()).resolve(any(), any());
+    }
+
+    @Test
     public void turnsALoginThatSucceededAsRootIntoAFailedLogin() throws Exception {
         configure("rootLogin", "deny");
         when(authContext.isAuthRetrievedFromSession()).thenReturn(false);

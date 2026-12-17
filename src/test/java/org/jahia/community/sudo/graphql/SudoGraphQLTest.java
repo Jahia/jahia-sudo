@@ -1,11 +1,16 @@
 package org.jahia.community.sudo.graphql;
 
 import graphql.GraphQLContext;
+import graphql.annotations.annotationTypes.GraphQLField;
+import graphql.annotations.annotationTypes.GraphQLName;
+import graphql.annotations.annotationTypes.GraphQLTypeExtension;
 import graphql.schema.DataFetchingEnvironment;
 import org.jahia.community.sudo.elevation.ElevationError;
 import org.jahia.community.sudo.elevation.ElevationResult;
 import org.jahia.community.sudo.elevation.ElevationService;
 import org.jahia.community.sudo.elevation.ElevationStatus;
+import org.jahia.modules.graphql.provider.dxm.DXGraphQLExtensionsProvider;
+import org.jahia.modules.graphql.provider.dxm.DXGraphQLProvider;
 import org.jahia.modules.graphql.provider.dxm.DataFetchingException;
 import org.jahia.modules.graphql.provider.dxm.util.ContextUtil;
 import org.jahia.osgi.BundleUtils;
@@ -15,10 +20,13 @@ import org.junit.Test;
 import org.mockito.MockedStatic;
 
 import javax.servlet.http.HttpServletRequest;
+import java.lang.reflect.Method;
+import java.util.Arrays;
+import java.util.List;
+import java.util.stream.Collectors;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -56,10 +64,21 @@ public class SudoGraphQLTest {
     }
 
     @Test
-    public void theModuleAddsOneEntryPointToEachRootType() {
-        assertNotNull(SudoQueryExtension.sudo());
-        assertNotNull(SudoMutationExtension.sudo());
-        assertNotNull(new SudoGraphQLProvider());
+    public void theModuleAddsOneEntryPointToEachRootType() throws Exception {
+        // One field named "sudo" on each root type; every operation is nested under it.
+        assertEquals(DXGraphQLProvider.Query.class,
+                SudoQueryExtension.class.getAnnotation(GraphQLTypeExtension.class).value());
+        assertEquals(DXGraphQLProvider.Mutation.class,
+                SudoMutationExtension.class.getAnnotation(GraphQLTypeExtension.class).value());
+        for (Class<?> extension : new Class<?>[]{SudoQueryExtension.class, SudoMutationExtension.class}) {
+            List<Method> fields = Arrays.stream(extension.getDeclaredMethods())
+                    .filter(method -> method.isAnnotationPresent(GraphQLField.class)).collect(Collectors.toList());
+            assertEquals(extension.getSimpleName(), 1, fields.size());
+            assertEquals("sudo", fields.get(0).getAnnotation(GraphQLName.class).value());
+        }
+        assertEquals(SudoQuery.class, SudoQueryExtension.sudo().getClass());
+        assertEquals(SudoMutation.class, SudoMutationExtension.sudo().getClass());
+        assertTrue(new SudoGraphQLProvider() instanceof DXGraphQLExtensionsProvider);
     }
 
     @Test

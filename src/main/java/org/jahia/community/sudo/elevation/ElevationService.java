@@ -57,8 +57,8 @@ public class ElevationService {
     private final GroupMembership membership = this::isMemberOfGroup;
 
     private volatile LongSupplier clock = System::currentTimeMillis;
-    private volatile SudoSettings settings = SudoSettings.disabled();
-    private volatile String generation = newGeneration();
+    /** The settings and the generation change together, so they are read together. */
+    private volatile State state = new State(SudoSettings.disabled(), newGeneration());
     private volatile JahiaUserManagerService userManager;
     private volatile JahiaGroupManagerService groupManager;
 
@@ -96,10 +96,9 @@ public class ElevationService {
      */
     @Activate
     @Modified
-    public void configure(Map<String, Object> properties) {
+    public synchronized void configure(Map<String, Object> properties) {
         SudoSettings read = SudoSettings.fromProperties(properties);
-        settings = read;
-        generation = newGeneration();
+        state = new State(read, newGeneration());
         read.getWarnings().forEach(warning -> LOGGER.warn("Sudo configuration: {}", warning));
         LOGGER.info("Sudo is {} with {} rule(s); an elevation lasts {} s; every earlier elevation is ended",
                 read.isEnabled() ? "enabled" : "disabled", read.getRules().size(), read.getDurationSeconds());
@@ -114,7 +113,7 @@ public class ElevationService {
     }
 
     public SudoSettings getSettings() {
-        return settings;
+        return state.settings;
     }
 
     /** @return the types of proof that can be checked now */
@@ -137,9 +136,11 @@ public class ElevationService {
      * @return the outcome; never null
      */
     public ElevationResult elevate(HttpServletRequest request, String proofType, String proofValue, String target) {
-        SudoSettings current = settings;
-        // Read before the proof is checked: a revocation that happens meanwhile must win.
-        String grantGeneration = generation;
+        // Read once, before the proof is checked: a revocation or a new configuration that comes
+        // meanwhile must win, so the elevation carries the generation of the rules that granted it.
+        State granting = state;
+        SudoSettings current = granting.settings;
+        String grantGeneration = granting.generation;
         String proof = isBlank(proofType) ? SudoConstants.PROOF_PASSWORD : proofType.trim().toLowerCase(Locale.ROOT);
         String targetName = isBlank(target) ? SudoConstants.ROOT_TARGET : target.trim();
         JahiaUser user = sessionUser(request);
@@ -182,8 +183,12 @@ public class ElevationService {
         if (realPath.equals(targetNode.getPath())) {
             return refuse(request, user, ElevationError.NOT_ALLOWED, targetName, proof);
         }
+        // The attempt is counted before the proof is checked; a proof that is accepted clears the
+        // count. Proofs sent at the same time cannot all be checked.
+        if (!limiter.tryAcquire(realPath, current.getMaxAttempts(), windowMillis)) {
+            return refuse(request, user, ElevationError.THROTTLED, targetName, proof);
+        }
         if (!isProofValid(verifier, realNode, proofValue)) {
-            limiter.recordFailure(realPath, windowMillis);
             return refuse(request, user, ElevationError.PROOF_FAILED, targetName, proof);
         }
         return grant(request, session, user, targetNode.getPath(), targetUser, rule.get(), proof, grantGeneration,
@@ -248,7 +253,8 @@ public class ElevationService {
     }
 
     private Optional<ActiveElevation> evaluate(HttpSession session, JahiaUser sessionUser, Object stored) {
-        SudoSettings current = settings;
+        State valid = state;
+        SudoSettings current = valid.settings;
         Optional<Elevation> decoded = stored instanceof String ? Elevation.decode((String) stored) : Optional.empty();
         if (!current.isEnabled() || decoded.isEmpty()) {
             return end(session, sessionUser, null, "disabled or unreadable");
@@ -270,7 +276,7 @@ public class ElevationService {
         if (sessionUser.isRoot()) {
             return end(session, sessionUser, elevation, "root needs no elevation");
         }
-        if (!generation.equals(elevation.getGeneration())) {
+        if (!valid.generation.equals(elevation.getGeneration())) {
             return end(session, sessionUser, elevation, "revoked");
         }
         if (elevation.isExpiredAt(now())) {
@@ -280,6 +286,12 @@ public class ElevationService {
                 .filter(candidate -> candidate.getId().equals(elevation.getRuleId())).findFirst().orElse(null);
         if (rule == null || !SudoPolicy.matchesUser(rule, sessionUser, membership)) {
             return end(session, sessionUser, elevation, "no longer allowed by its rule");
+        }
+        // The core checks the account of each request too, but not on every path that runs the
+        // authentication pipeline: an account that is locked or deleted loses its elevation here.
+        JCRUserNode realNode = lookupByPath(elevation.getRealUserPath());
+        if (realNode == null || realNode.isAccountLocked()) {
+            return end(session, sessionUser, elevation, "real user unavailable");
         }
         JCRUserNode targetNode = lookupByPath(elevation.getTargetUserPath());
         JahiaUser targetUser = targetNode == null || targetNode.isAccountLocked() ? null : targetNode.getJahiaUser();
@@ -338,8 +350,8 @@ public class ElevationService {
      * Ends every elevation that this cluster node granted. Each record is removed from its session
      * at the next request of that session.
      */
-    public void revokeAll() {
-        generation = newGeneration();
+    public synchronized void revokeAll() {
+        state = new State(state.settings, newGeneration());
         SudoAudit.LOG.warn("sudo: REVOKED_ALL every elevation granted by this node is ended");
     }
 
@@ -347,6 +359,17 @@ public class ElevationService {
 
     private long now() {
         return clock.getAsLong();
+    }
+
+    /** What an elevation is granted under, and checked against. Immutable. */
+    private static final class State {
+        private final SudoSettings settings;
+        private final String generation;
+
+        private State(SudoSettings settings, String generation) {
+            this.settings = settings;
+            this.generation = generation;
+        }
     }
 
     private static String newGeneration() {
