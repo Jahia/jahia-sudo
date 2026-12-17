@@ -2,6 +2,7 @@ package org.jahia.community.sudo.filter;
 
 import org.jahia.api.Constants;
 import org.jahia.community.sudo.SudoConstants;
+import org.jahia.community.sudo.config.SudoSettings;
 import org.jahia.community.sudo.elevation.ActiveElevation;
 import org.jahia.community.sudo.elevation.Elevation;
 import org.jahia.community.sudo.elevation.ElevationService;
@@ -21,6 +22,8 @@ import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import javax.servlet.http.HttpSession;
 import java.io.IOException;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.Assert.assertEquals;
@@ -67,6 +70,9 @@ public class SudoFilterTest {
         when(authContext.isAuthRetrievedFromSession()).thenReturn(true);
         when(sessionFactory.getCurrentUser()).thenReturn(alice);
         when(elevationService.resolve(any(), any())).thenReturn(Optional.empty());
+        when(root.isRoot()).thenReturn(true);
+        when(request.getRemoteAddr()).thenReturn("203.0.113.7");
+        configure();
 
         filter = new SudoFilter();
         filter.setElevationService(elevationService);
@@ -79,6 +85,26 @@ public class SudoFilterTest {
         when(user.getName()).thenReturn(name);
         when(user.getLocalPath()).thenReturn(path);
         return user;
+    }
+
+    /** One rule leads to root, plus the given properties. */
+    private void configure(String... keyValues) {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("rule.admins.groups", "sudoers");
+        for (int i = 0; i < keyValues.length; i += 2) {
+            properties.put(keyValues[i], keyValues[i + 1]);
+        }
+        when(elevationService.getSettings()).thenReturn(SudoSettings.fromProperties(properties));
+    }
+
+    /** A request of a visitor during which some code signs root in and stores it in the session. */
+    private HttpSession aLoginInsideTheRequestStoresRootInTheSession() {
+        when(authContext.isAuthRetrievedFromSession()).thenReturn(false);
+        when(sessionFactory.getCurrentUser()).thenReturn(null);
+        HttpSession session = mock(HttpSession.class);
+        when(session.getAttribute(Constants.SESSION_USER)).thenReturn(root);
+        when(request.getSession(false)).thenReturn(session);
+        return session;
     }
 
     private void elevateAliceToRoot() {
@@ -281,5 +307,79 @@ public class SudoFilterTest {
 
         verify(chain).doFilter(plainRequest, plainResponse);
         verify(plainRequest, never()).setAttribute(anyString(), any());
+    }
+
+    // ------------------------------------------------------------ direct root login
+
+    @Test
+    public void endsARootSessionThatALoginInsideTheRequestCreated() throws Exception {
+        // A login made by code that runs inside the request does not go through the pipeline.
+        configure("rootLogin", "deny");
+        HttpSession session = aLoginInsideTheRequestStoresRootInTheSession();
+
+        filter.doFilter(request, response, chain);
+
+        InOrder order = inOrder(chain, session);
+        order.verify(chain).doFilter(request, response);
+        order.verify(session).invalidate();
+    }
+
+    @Test
+    public void endsThatSessionEvenWhenTheRequestFails() throws Exception {
+        configure("rootLogin", "deny");
+        HttpSession session = aLoginInsideTheRequestStoresRootInTheSession();
+        doThrow(new ServletException("boom")).when(chain).doFilter(request, response);
+
+        try {
+            filter.doFilter(request, response, chain);
+            fail("the failure of the request must reach the container");
+        } catch (ServletException expected) {
+            verify(session).invalidate();
+        }
+    }
+
+    @Test
+    public void leavesARootSessionAloneWhenRootMaySignIn() throws Exception {
+        HttpSession session = aLoginInsideTheRequestStoresRootInTheSession();
+
+        filter.doFilter(request, response, chain);
+
+        verify(session, never()).invalidate();
+    }
+
+    @Test
+    public void leavesARootSessionAloneFromAnAllowedAddress() throws Exception {
+        configure("rootLogin", "deny", "rootLogin.allowedIps", "203.0.113.7");
+        HttpSession session = aLoginInsideTheRequestStoresRootInTheSession();
+
+        filter.doFilter(request, response, chain);
+
+        verify(session, never()).invalidate();
+    }
+
+    @Test
+    public void anElevationToRootIsNotARootSession() throws Exception {
+        configure("rootLogin", "deny");
+        elevateAliceToRoot();
+        HttpSession session = mock(HttpSession.class);
+        when(session.getAttribute(Constants.SESSION_USER)).thenReturn(alice);
+        when(request.getSession(false)).thenReturn(session);
+
+        filter.doFilter(request, response, chain);
+
+        verify(sessionFactory).setCurrentUser(root);
+        verify(session, never()).invalidate();
+    }
+
+    @Test
+    public void theRootCheckNeverCreatesASessionAndNeverFailsARequest() throws Exception {
+        configure("rootLogin", "deny");
+        when(request.getSession(false)).thenThrow(new IllegalArgumentException("boom"));
+
+        filter.doFilter(request, response, chain);
+
+        verify(chain).doFilter(request, response);
+        verify(request, never()).getSession();
+        verify(request, never()).getSession(true);
     }
 }

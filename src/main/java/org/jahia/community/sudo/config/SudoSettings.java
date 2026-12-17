@@ -2,6 +2,8 @@ package org.jahia.community.sudo.config;
 
 import org.jahia.community.sudo.SudoConstants;
 import org.jahia.community.sudo.policy.PolicyRule;
+import org.jahia.community.sudo.policy.SudoPolicy;
+import org.jahia.community.sudo.rootlogin.RootLoginSettings;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -58,15 +60,17 @@ public final class SudoSettings {
     private final int maxAttempts;
     private final int attemptWindowSeconds;
     private final List<PolicyRule> rules;
+    private final RootLoginSettings rootLogin;
     private final List<String> warnings;
 
     private SudoSettings(boolean enabled, int durationSeconds, int maxAttempts, int attemptWindowSeconds,
-            List<PolicyRule> rules, List<String> warnings) {
+            List<PolicyRule> rules, RootLoginSettings rootLogin, List<String> warnings) {
         this.enabled = enabled;
         this.durationSeconds = durationSeconds;
         this.maxAttempts = maxAttempts;
         this.attemptWindowSeconds = attemptWindowSeconds;
         this.rules = Collections.unmodifiableList(new ArrayList<>(rules));
+        this.rootLogin = rootLogin;
         this.warnings = Collections.unmodifiableList(new ArrayList<>(warnings));
     }
 
@@ -75,7 +79,8 @@ public final class SudoSettings {
      */
     public static SudoSettings disabled() {
         return new SudoSettings(false, DEFAULT_DURATION_SECONDS, DEFAULT_MAX_ATTEMPTS,
-                DEFAULT_ATTEMPT_WINDOW_SECONDS, Collections.emptyList(), Collections.emptyList());
+                DEFAULT_ATTEMPT_WINDOW_SECONDS, Collections.emptyList(), RootLoginSettings.open(),
+                Collections.emptyList());
     }
 
     /**
@@ -99,7 +104,10 @@ public final class SudoSettings {
         int window = readInt(values, KEY_ATTEMPT_WINDOW, DEFAULT_ATTEMPT_WINDOW_SECONDS, MIN_ATTEMPT_WINDOW_SECONDS,
                 MAX_ATTEMPT_WINDOW_SECONDS, warnings);
         List<PolicyRule> rules = readRules(values, warnings);
-        return new SudoSettings(enabled, duration, maxAttempts, window, rules, warnings);
+        // Root may only be refused a direct login while an elevation can still lead to it.
+        boolean rootReachable = enabled && SudoPolicy.grantsTarget(rules, SudoConstants.ROOT_TARGET);
+        RootLoginSettings rootLogin = RootLoginSettings.read(values, rootReachable, warnings);
+        return new SudoSettings(enabled, duration, maxAttempts, window, rules, rootLogin, warnings);
     }
 
     private static boolean readEnabled(String value, List<String> warnings) {
@@ -242,6 +250,11 @@ public final class SudoSettings {
     /** @return the rules, ordered by identifier; cannot be modified */
     public List<PolicyRule> getRules() {
         return rules;
+    }
+
+    /** @return whether the root account may sign in directly, and from where */
+    public RootLoginSettings getRootLogin() {
+        return rootLogin;
     }
 
     /** @return what the operator should fix in the configuration; cannot be modified */

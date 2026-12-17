@@ -1,5 +1,7 @@
 package org.jahia.community.sudo.valve;
 
+import org.jahia.api.Constants;
+import org.jahia.community.sudo.config.SudoSettings;
 import org.jahia.community.sudo.elevation.ActiveElevation;
 import org.jahia.community.sudo.elevation.Elevation;
 import org.jahia.community.sudo.elevation.ElevationService;
@@ -9,14 +11,21 @@ import org.jahia.pipelines.valves.Valve;
 import org.jahia.pipelines.valves.ValveContext;
 import org.jahia.services.content.JCRSessionFactory;
 import org.jahia.services.usermanager.JahiaUser;
+import org.jahia.services.usermanager.JahiaUserManagerService;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.InOrder;
 
 import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpSession;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -35,6 +44,7 @@ public class SudoAuthValveTest {
     private JCRSessionFactory sessionFactory;
     private JahiaUser alice;
     private JahiaUser root;
+    private JahiaUserManagerService userManager;
 
     @Before
     public void setUp() {
@@ -53,10 +63,39 @@ public class SudoAuthValveTest {
         when(authContext.isAuthRetrievedFromSession()).thenReturn(true);
         when(sessionFactory.getCurrentUser()).thenReturn(alice);
         when(elevationService.resolve(any(), any())).thenReturn(Optional.empty());
+        when(root.isRoot()).thenReturn(true);
+        when(request.getRemoteAddr()).thenReturn("203.0.113.7");
+        userManager = mock(JahiaUserManagerService.class);
+        when(userManager.getRootUserName()).thenReturn("root");
+        configure();
 
         valve = new SudoAuthValve();
         valve.setAuthPipeline(pipeline);
         valve.setElevationService(elevationService);
+        valve.setUserManager(userManager);
+    }
+
+    /** One rule leads to root, plus the given properties. */
+    private void configure(String... keyValues) {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("rule.admins.groups", "sudoers");
+        for (int i = 0; i < keyValues.length; i += 2) {
+            properties.put(keyValues[i], keyValues[i + 1]);
+        }
+        when(elevationService.getSettings()).thenReturn(SudoSettings.fromProperties(properties));
+    }
+
+    private void postLoginForm(String username) {
+        when(request.getParameter("doLogin")).thenReturn("true");
+        when(request.getParameter("username")).thenReturn(username);
+        when(request.getParameter("password")).thenReturn("a-password");
+    }
+
+    private HttpSession sessionOf(JahiaUser user) {
+        HttpSession session = mock(HttpSession.class);
+        when(session.getAttribute(Constants.SESSION_USER)).thenReturn(user);
+        when(request.getSession(false)).thenReturn(session);
+        return session;
     }
 
     private static JahiaUser user(String name) {
@@ -184,5 +223,165 @@ public class SudoAuthValveTest {
         valve.invoke(authContext, valveContext);
 
         verify(elevationService, never()).resolve(any(), any());
+    }
+
+    // ------------------------------------------------------------ direct root login
+
+    @Test
+    public void rootSignsInDirectlyUnlessTheOperatorDeniesIt() throws Exception {
+        postLoginForm("root");
+        when(sessionFactory.getCurrentUser()).thenReturn(root);
+
+        valve.invoke(authContext, valveContext);
+
+        verify(valveContext).invokeNext(authContext);
+        verify(sessionFactory, never()).setCurrentUser(null);
+    }
+
+    @Test
+    public void refusesALoginFormThatNamesRootBeforeThePasswordIsChecked() throws Exception {
+        configure("rootLogin", "deny");
+        postLoginForm("root");
+
+        valve.invoke(authContext, valveContext);
+
+        // No other valve runs: the password is never checked, so the answer says nothing about it.
+        verify(valveContext, never()).invokeNext(any());
+        // The login servlet then answers as it does for a wrong password.
+        verify(request).setAttribute("login_valve_result", "unknown_user");
+        verify(elevationService, never()).resolve(any(), any());
+    }
+
+    @Test
+    public void refusesABasicHeaderThatNamesRootBeforeThePasswordIsChecked() throws Exception {
+        configure("rootLogin", "deny");
+        when(request.getHeader("Authorization")).thenReturn(
+                "Basic " + Base64.getEncoder().encodeToString("root:a-password".getBytes(StandardCharsets.UTF_8)));
+
+        valve.invoke(authContext, valveContext);
+
+        verify(valveContext, never()).invokeNext(any());
+        verify(request, never()).setAttribute(eq("login_valve_result"), any());
+    }
+
+    @Test
+    public void aRefusedLoginAlsoEndsARootSessionOfTheRequest() throws Exception {
+        configure("rootLogin", "deny");
+        postLoginForm("root");
+        HttpSession session = sessionOf(root);
+
+        valve.invoke(authContext, valveContext);
+
+        verify(session).invalidate();
+    }
+
+    @Test
+    public void theLoginOfAnotherUserGoesOnWhenRootIsDenied() throws Exception {
+        configure("rootLogin", "deny");
+        postLoginForm("alice");
+
+        valve.invoke(authContext, valveContext);
+
+        verify(valveContext).invokeNext(authContext);
+        verify(sessionFactory, never()).setCurrentUser(null);
+    }
+
+    @Test
+    public void refusesRootHoweverTheRequestSignedIn() throws Exception {
+        // A token, a cookie, single sign-on: whatever valve resolved root, root is refused.
+        configure("rootLogin", "deny");
+        when(authContext.isAuthRetrievedFromSession()).thenReturn(false);
+        when(sessionFactory.getCurrentUser()).thenReturn(root);
+        HttpSession session = sessionOf(alice);
+
+        valve.invoke(authContext, valveContext);
+
+        verify(valveContext).invokeNext(authContext);
+        verify(sessionFactory).setCurrentUser(null);
+        verify(session, never()).invalidate();
+        verify(elevationService, never()).resolve(any(), any());
+    }
+
+    @Test
+    public void endsARootSessionThatStartedBeforeTheBlock() throws Exception {
+        configure("rootLogin", "deny");
+        when(sessionFactory.getCurrentUser()).thenReturn(root);
+        HttpSession session = sessionOf(root);
+
+        valve.invoke(authContext, valveContext);
+
+        verify(sessionFactory).setCurrentUser(null);
+        verify(session).invalidate();
+    }
+
+    @Test
+    public void turnsALoginThatSucceededAsRootIntoAFailedLogin() throws Exception {
+        configure("rootLogin", "deny");
+        when(authContext.isAuthRetrievedFromSession()).thenReturn(false);
+        when(sessionFactory.getCurrentUser()).thenReturn(root);
+        when(request.getAttribute("login_valve_result")).thenReturn("ok");
+
+        valve.invoke(authContext, valveContext);
+
+        verify(request).setAttribute("login_valve_result", "unknown_user");
+    }
+
+    @Test
+    public void neverCreatesASessionToRefuseRoot() throws Exception {
+        configure("rootLogin", "deny");
+        when(sessionFactory.getCurrentUser()).thenReturn(root);
+
+        valve.invoke(authContext, valveContext);
+
+        verify(request, never()).getSession();
+        verify(request, never()).getSession(true);
+        verify(authContext, never()).setInvalidateHttpSession(true);
+    }
+
+    @Test
+    public void letsRootInFromAnAllowedAddress() throws Exception {
+        configure("rootLogin", "deny", "rootLogin.allowedIps", "203.0.113.0/24");
+        postLoginForm("root");
+        when(sessionFactory.getCurrentUser()).thenReturn(root);
+
+        valve.invoke(authContext, valveContext);
+
+        verify(valveContext).invokeNext(authContext);
+        verify(sessionFactory, never()).setCurrentUser(null);
+    }
+
+    @Test
+    public void anElevationToRootStillWorksWhenRootIsDenied() throws Exception {
+        // The point of the block: root is reached through an elevation, not directly.
+        configure("rootLogin", "deny");
+        elevateAliceToRoot();
+
+        valve.invoke(authContext, valveContext);
+
+        verify(sessionFactory).setCurrentUser(root);
+        verify(sessionFactory, never()).setCurrentUser(null);
+    }
+
+    @Test
+    public void usesTheRealNameOfTheRootAccount() throws Exception {
+        configure("rootLogin", "deny");
+        when(userManager.getRootUserName()).thenReturn("superadmin");
+        postLoginForm("superadmin");
+
+        valve.invoke(authContext, valveContext);
+
+        verify(valveContext, never()).invokeNext(any());
+    }
+
+    @Test
+    public void whenTheCredentialsCannotBeReadTheResolvedUserIsStillChecked() throws Exception {
+        configure("rootLogin", "deny");
+        when(userManager.getRootUserName()).thenThrow(new IllegalStateException("repository not ready"));
+        when(sessionFactory.getCurrentUser()).thenReturn(root);
+
+        valve.invoke(authContext, valveContext);
+
+        verify(valveContext).invokeNext(authContext);
+        verify(sessionFactory).setCurrentUser(null);
     }
 }

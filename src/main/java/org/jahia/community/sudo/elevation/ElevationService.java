@@ -103,6 +103,10 @@ public class ElevationService {
         read.getWarnings().forEach(warning -> LOGGER.warn("Sudo configuration: {}", warning));
         LOGGER.info("Sudo is {} with {} rule(s); an elevation lasts {} s; every earlier elevation is ended",
                 read.isEnabled() ? "enabled" : "disabled", read.getRules().size(), read.getDurationSeconds());
+        if (read.getRootLogin().isDenied()) {
+            LOGGER.info("The direct login of root is denied, except from {} allowed address(es);"
+                    + " root is reached through an elevation", read.getRootLogin().getAllowedIps().getEntries().size());
+        }
         if (read.isEnabled() && read.getRules().isEmpty()) {
             LOGGER.info("Sudo has no rule: nobody can elevate. Add rule.<id>.users or rule.<id>.groups to {}.cfg",
                     SudoConstants.CONFIG_PID);

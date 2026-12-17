@@ -6,6 +6,7 @@ import org.apache.karaf.shell.api.action.lifecycle.Reference;
 import org.apache.karaf.shell.api.action.lifecycle.Service;
 import org.jahia.community.sudo.config.SudoSettings;
 import org.jahia.community.sudo.elevation.ElevationService;
+import org.jahia.community.sudo.rootlogin.RootLoginSettings;
 
 /**
  * {@code sudo:status}: what the module read from its configuration on this node.
@@ -30,11 +31,23 @@ public class StatusCommand implements Action {
         out.append("Failed proofs allowed: ").append(settings.getMaxAttempts()).append(" per ")
                 .append(settings.getAttemptWindowSeconds()).append(" s\n");
         out.append("Proofs that can be checked: ").append(elevationService.getProofTypes()).append('\n');
+        out.append("Direct login of root: ").append(describe(settings.getRootLogin())).append('\n');
         if (settings.getRules().isEmpty()) {
             out.append("No rule: nobody can elevate\n");
         }
         settings.getRules().forEach(rule -> out.append(rule).append('\n'));
         settings.getWarnings().forEach(warning -> out.append("WARNING: ").append(warning).append('\n'));
         return out.toString();
+    }
+
+    private static String describe(RootLoginSettings rootLogin) {
+        if (!rootLogin.isDenied()) {
+            return "allowed";
+        }
+        if (rootLogin.getAllowedIps().isEmpty()) {
+            return "denied from every address";
+        }
+        return "denied, except from " + rootLogin.getAllowedIps().getEntries()
+                + (rootLogin.isTrustForwardedFor() ? " (address read from X-Forwarded-For)" : "");
     }
 }

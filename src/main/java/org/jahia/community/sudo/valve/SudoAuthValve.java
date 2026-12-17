@@ -2,8 +2,11 @@ package org.jahia.community.sudo.valve;
 
 import org.jahia.community.sudo.audit.SudoAudit;
 import org.jahia.community.sudo.elevation.ElevationService;
+import org.jahia.community.sudo.rootlogin.RootLoginGate;
+import org.jahia.community.sudo.rootlogin.RootLoginSettings;
 import org.jahia.params.valves.AuthValveContext;
 import org.jahia.params.valves.BaseAuthValve;
+import org.jahia.params.valves.LoginEngineAuthValveImpl;
 import org.jahia.pipelines.Pipeline;
 import org.jahia.pipelines.PipelineException;
 import org.jahia.pipelines.valves.ValveContext;
@@ -27,6 +30,12 @@ import javax.servlet.http.HttpServletRequest;
  * itself, before the session filter, and never stores the user in the HTTP session. The run of the
  * session filter is left alone on purpose: that filter stores the user it gets in the session, so
  * the servlet filter of this module switches the identity after it.
+ * <p>
+ * It also holds the block of the direct root login, for every run of the pipeline. When the
+ * operator denied that login, a request is refused as root in two places: before the other valves,
+ * if it brings the name of root with a password, so that the password is never checked; and after
+ * them, if any valve resolved root, whatever the way (a session, a cookie, a token, single
+ * sign-on). An elevation to root is not a direct login and still works.
  */
 @Component(service = SudoAuthValve.class, immediate = true)
 public class SudoAuthValve extends BaseAuthValve {
@@ -35,9 +44,12 @@ public class SudoAuthValve extends BaseAuthValve {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SudoAuthValve.class);
     private static final int FIRST = 0;
+    private static final String VIA_SESSION = "session";
+    private static final String VIA_VALVE = "valve";
 
     private Pipeline authPipeline;
     private ElevationService elevationService;
+    private JahiaUserManagerService userManager;
 
     @Reference(service = Pipeline.class, target = "(type=authentication)")
     public void setAuthPipeline(Pipeline authPipeline) {
@@ -47,6 +59,11 @@ public class SudoAuthValve extends BaseAuthValve {
     @Reference
     public void setElevationService(ElevationService elevationService) {
         this.elevationService = elevationService;
+    }
+
+    @Reference
+    public void setUserManager(JahiaUserManagerService userManager) {
+        this.userManager = userManager;
     }
 
     @Activate
@@ -66,15 +83,76 @@ public class SudoAuthValve extends BaseAuthValve {
 
     @Override
     public void invoke(Object context, ValveContext valveContext) throws PipelineException {
-        valveContext.invokeNext(context);
         if (!isEnabled() || !(context instanceof AuthValveContext)) {
+            valveContext.invokeNext(context);
+            return;
+        }
+        AuthValveContext authContext = (AuthValveContext) context;
+        HttpServletRequest request = authContext.getRequest();
+        RootLoginSettings rootLogin = elevationService.getSettings().getRootLogin();
+        boolean rootRefused = request != null && RootLoginGate.isBlocked(rootLogin, request);
+        if (rootRefused && refusesRootCredentials(request, rootLogin)) {
+            // The other valves do not run: nothing checks the password.
+            return;
+        }
+        valveContext.invokeNext(context);
+        if (rootRefused && refusesRootUser(authContext, rootLogin)) {
             return;
         }
         try {
-            applyElevation((AuthValveContext) context);
+            applyElevation(authContext);
         } catch (RuntimeException e) {
             LOGGER.error("Cannot read the elevation of the session: the request goes on without it", e);
         }
+    }
+
+    /**
+     * Refuses a request that brings the name of root and a password, before the password is checked.
+     * The request goes on with no user, and the login servlet answers as for a wrong password.
+     */
+    private boolean refusesRootCredentials(HttpServletRequest request, RootLoginSettings rootLogin) {
+        String via;
+        try {
+            via = RootLoginGate.rootCredentialsIn(request, userManager.getRootUserName());
+        } catch (RuntimeException e) {
+            // Not a reason to fail the request: the user that the pipeline resolves is checked next.
+            LOGGER.warn("Cannot read the credentials of the request: the user it resolves to is checked instead", e);
+            return false;
+        }
+        if (via == null) {
+            return false;
+        }
+        if (RootLoginGate.VIA_FORM.equals(via)) {
+            request.setAttribute(LoginEngineAuthValveImpl.VALVE_RESULT, LoginEngineAuthValveImpl.UNKNOWN_USER);
+        }
+        RootLoginGate.endRootSession(request);
+        auditRefusal(via, request, rootLogin);
+        return true;
+    }
+
+    /**
+     * Refuses the user that the other valves resolved, if it is root. The request goes on with no
+     * user. A session that holds root is ended; the session of another user is left alone.
+     */
+    private boolean refusesRootUser(AuthValveContext authContext, RootLoginSettings rootLogin) {
+        JahiaUser user = authContext.getSessionFactory().getCurrentUser();
+        if (user == null || !user.isRoot()) {
+            return false;
+        }
+        HttpServletRequest request = authContext.getRequest();
+        authContext.getSessionFactory().setCurrentUser(null);
+        RootLoginGate.endRootSession(request);
+        if (LoginEngineAuthValveImpl.OK.equals(request.getAttribute(LoginEngineAuthValveImpl.VALVE_RESULT))) {
+            request.setAttribute(LoginEngineAuthValveImpl.VALVE_RESULT, LoginEngineAuthValveImpl.UNKNOWN_USER);
+        }
+        auditRefusal(authContext.isAuthRetrievedFromSession() ? VIA_SESSION : VIA_VALVE, request, rootLogin);
+        return true;
+    }
+
+    private static void auditRefusal(String via, HttpServletRequest request, RootLoginSettings rootLogin) {
+        SudoAudit.LOG.warn("sudo: ROOT_LOGIN_REFUSED via={} address={} method={} uri={}", via,
+                SudoAudit.clean(RootLoginGate.clientAddress(request, rootLogin.isTrustForwardedFor())),
+                SudoAudit.clean(request.getMethod()), SudoAudit.clean(request.getRequestURI()));
     }
 
     private void applyElevation(AuthValveContext authContext) {

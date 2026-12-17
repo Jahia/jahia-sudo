@@ -206,6 +206,88 @@ public class SudoSettingsTest {
         assertEquals(3, settings.getMaxAttempts());
     }
 
+    // ------------------------------------------------------------ direct root login
+
+    @Test
+    public void rootMayLogInDirectlyUnlessTheOperatorDeniesIt() {
+        SudoSettings settings = SudoSettings.fromProperties(null);
+
+        assertFalse(settings.getRootLogin().isDenied());
+        assertTrue(settings.getRootLogin().getAllowedIps().isEmpty());
+        assertFalse(settings.getRootLogin().isTrustForwardedFor());
+    }
+
+    @Test
+    public void deniesDirectRootLoginWhenARuleStillLeadsToRoot() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("rootLogin", " Deny ");
+        properties.put("rootLogin.allowedIps", "127.0.0.1, 10.0.0.0/8");
+        properties.put("rootLogin.trustForwardedFor", "true");
+        properties.put("rule.admins.groups", "sudoers");
+
+        SudoSettings settings = SudoSettings.fromProperties(properties);
+
+        assertTrue(settings.getRootLogin().isDenied());
+        assertEquals(2, settings.getRootLogin().getAllowedIps().getEntries().size());
+        assertTrue(settings.getRootLogin().isTrustForwardedFor());
+        assertTrue(settings.getWarnings().isEmpty());
+    }
+
+    @Test
+    public void refusesToCloseTheDoorWhenNoRuleLeadsToRoot() {
+        // Otherwise one line of configuration would leave root unreachable over HTTP.
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("rootLogin", "deny");
+        properties.put("rule.deploy.users", "alice");
+        properties.put("rule.deploy.target", "deployer");
+
+        SudoSettings settings = SudoSettings.fromProperties(properties);
+
+        assertFalse(settings.getRootLogin().isDenied());
+        assertEquals(1, settings.getWarnings().size());
+    }
+
+    @Test
+    public void refusesToCloseTheDoorWhenTheModuleIsDisabled() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("enabled", "false");
+        properties.put("rootLogin", "deny");
+        properties.put("rule.admins.groups", "sudoers");
+
+        SudoSettings settings = SudoSettings.fromProperties(properties);
+
+        assertFalse(settings.getRootLogin().isDenied());
+        assertEquals(1, settings.getWarnings().size());
+    }
+
+    @Test
+    public void aValueOfRootLoginThatIsNotKnownLeavesTheDoorOpen() {
+        // Root must never be blocked by a typing error.
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("rootLogin", "dney");
+        properties.put("rootLogin.trustForwardedFor", "yes");
+        properties.put("rule.admins.groups", "sudoers");
+
+        SudoSettings settings = SudoSettings.fromProperties(properties);
+
+        assertFalse(settings.getRootLogin().isDenied());
+        assertFalse(settings.getRootLogin().isTrustForwardedFor());
+        assertEquals(2, settings.getWarnings().size());
+    }
+
+    @Test
+    public void reportsInvalidAllowedAddresses() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("rootLogin", "deny");
+        properties.put("rootLogin.allowedIps", "127.0.0.1, localhost");
+        properties.put("rule.admins.groups", "sudoers");
+
+        SudoSettings settings = SudoSettings.fromProperties(properties);
+
+        assertEquals(1, settings.getRootLogin().getAllowedIps().getEntries().size());
+        assertEquals(1, settings.getWarnings().size());
+    }
+
     @Test(expected = UnsupportedOperationException.class)
     public void theRuleListCannotBeModified() {
         SudoSettings.fromProperties(null).getRules().add(null);

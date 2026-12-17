@@ -6,6 +6,8 @@ import org.jahia.community.sudo.SudoConstants;
 import org.jahia.community.sudo.audit.SudoAudit;
 import org.jahia.community.sudo.elevation.ActiveElevation;
 import org.jahia.community.sudo.elevation.ElevationService;
+import org.jahia.community.sudo.rootlogin.RootLoginGate;
+import org.jahia.community.sudo.rootlogin.RootLoginSettings;
 import org.jahia.params.valves.AuthValveContext;
 import org.jahia.services.content.JCRSessionFactory;
 import org.jahia.services.usermanager.JahiaUser;
@@ -37,6 +39,12 @@ import java.util.Set;
  * itself.
  * <p>
  * A failure in this filter never blocks a request: the request goes on as the real user.
+ * <p>
+ * It also completes the block of the direct root login. The valve of this module refuses root in
+ * the authentication pipeline, but code that runs inside a request can sign a user in without the
+ * pipeline (a login mutation, for example). When root is denied, a request that ends with root in
+ * its HTTP session loses that session, so that such a login never gives a session of root. It
+ * cannot undo what the rest of that one request did as root: see the README.
  */
 @Component(service = AbstractServletFilter.class, immediate = true)
 public class SudoFilter extends AbstractServletFilter {
@@ -85,6 +93,15 @@ public class SudoFilter extends AbstractServletFilter {
             return;
         }
         HttpServletRequest request = (HttpServletRequest) servletRequest;
+        try {
+            doFilterHttp(request, servletResponse, chain);
+        } finally {
+            endRootSessionIfRootIsDenied(request);
+        }
+    }
+
+    private void doFilterHttp(HttpServletRequest request, ServletResponse servletResponse, FilterChain chain)
+            throws IOException, ServletException {
         JahiaUser sessionUser = null;
         Optional<ActiveElevation> elevation = Optional.empty();
         try {
@@ -98,7 +115,7 @@ public class SudoFilter extends AbstractServletFilter {
             elevation = Optional.empty();
         }
         if (sessionUser == null || elevation.isEmpty()) {
-            chain.doFilter(servletRequest, servletResponse);
+            chain.doFilter(request, servletResponse);
             return;
         }
         runAs(request, servletResponse, chain, sessionUser, elevation.get().getTargetUser());
@@ -135,6 +152,25 @@ public class SudoFilter extends AbstractServletFilter {
             MDC.remove(SudoConstants.MDC_KEY);
             sessionFactory.setCurrentUser(realUser);
             guardSession(request, realUser, targetUser);
+        }
+    }
+
+    /**
+     * Ends the session of a request that finishes with root in it, when root is refused for this
+     * request. A session that held root at the start was already ended by the valve, so this only
+     * finds a login made while the request ran. With an elevation the session holds the real user,
+     * never root, so an elevated request is not concerned.
+     */
+    private void endRootSessionIfRootIsDenied(HttpServletRequest request) {
+        try {
+            RootLoginSettings rootLogin = elevationService.getSettings().getRootLogin();
+            if (RootLoginGate.isBlocked(rootLogin, request) && RootLoginGate.endRootSession(request)) {
+                SudoAudit.LOG.warn("sudo: ROOT_LOGIN_REFUSED via=request address={} method={} uri={}",
+                        SudoAudit.clean(RootLoginGate.clientAddress(request, rootLogin.isTrustForwardedFor())),
+                        SudoAudit.clean(request.getMethod()), SudoAudit.clean(request.getRequestURI()));
+            }
+        } catch (RuntimeException e) {
+            LOGGER.error("Cannot check the session for a direct login of root", e);
         }
     }
 

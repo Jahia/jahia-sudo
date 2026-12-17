@@ -41,6 +41,38 @@ public class SudoCommandsTest {
         assertTrue(output, output.contains("rule admins"));
         assertTrue(output, output.contains("sudoers"));
         assertTrue(output, output.contains("WARNING: 'elevation.maxAttempts'"));
+        assertTrue(output, output.contains("Direct login of root: allowed"));
+    }
+
+    @Test
+    public void statusShowsThatRootIsDeniedAndFromWhereItIsStillAllowed() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("rule.admins.groups", "sudoers");
+        properties.put("rootLogin", "deny");
+        properties.put("rootLogin.allowedIps", "127.0.0.1, 10.0.0.0/8");
+        properties.put("rootLogin.trustForwardedFor", "true");
+        when(service.getSettings()).thenReturn(SudoSettings.fromProperties(properties));
+        StatusCommand command = new StatusCommand();
+        command.setElevationService(service);
+
+        String output = String.valueOf(command.execute());
+
+        assertTrue(output, output.contains("Direct login of root: denied, except from [127.0.0.1, 10.0.0.0/8]"));
+        assertTrue(output, output.contains("X-Forwarded-For"));
+    }
+
+    @Test
+    public void statusShowsThatRootIsDeniedFromEverywhere() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("rule.admins.groups", "sudoers");
+        properties.put("rootLogin", "deny");
+        when(service.getSettings()).thenReturn(SudoSettings.fromProperties(properties));
+        StatusCommand command = new StatusCommand();
+        command.setElevationService(service);
+
+        String output = String.valueOf(command.execute());
+
+        assertTrue(output, output.contains("Direct login of root: denied from every address"));
     }
 
     @Test
