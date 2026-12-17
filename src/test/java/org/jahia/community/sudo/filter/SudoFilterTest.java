@@ -1,5 +1,6 @@
 package org.jahia.community.sudo.filter;
 
+import org.jahia.api.Constants;
 import org.jahia.community.sudo.SudoConstants;
 import org.jahia.community.sudo.elevation.ActiveElevation;
 import org.jahia.community.sudo.elevation.Elevation;
@@ -18,6 +19,7 @@ import javax.servlet.ServletRequest;
 import javax.servlet.ServletResponse;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
+import javax.servlet.http.HttpSession;
 import java.io.IOException;
 import java.util.Optional;
 
@@ -80,7 +82,7 @@ public class SudoFilterTest {
     }
 
     private void elevateAliceToRoot() {
-        Elevation elevation = new Elevation("/users/alice", "/users/root", 1L, 2L, "admins", "password");
+        Elevation elevation = new Elevation("/users/alice", "/users/root", 1L, 2L, "admins", "password", "g");
         when(elevationService.resolve(request, alice)).thenReturn(Optional.of(new ActiveElevation(elevation, root)));
     }
 
@@ -139,13 +141,49 @@ public class SudoFilterTest {
     }
 
     @Test
-    public void neverTouchesTheHttpSession() throws Exception {
+    public void neverCreatesAnHttpSession() throws Exception {
         elevateAliceToRoot();
 
         filter.doFilter(request, response, chain);
 
         verify(request, never()).getSession();
         verify(request, never()).getSession(true);
+    }
+
+    @Test
+    public void endsASessionInWhichTheElevatedRequestStoredTheTargetUser() throws Exception {
+        // Code that copies "the current user" into the session would turn a timed elevation into
+        // a full session of the target account.
+        elevateAliceToRoot();
+        HttpSession session = mock(HttpSession.class);
+        when(request.getSession(false)).thenReturn(session);
+        when(session.getAttribute(Constants.SESSION_USER)).thenReturn(root);
+
+        filter.doFilter(request, response, chain);
+
+        verify(session).invalidate();
+    }
+
+    @Test
+    public void leavesASessionThatStillHoldsTheRealUser() throws Exception {
+        elevateAliceToRoot();
+        HttpSession session = mock(HttpSession.class);
+        when(request.getSession(false)).thenReturn(session);
+        when(session.getAttribute(Constants.SESSION_USER)).thenReturn(alice);
+
+        filter.doFilter(request, response, chain);
+
+        verify(session, never()).invalidate();
+    }
+
+    @Test
+    public void survivesASessionThatTheElevatedRequestEnded() throws Exception {
+        elevateAliceToRoot();
+        when(request.getSession(false)).thenThrow(new IllegalStateException("invalidated"));
+
+        filter.doFilter(request, response, chain);
+
+        verify(sessionFactory).setCurrentUser(alice);
     }
 
     @Test
@@ -221,7 +259,7 @@ public class SudoFilterTest {
     public void stripsLineBreaksFromNamesBeforeTheyReachTheLogs() throws Exception {
         JahiaUser odd = user("ali\r\nce", "/users/alice");
         when(sessionFactory.getCurrentUser()).thenReturn(odd);
-        Elevation elevation = new Elevation("/users/alice", "/users/root", 1L, 2L, "admins", "password");
+        Elevation elevation = new Elevation("/users/alice", "/users/root", 1L, 2L, "admins", "password", "g");
         when(elevationService.resolve(request, odd)).thenReturn(Optional.of(new ActiveElevation(elevation, root)));
         final String[] seen = new String[1];
         doAnswer(i -> {

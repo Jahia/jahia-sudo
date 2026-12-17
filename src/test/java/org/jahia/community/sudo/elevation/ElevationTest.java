@@ -11,7 +11,7 @@ import static org.junit.Assert.assertTrue;
 public class ElevationTest {
 
     private static Elevation sample() {
-        return new Elevation("/users/ab/alice", "/users/root", 1_000L, 901_000L, "admins", "password");
+        return new Elevation("/users/ab/alice", "/users/root", 1_000L, 901_000L, "admins", "password", "gen-1");
     }
 
     @Test
@@ -26,6 +26,7 @@ public class ElevationTest {
         assertEquals(901_000L, elevation.getExpiresAt());
         assertEquals("admins", elevation.getRuleId());
         assertEquals("password", elevation.getProof());
+        assertEquals("gen-1", elevation.getGeneration());
     }
 
     @Test
@@ -58,35 +59,45 @@ public class ElevationTest {
         assertFalse(Elevation.decode(null).isPresent());
         assertFalse(Elevation.decode("").isPresent());
         assertFalse(Elevation.decode("garbage").isPresent());
-        assertFalse(Elevation.decode("v1|/users/a|/users/root|1|2|r").isPresent());
-        assertFalse(Elevation.decode("v9|/users/a|/users/root|1|2|r|password").isPresent());
+        assertFalse(Elevation.decode("v1|/users/a|/users/root|1|2|r|password").isPresent());
+        assertFalse(Elevation.decode("v9|/users/a|/users/root|1|2|r|password|g").isPresent());
     }
 
     @Test
     public void rejectsNumbersThatDoNotParseOrAreInconsistent() {
-        assertFalse(Elevation.decode("v1|/users/a|/users/root|x|2|r|password").isPresent());
-        assertFalse(Elevation.decode("v1|/users/a|/users/root|5|y|r|password").isPresent());
-        assertFalse("expiry before grant", Elevation.decode("v1|/users/a|/users/root|5|4|r|password").isPresent());
+        assertFalse(Elevation.decode("v1|/users/a|/users/root|x|2|r|password|g").isPresent());
+        assertFalse(Elevation.decode("v1|/users/a|/users/root|5|y|r|password|g").isPresent());
+        assertFalse("expiry before grant", Elevation.decode("v1|/users/a|/users/root|5|4|r|password|g").isPresent());
     }
 
     @Test
     public void rejectsPathsThatAreNotAbsolute() {
-        assertFalse(Elevation.decode("v1|users/a|/users/root|1|2|r|password").isPresent());
-        assertFalse(Elevation.decode("v1|/users/a|root|1|2|r|password").isPresent());
+        assertFalse(Elevation.decode("v1|users/a|/users/root|1|2|r|password|g").isPresent());
+        assertFalse(Elevation.decode("v1|/users/a|root|1|2|r|password|g").isPresent());
     }
 
     @Test(expected = IllegalArgumentException.class)
     public void refusesAFieldThatContainsTheSeparator() {
-        new Elevation("/users/a|b", "/users/root", 1L, 2L, "r", "password");
+        new Elevation("/users/a|b", "/users/root", 1L, 2L, "r", "password", "g");
     }
 
     @Test(expected = IllegalArgumentException.class)
     public void refusesAnExpiryThatIsNotAfterTheGrant() {
-        new Elevation("/users/a", "/users/root", 5L, 5L, "r", "password");
+        new Elevation("/users/a", "/users/root", 5L, 5L, "r", "password", "g");
+    }
+
+    @Test
+    public void acceptsAWellFormedRecord() {
+        assertTrue(Elevation.decode("v1|/users/a|/users/root|1|2|r|password|g").isPresent());
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void refusesAMissingGeneration() {
+        new Elevation("/users/a", "/users/root", 1L, 2L, "r", "password", "");
     }
 
     @Test(expected = IllegalArgumentException.class)
     public void refusesAMissingField() {
-        new Elevation("/users/a", null, 1L, 2L, "r", "password");
+        new Elevation("/users/a", null, 1L, 2L, "r", "password", "g");
     }
 }

@@ -21,6 +21,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -197,13 +198,14 @@ public class ElevationServiceTest {
     }
 
     @Test
-    public void throttlingNeverLocksTheAccount() {
+    public void throttlingNeverLocksTheAccount() throws Exception {
         for (int i = 0; i < 5; i++) {
             service.elevate(request, "password", "wrong", null);
         }
 
-        verify(aliceNode, never()).setProperty(anyString(), any(Boolean.class));
+        verify(aliceNode, never()).setProperty(anyString(), anyBoolean());
         verify(aliceNode, never()).setProperty(anyString(), anyString());
+        verify(session, never()).invalidate();
     }
 
     @Test
@@ -240,10 +242,86 @@ public class ElevationServiceTest {
     }
 
     @Test
-    public void checksTheProofBeforeThePolicySoThatAStolenSessionLearnsNothing() {
+    public void neverChecksTheProofOfAUserThatNoRuleAllows() {
+        // Such a user must not be able to use the API to test passwords, nor to add failed
+        // binds to a directory account.
         service.configure(rules("rule.admins.users", "carol"));
 
-        assertEquals(ElevationError.PROOF_FAILED, service.elevate(request, "password", "wrong", null).getError());
+        for (int i = 0; i < 5; i++) {
+            assertEquals(ElevationError.NOT_ALLOWED, service.elevate(request, "password", "wrong", null).getError());
+        }
+
+        verify(passwordVerifier, never()).verify(any(), anyString());
+    }
+
+    @Test
+    public void refusesAProofThatTheRuleDoesNotAccept() {
+        ProofVerifier totp = mock(ProofVerifier.class);
+        when(totp.getType()).thenReturn("totp");
+        when(totp.verify(any(), anyString())).thenReturn(true);
+        service.addVerifier(totp);
+
+        assertEquals(ElevationError.NOT_ALLOWED, service.elevate(request, "totp", "123456", null).getError());
+        verify(totp, never()).verify(any(), anyString());
+    }
+
+    @Test
+    public void acceptsAnyProofThatTheRuleLists() {
+        ProofVerifier totp = mock(ProofVerifier.class);
+        when(totp.getType()).thenReturn("totp");
+        when(totp.verify(aliceNode, "123456")).thenReturn(true);
+        service.addVerifier(totp);
+        service.configure(rules("rule.admins.users", "alice", "rule.admins.proofs", "password,totp"));
+
+        assertTrue(service.elevate(request, "TOTP", "123456", null).isSuccess());
+        assertTrue(service.getProofTypes().contains("totp"));
+    }
+
+    @Test
+    public void refusesAnOversizedProofWithoutCheckingIt() {
+        String huge = "x".repeat(5000);
+
+        assertEquals(ElevationError.PROOF_FAILED, service.elevate(request, "password", huge, null).getError());
+        assertEquals(ElevationError.PROOF_FAILED, service.elevate(request, "password", "", null).getError());
+        verify(passwordVerifier, never()).verify(any(), anyString());
+    }
+
+    @Test
+    public void aVerifierThatFailsCountsAsAWrongProof() {
+        when(passwordVerifier.verify(aliceNode, "s3cret")).thenThrow(new IllegalStateException("boom"));
+
+        assertEquals(ElevationError.PROOF_FAILED, service.elevate(request, "password", "s3cret", null).getError());
+    }
+
+    @Test
+    public void refusesToElevateAUserToItself() {
+        service.configure(rules("rule.self.users", "alice", "rule.self.target", "alice"));
+        when(aliceNode.getJahiaUser()).thenReturn(alice);
+        when(userManager.lookupUser("alice")).thenReturn(aliceNode);
+
+        assertEquals(ElevationError.NOT_ALLOWED, service.elevate(request, "password", "s3cret", "alice").getError());
+    }
+
+    @Test
+    public void refusesWhenTheSessionEndsWhileTheElevationIsGranted() {
+        when(request.changeSessionId()).thenThrow(new IllegalStateException("no session"));
+
+        ElevationResult result = service.elevate(request, "password", "s3cret", null);
+
+        assertEquals(ElevationError.NOT_SESSION_AUTHENTICATED, result.getError());
+        assertTrue(sessionAttributes.isEmpty());
+    }
+
+    @Test
+    public void aRevocationDuringTheProofCheckWins() {
+        when(passwordVerifier.verify(aliceNode, "s3cret")).thenAnswer(invocation -> {
+            service.revokeAll();
+            return true;
+        });
+
+        assertTrue(service.elevate(request, "password", "s3cret", null).isSuccess());
+
+        assertFalse("the grant belongs to the generation that was revoked", service.resolve(request, alice).isPresent());
     }
 
     @Test
@@ -386,18 +464,74 @@ public class ElevationServiceTest {
     public void invalidatesTheSessionWhenTheSessionUserHasBecomeTheTarget() {
         // Would mean that the elevated identity was written into the session: never keep such a session.
         service.elevate(request, "password", "s3cret", null);
-        JahiaUser notRootFlagged = user("root", ROOT_PATH, false);
 
-        assertFalse(service.resolve(request, notRootFlagged).isPresent());
+        assertFalse(service.resolve(request, rootUser).isPresent());
         verify(session).invalidate();
     }
 
     @Test
     public void stepsAsideForARootSession() {
-        sessionAttributes.put(ATTR, new Elevation(ROOT_PATH, ROOT_PATH, now, now + 1000L, "r", "password").encode());
+        sessionAttributes.put(ATTR, new Elevation(ROOT_PATH, ROOT_PATH, now, now + 1000L, "r", "password", "g").encode());
 
         assertFalse(service.resolve(request, rootUser).isPresent());
         verify(session, never()).invalidate();
+    }
+
+    @Test
+    public void endsTheElevationWhenTheUserLeavesTheGroupOfItsRule() {
+        service.configure(rules("rule.ops.groups", "sudoers"));
+        when(groupManager.isMember("alice", null, "sudoers", null)).thenReturn(true);
+        service.elevate(request, "password", "s3cret", null);
+        assertTrue(service.resolve(request, alice).isPresent());
+
+        when(groupManager.isMember("alice", null, "sudoers", null)).thenReturn(false);
+
+        assertFalse(service.resolve(request, alice).isPresent());
+        assertFalse(sessionAttributes.containsKey(ATTR));
+        verify(session, never()).invalidate();
+    }
+
+    @Test
+    public void checksTheSiteGroupOfASiteUser() {
+        JahiaUser siteUser = user("dave", "/sites/acme/users/dave", false);
+        JCRUserNode siteNode = mock(JCRUserNode.class);
+        when(siteNode.getPath()).thenReturn("/sites/acme/users/dave");
+        when(userManager.lookupUserByPath("/sites/acme/users/dave")).thenReturn(siteNode);
+        when(passwordVerifier.verify(siteNode, "pw")).thenReturn(true);
+        when(request.getAttribute(SudoConstants.REQUEST_ATTR_SESSION_USER)).thenReturn(siteUser);
+        when(groupManager.isMember("dave", "acme", "site-admins", "acme")).thenReturn(true);
+        service.configure(rules("rule.site.groups", "site-admins:acme"));
+
+        assertTrue(service.elevate(request, "password", "pw", null).isSuccess());
+    }
+
+    @Test
+    public void endsTheElevationWhenTheTargetAccountIsLocked() {
+        service.elevate(request, "password", "s3cret", null);
+        when(rootNode.isAccountLocked()).thenReturn(true);
+
+        assertFalse(service.resolve(request, alice).isPresent());
+    }
+
+    @Test
+    public void refusesEveryoneBeforeItsServicesAreBound() {
+        ElevationService unbound = new ElevationService();
+        unbound.configure(rules("rule.admins.users", "alice"));
+
+        assertEquals(ElevationError.NOT_ALLOWED, unbound.elevate(request, "password", "s3cret", null).getError());
+    }
+
+    @Test
+    public void allowsNothingBeforeItReadsItsConfiguration() {
+        assertEquals(ElevationError.DISABLED,
+                new ElevationService().elevate(request, "password", "s3cret", null).getError());
+    }
+
+    @Test
+    public void dropSurvivesASessionThatEndedMeanwhile() {
+        when(request.getSession(false)).thenThrow(new IllegalStateException("invalidated"));
+
+        assertTrue(service.drop(request).isSuccess());
     }
 
     @Test

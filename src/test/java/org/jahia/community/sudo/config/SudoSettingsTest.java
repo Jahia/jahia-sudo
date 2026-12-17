@@ -136,6 +136,76 @@ public class SudoSettingsTest {
         assertEquals("zeta", settings.getRules().get(1).getId());
     }
 
+    @Test
+    public void aValueOfEnabledThatIsNotABooleanDisablesTheModule() {
+        // A typing error must not leave the feature on when the operator meant to switch it off.
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("enabled", "flase");
+
+        SudoSettings settings = SudoSettings.fromProperties(properties);
+
+        assertFalse(settings.isEnabled());
+        assertEquals(1, settings.getWarnings().size());
+    }
+
+    @Test
+    public void ignoresTheGroupsThatHoldEveryUser() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("rule.open.groups", "users, guest, site-users:acme, sudoers");
+        properties.put("rule.wide.groups", "users");
+
+        SudoSettings settings = SudoSettings.fromProperties(properties);
+
+        assertEquals(1, settings.getRules().size());
+        assertEquals("open", settings.getRules().get(0).getId());
+        assertEquals(1, settings.getRules().get(0).getGroups().size());
+        assertTrue(settings.getRules().get(0).getGroups().contains("sudoers"));
+        assertEquals("three ignored groups, one ignored group and one skipped rule", 5, settings.getWarnings().size());
+    }
+
+    @Test
+    public void skipsARuleWhoseTargetOrProofsAreNotValid() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("rule.a.users", "alice");
+        properties.put("rule.a.target", "/users/root");
+        properties.put("rule.b.users", "alice");
+        properties.put("rule.b.proofs", "pass word");
+        properties.put("rule.c.users", "alice");
+        properties.put("rule.c.groups", ":acme, team:");
+
+        SudoSettings settings = SudoSettings.fromProperties(properties);
+
+        assertEquals("only rule c is left, through its user", 1, settings.getRules().size());
+        assertEquals("c", settings.getRules().get(0).getId());
+        assertTrue(settings.getRules().get(0).getGroups().isEmpty());
+    }
+
+    @Test
+    public void dropsAnEntryThatHoldsTheRecordSeparatorOrAControlCharacter() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("rule.a.users", "al|ice, bo\u0007b, carol");
+
+        SudoSettings settings = SudoSettings.fromProperties(properties);
+
+        assertEquals(1, settings.getRules().get(0).getUsers().size());
+        assertTrue(settings.getRules().get(0).getUsers().contains("carol"));
+        assertEquals(2, settings.getWarnings().size());
+    }
+
+    @Test
+    public void readsValuesThatAreNotStrings() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("enabled", Boolean.TRUE);
+        properties.put("elevation.durationSeconds", 120);
+        properties.put("elevation.maxAttempts", null);
+
+        SudoSettings settings = SudoSettings.fromProperties(properties);
+
+        assertTrue(settings.isEnabled());
+        assertEquals(120, settings.getDurationSeconds());
+        assertEquals(3, settings.getMaxAttempts());
+    }
+
     @Test(expected = UnsupportedOperationException.class)
     public void theRuleListCannotBeModified() {
         SudoSettings.fromProperties(null).getRules().add(null);
