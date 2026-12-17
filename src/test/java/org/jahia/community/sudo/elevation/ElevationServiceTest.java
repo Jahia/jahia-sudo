@@ -1,0 +1,493 @@
+package org.jahia.community.sudo.elevation;
+
+import org.jahia.community.sudo.SudoConstants;
+import org.jahia.community.sudo.proof.ProofVerifier;
+import org.jahia.services.content.decorator.JCRUserNode;
+import org.jahia.services.usermanager.JahiaGroupManagerService;
+import org.jahia.services.usermanager.JahiaUser;
+import org.jahia.services.usermanager.JahiaUserManagerService;
+import org.junit.Before;
+import org.junit.Test;
+
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpSession;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Optional;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+public class ElevationServiceTest {
+
+    private static final String ALICE_PATH = "/users/ab/alice";
+    private static final String ROOT_PATH = "/users/root";
+    private static final String ATTR = SudoConstants.SESSION_ATTR_ELEVATION;
+
+    private long now;
+    private ElevationService service;
+    private JahiaUserManagerService userManager;
+    private JahiaGroupManagerService groupManager;
+    private ProofVerifier passwordVerifier;
+    private HttpServletRequest request;
+    private HttpSession session;
+    private Map<String, Object> sessionAttributes;
+    private JahiaUser alice;
+    private JCRUserNode aliceNode;
+    private JahiaUser rootUser;
+    private JCRUserNode rootNode;
+
+    @Before
+    public void setUp() {
+        now = 1_000_000L;
+        userManager = mock(JahiaUserManagerService.class);
+        groupManager = mock(JahiaGroupManagerService.class);
+        passwordVerifier = mock(ProofVerifier.class);
+        when(passwordVerifier.getType()).thenReturn("password");
+
+        alice = user("alice", ALICE_PATH, false);
+        aliceNode = mock(JCRUserNode.class);
+        when(aliceNode.getPath()).thenReturn(ALICE_PATH);
+        when(userManager.lookupUserByPath(ALICE_PATH)).thenReturn(aliceNode);
+
+        rootUser = user("root", ROOT_PATH, true);
+        rootNode = mock(JCRUserNode.class);
+        when(rootNode.getPath()).thenReturn(ROOT_PATH);
+        when(rootNode.getJahiaUser()).thenReturn(rootUser);
+        when(userManager.getRootUserName()).thenReturn("root");
+        when(userManager.lookupRootUser()).thenReturn(rootNode);
+        when(userManager.lookupUserByPath(ROOT_PATH)).thenReturn(rootNode);
+
+        when(passwordVerifier.verify(aliceNode, "s3cret")).thenReturn(true);
+
+        sessionAttributes = new HashMap<>();
+        session = mock(HttpSession.class);
+        when(session.getAttribute(anyString())).thenAnswer(i -> sessionAttributes.get(i.<String>getArgument(0)));
+        doAnswer(i -> sessionAttributes.put(i.getArgument(0), i.getArgument(1)))
+                .when(session).setAttribute(anyString(), any());
+        doAnswer(i -> sessionAttributes.remove(i.<String>getArgument(0))).when(session).removeAttribute(anyString());
+        request = mock(HttpServletRequest.class);
+        when(request.getSession(false)).thenReturn(session);
+        when(request.getRemoteAddr()).thenReturn("192.0.2.10");
+        when(request.getAttribute(SudoConstants.REQUEST_ATTR_SESSION_USER)).thenReturn(alice);
+
+        service = new ElevationService();
+        service.setClock(() -> now);
+        service.setUserManager(userManager);
+        service.setGroupManager(groupManager);
+        service.addVerifier(passwordVerifier);
+        service.configure(rules("rule.admins.users", "alice"));
+    }
+
+    private static JahiaUser user(String name, String path, boolean root) {
+        JahiaUser user = mock(JahiaUser.class);
+        when(user.getUsername()).thenReturn(name);
+        when(user.getName()).thenReturn(name);
+        when(user.getLocalPath()).thenReturn(path);
+        when(user.isRoot()).thenReturn(root);
+        return user;
+    }
+
+    private static Map<String, Object> rules(String... keyValues) {
+        Map<String, Object> properties = new HashMap<>();
+        for (int i = 0; i < keyValues.length; i += 2) {
+            properties.put(keyValues[i], keyValues[i + 1]);
+        }
+        return properties;
+    }
+
+    // ---------------------------------------------------------------- elevate
+
+    @Test
+    public void grantsAnElevationWhenTheProofIsValidAndARuleAllowsIt() {
+        ElevationResult result = service.elevate(request, "password", "s3cret", null);
+
+        assertTrue(result.isSuccess());
+        assertNull(result.getError());
+        assertTrue(result.getStatus().isElevated());
+        assertEquals("alice", result.getStatus().getRealUser());
+        assertEquals("root", result.getStatus().getTargetUser());
+        assertEquals(900L, result.getStatus().getRemainingSeconds());
+        assertEquals(now + 900_000L, result.getStatus().getExpiresAt());
+    }
+
+    @Test
+    public void storesTheElevationInTheHttpSessionAsAPlainString() {
+        service.elevate(request, "password", "s3cret", null);
+
+        Object stored = sessionAttributes.get(ATTR);
+        assertTrue(stored instanceof String);
+        Elevation elevation = Elevation.decode((String) stored).get();
+        assertEquals(ALICE_PATH, elevation.getRealUserPath());
+        assertEquals(ROOT_PATH, elevation.getTargetUserPath());
+        assertEquals("admins", elevation.getRuleId());
+    }
+
+    @Test
+    public void renewsTheSessionIdWhenPrivilegesChange() {
+        service.elevate(request, "password", "s3cret", null);
+
+        verify(request).changeSessionId();
+    }
+
+    @Test
+    public void usesThePasswordProofWhenNoneIsNamed() {
+        assertTrue(service.elevate(request, null, "s3cret", null).isSuccess());
+        assertTrue(service.elevate(request, "  ", "s3cret", null).isSuccess());
+    }
+
+    @Test
+    public void refusesARequestThatWasNotAuthenticatedFromTheSession() {
+        when(request.getAttribute(SudoConstants.REQUEST_ATTR_SESSION_USER)).thenReturn(null);
+
+        ElevationResult result = service.elevate(request, "password", "s3cret", null);
+
+        assertFalse(result.isSuccess());
+        assertEquals(ElevationError.NOT_SESSION_AUTHENTICATED, result.getError());
+        assertTrue(sessionAttributes.isEmpty());
+    }
+
+    @Test
+    public void tellsRootThatItIsAlreadyRoot() {
+        when(request.getAttribute(SudoConstants.REQUEST_ATTR_SESSION_USER)).thenReturn(rootUser);
+
+        assertEquals(ElevationError.ALREADY_ROOT, service.elevate(request, "password", "x", null).getError());
+    }
+
+    @Test
+    public void refusesEverythingWhenTheModuleIsDisabled() {
+        service.configure(rules("enabled", "false", "rule.admins.users", "alice"));
+
+        assertEquals(ElevationError.DISABLED, service.elevate(request, "password", "s3cret", null).getError());
+        verify(passwordVerifier, never()).verify(any(), anyString());
+    }
+
+    @Test
+    public void refusesAWrongProofAndLeavesTheSessionUntouched() {
+        ElevationResult result = service.elevate(request, "password", "wrong", null);
+
+        assertEquals(ElevationError.PROOF_FAILED, result.getError());
+        assertFalse(result.getStatus().isElevated());
+        assertTrue(sessionAttributes.isEmpty());
+        verify(request, never()).changeSessionId();
+    }
+
+    @Test
+    public void stopsCheckingProofsAfterTooManyFailures() {
+        for (int i = 0; i < 3; i++) {
+            assertEquals(ElevationError.PROOF_FAILED, service.elevate(request, "password", "wrong", null).getError());
+        }
+
+        ElevationResult result = service.elevate(request, "password", "s3cret", null);
+
+        assertEquals(ElevationError.THROTTLED, result.getError());
+        verify(passwordVerifier, times(3)).verify(any(), anyString());
+        assertTrue(sessionAttributes.isEmpty());
+    }
+
+    @Test
+    public void throttlingNeverLocksTheAccount() {
+        for (int i = 0; i < 5; i++) {
+            service.elevate(request, "password", "wrong", null);
+        }
+
+        verify(aliceNode, never()).setProperty(anyString(), any(Boolean.class));
+        verify(aliceNode, never()).setProperty(anyString(), anyString());
+    }
+
+    @Test
+    public void allowsNewAttemptsWhenTheThrottleWindowHasPassed() {
+        for (int i = 0; i < 3; i++) {
+            service.elevate(request, "password", "wrong", null);
+        }
+
+        now += 600_000L;
+
+        assertTrue(service.elevate(request, "password", "s3cret", null).isSuccess());
+    }
+
+    @Test
+    public void aSuccessClearsEarlierFailures() {
+        service.elevate(request, "password", "wrong", null);
+        service.elevate(request, "password", "wrong", null);
+        assertTrue(service.elevate(request, "password", "s3cret", null).isSuccess());
+
+        service.elevate(request, "password", "wrong", null);
+        service.elevate(request, "password", "wrong", null);
+
+        assertTrue(service.elevate(request, "password", "s3cret", null).isSuccess());
+    }
+
+    @Test
+    public void refusesAUserThatNoRuleAllowsEvenWithAValidProof() {
+        service.configure(rules("rule.admins.users", "carol"));
+
+        ElevationResult result = service.elevate(request, "password", "s3cret", null);
+
+        assertEquals(ElevationError.NOT_ALLOWED, result.getError());
+        assertTrue(sessionAttributes.isEmpty());
+    }
+
+    @Test
+    public void checksTheProofBeforeThePolicySoThatAStolenSessionLearnsNothing() {
+        service.configure(rules("rule.admins.users", "carol"));
+
+        assertEquals(ElevationError.PROOF_FAILED, service.elevate(request, "password", "wrong", null).getError());
+    }
+
+    @Test
+    public void allowsAMemberOfAGroupNamedByARule() {
+        service.configure(rules("rule.ops.groups", "sudoers"));
+        when(groupManager.isMember("alice", null, "sudoers", null)).thenReturn(true);
+
+        assertTrue(service.elevate(request, "password", "s3cret", null).isSuccess());
+    }
+
+    @Test
+    public void refusesAProofTypeThatNoVerifierProvides() {
+        assertEquals(ElevationError.PROOF_UNAVAILABLE, service.elevate(request, "totp", "123456", null).getError());
+    }
+
+    @Test
+    public void aProofVerifierCanBeRemovedAtRuntime() {
+        service.removeVerifier(passwordVerifier);
+
+        assertEquals(ElevationError.PROOF_UNAVAILABLE, service.elevate(request, "password", "s3cret", null).getError());
+    }
+
+    @Test
+    public void refusesWhenTheTargetAccountDoesNotExistOrIsLocked() {
+        service.configure(rules("rule.deploy.users", "alice", "rule.deploy.target", "deployer"));
+        assertEquals(ElevationError.TARGET_UNAVAILABLE,
+                service.elevate(request, "password", "s3cret", "deployer").getError());
+
+        JCRUserNode deployer = mock(JCRUserNode.class);
+        when(deployer.getPath()).thenReturn("/users/deployer");
+        when(deployer.isAccountLocked()).thenReturn(true);
+        when(userManager.lookupUser("deployer")).thenReturn(deployer);
+        assertEquals(ElevationError.TARGET_UNAVAILABLE,
+                service.elevate(request, "password", "s3cret", "deployer").getError());
+    }
+
+    @Test
+    public void elevatesToANamedAccountWhenARuleTargetsIt() {
+        service.configure(rules("rule.deploy.users", "alice", "rule.deploy.target", "deployer"));
+        JahiaUser deployerUser = user("deployer", "/users/deployer", false);
+        JCRUserNode deployer = mock(JCRUserNode.class);
+        when(deployer.getPath()).thenReturn("/users/deployer");
+        when(deployer.getJahiaUser()).thenReturn(deployerUser);
+        when(userManager.lookupUser("deployer")).thenReturn(deployer);
+        when(userManager.lookupUserByPath("/users/deployer")).thenReturn(deployer);
+
+        ElevationResult result = service.elevate(request, "password", "s3cret", "deployer");
+
+        assertTrue(result.isSuccess());
+        assertEquals("deployer", result.getStatus().getTargetUser());
+        assertSame(deployerUser, service.resolve(request, alice).get().getTargetUser());
+    }
+
+    @Test
+    public void refusesWhenTheRealAccountIsLockedOrGone() {
+        when(aliceNode.isAccountLocked()).thenReturn(true);
+        assertEquals(ElevationError.NOT_ALLOWED, service.elevate(request, "password", "s3cret", null).getError());
+
+        when(userManager.lookupUserByPath(ALICE_PATH)).thenReturn(null);
+        assertEquals(ElevationError.NOT_ALLOWED, service.elevate(request, "password", "s3cret", null).getError());
+    }
+
+    @Test
+    public void refusesWhenThereIsNoHttpSession() {
+        when(request.getSession(false)).thenReturn(null);
+
+        assertEquals(ElevationError.NOT_SESSION_AUTHENTICATED,
+                service.elevate(request, "password", "s3cret", null).getError());
+    }
+
+    // ---------------------------------------------------------------- resolve
+
+    @Test
+    public void resolvesTheTargetUserWhileTheElevationIsValid() {
+        service.elevate(request, "password", "s3cret", null);
+        now += 899_999L;
+
+        Optional<ActiveElevation> active = service.resolve(request, alice);
+
+        assertTrue(active.isPresent());
+        assertSame(rootUser, active.get().getTargetUser());
+        assertEquals(ALICE_PATH, active.get().getElevation().getRealUserPath());
+    }
+
+    @Test
+    public void resolvesNothingWhenTheSessionHoldsNoElevation() {
+        assertFalse(service.resolve(request, alice).isPresent());
+    }
+
+    @Test
+    public void endsTheElevationWhenItsTimeIsUp() {
+        service.elevate(request, "password", "s3cret", null);
+        now += 900_000L;
+
+        assertFalse(service.resolve(request, alice).isPresent());
+        assertFalse("the expired record is removed from the session", sessionAttributes.containsKey(ATTR));
+    }
+
+    @Test
+    public void endsEveryElevationWhenAnOperatorRevokesThem() {
+        service.elevate(request, "password", "s3cret", null);
+        now += 1_000L;
+
+        service.revokeAll();
+
+        assertFalse(service.resolve(request, alice).isPresent());
+        assertFalse(sessionAttributes.containsKey(ATTR));
+    }
+
+    @Test
+    public void endsEveryElevationWhenTheConfigurationChanges() {
+        service.elevate(request, "password", "s3cret", null);
+        now += 1_000L;
+
+        service.configure(rules("rule.admins.users", "alice"));
+
+        assertFalse(service.resolve(request, alice).isPresent());
+    }
+
+    @Test
+    public void anElevationGrantedAfterARevocationIsValid() {
+        service.revokeAll();
+        now += 1L;
+        service.elevate(request, "password", "s3cret", null);
+
+        assertTrue(service.resolve(request, alice).isPresent());
+    }
+
+    @Test
+    public void ignoresAnElevationThatBelongsToAnotherUser() {
+        service.elevate(request, "password", "s3cret", null);
+        JahiaUser bob = user("bob", "/users/bob", false);
+
+        assertFalse(service.resolve(request, bob).isPresent());
+        assertFalse(sessionAttributes.containsKey(ATTR));
+        verify(session, never()).invalidate();
+    }
+
+    @Test
+    public void invalidatesTheSessionWhenTheSessionUserHasBecomeTheTarget() {
+        // Would mean that the elevated identity was written into the session: never keep such a session.
+        service.elevate(request, "password", "s3cret", null);
+        JahiaUser notRootFlagged = user("root", ROOT_PATH, false);
+
+        assertFalse(service.resolve(request, notRootFlagged).isPresent());
+        verify(session).invalidate();
+    }
+
+    @Test
+    public void stepsAsideForARootSession() {
+        sessionAttributes.put(ATTR, new Elevation(ROOT_PATH, ROOT_PATH, now, now + 1000L, "r", "password").encode());
+
+        assertFalse(service.resolve(request, rootUser).isPresent());
+        verify(session, never()).invalidate();
+    }
+
+    @Test
+    public void resolvesNothingWhenTheModuleIsDisabled() {
+        service.elevate(request, "password", "s3cret", null);
+        service.configure(rules("enabled", "false"));
+
+        assertFalse(service.resolve(request, alice).isPresent());
+    }
+
+    @Test
+    public void endsTheElevationWhenTheTargetAccountIsGone() {
+        service.elevate(request, "password", "s3cret", null);
+        when(userManager.lookupUserByPath(ROOT_PATH)).thenReturn(null);
+
+        assertFalse(service.resolve(request, alice).isPresent());
+        assertFalse(sessionAttributes.containsKey(ATTR));
+    }
+
+    @Test
+    public void removesASessionValueThatIsNotAValidElevation() {
+        sessionAttributes.put(ATTR, "not-an-elevation");
+        assertFalse(service.resolve(request, alice).isPresent());
+        assertFalse(sessionAttributes.containsKey(ATTR));
+
+        sessionAttributes.put(ATTR, 42);
+        assertFalse(service.resolve(request, alice).isPresent());
+        assertFalse(sessionAttributes.containsKey(ATTR));
+    }
+
+    @Test
+    public void resolvesNothingWithoutASessionOrAUser() {
+        assertFalse(service.resolve(request, null).isPresent());
+        when(request.getSession(false)).thenReturn(null);
+        assertFalse(service.resolve(request, alice).isPresent());
+    }
+
+    @Test
+    public void resolvesNothingWhenTheSessionWasInvalidatedMeanwhile() {
+        when(session.getAttribute(ATTR)).thenThrow(new IllegalStateException("invalidated"));
+
+        assertFalse(service.resolve(request, alice).isPresent());
+    }
+
+    // ---------------------------------------------------------- status / drop
+
+    @Test
+    public void reportsTheStatusOfTheCurrentSession() {
+        assertFalse(service.status(request).isElevated());
+        assertEquals("alice", service.status(request).getRealUser());
+
+        service.elevate(request, "password", "s3cret", null);
+        now += 60_000L;
+
+        ElevationStatus status = service.status(request);
+        assertTrue(status.isElevated());
+        assertEquals("root", status.getTargetUser());
+        assertEquals(840L, status.getRemainingSeconds());
+    }
+
+    @Test
+    public void reportsNoElevationForAnAnonymousRequest() {
+        when(request.getAttribute(SudoConstants.REQUEST_ATTR_SESSION_USER)).thenReturn(null);
+
+        ElevationStatus status = service.status(request);
+
+        assertFalse(status.isElevated());
+        assertNull(status.getRealUser());
+    }
+
+    @Test
+    public void dropEndsTheElevationAtOnce() {
+        service.elevate(request, "password", "s3cret", null);
+
+        ElevationResult result = service.drop(request);
+
+        assertTrue(result.isSuccess());
+        assertFalse(result.getStatus().isElevated());
+        assertFalse(sessionAttributes.containsKey(ATTR));
+        assertFalse(service.resolve(request, alice).isPresent());
+    }
+
+    @Test
+    public void dropWithoutAnElevationIsHarmless() {
+        assertTrue(service.drop(request).isSuccess());
+    }
+
+    @Test
+    public void exposesTheCurrentSettings() {
+        assertEquals(1, service.getSettings().getRules().size());
+        assertTrue(service.getSettings().isEnabled());
+    }
+}

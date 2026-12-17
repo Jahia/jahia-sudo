@@ -1,0 +1,143 @@
+package org.jahia.community.sudo.config;
+
+import org.jahia.community.sudo.policy.PolicyRule;
+import org.junit.Test;
+
+import java.util.HashMap;
+import java.util.Map;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+public class SudoSettingsTest {
+
+    @Test
+    public void usesSafeDefaultsWhenNoPropertyIsGiven() {
+        SudoSettings settings = SudoSettings.fromProperties(null);
+
+        assertTrue(settings.isEnabled());
+        assertEquals(900, settings.getDurationSeconds());
+        assertEquals(3, settings.getMaxAttempts());
+        assertEquals(600, settings.getAttemptWindowSeconds());
+        assertTrue("no rule means nobody can elevate", settings.getRules().isEmpty());
+        assertTrue(settings.getWarnings().isEmpty());
+    }
+
+    @Test
+    public void disabledSettingsAllowNothing() {
+        SudoSettings settings = SudoSettings.disabled();
+
+        assertFalse(settings.isEnabled());
+        assertTrue(settings.getRules().isEmpty());
+    }
+
+    @Test
+    public void readsTheGeneralSettings() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("enabled", "false");
+        properties.put("elevation.durationSeconds", "300");
+        properties.put("elevation.maxAttempts", "5");
+        properties.put("elevation.attemptWindowSeconds", "120");
+
+        SudoSettings settings = SudoSettings.fromProperties(properties);
+
+        assertFalse(settings.isEnabled());
+        assertEquals(300, settings.getDurationSeconds());
+        assertEquals(5, settings.getMaxAttempts());
+        assertEquals(120, settings.getAttemptWindowSeconds());
+    }
+
+    @Test
+    public void fallsBackToTheDefaultAndWarnsWhenANumberIsOutOfRange() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("elevation.durationSeconds", "999999");
+        properties.put("elevation.maxAttempts", "0");
+        properties.put("elevation.attemptWindowSeconds", "abc");
+
+        SudoSettings settings = SudoSettings.fromProperties(properties);
+
+        assertEquals(900, settings.getDurationSeconds());
+        assertEquals(3, settings.getMaxAttempts());
+        assertEquals(600, settings.getAttemptWindowSeconds());
+        assertEquals(3, settings.getWarnings().size());
+    }
+
+    @Test
+    public void readsARuleWithUsersGroupsTargetAndProofs() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("rule.admins.users", "alice, /sites/acme/users/bob");
+        properties.put("rule.admins.groups", "sudoers,site-admins:acme");
+        properties.put("rule.admins.target", "root");
+        properties.put("rule.admins.proofs", "Password, totp");
+
+        SudoSettings settings = SudoSettings.fromProperties(properties);
+
+        assertEquals(1, settings.getRules().size());
+        PolicyRule rule = settings.getRules().get(0);
+        assertEquals("admins", rule.getId());
+        assertTrue(rule.getUsers().contains("alice"));
+        assertTrue(rule.getUsers().contains("/sites/acme/users/bob"));
+        assertTrue(rule.getGroups().contains("sudoers"));
+        assertTrue(rule.getGroups().contains("site-admins:acme"));
+        assertEquals("root", rule.getTarget());
+        assertTrue(rule.getProofs().contains("password"));
+        assertTrue(rule.getProofs().contains("totp"));
+        assertTrue(settings.getWarnings().isEmpty());
+    }
+
+    @Test
+    public void aRuleDefaultsToTheRootTargetAndThePasswordProof() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("rule.ops.groups", "sudoers");
+
+        PolicyRule rule = SudoSettings.fromProperties(properties).getRules().get(0);
+
+        assertEquals("root", rule.getTarget());
+        assertEquals(1, rule.getProofs().size());
+        assertTrue(rule.getProofs().contains("password"));
+    }
+
+    @Test
+    public void skipsARuleThatNamesNoUserAndNoGroup() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("rule.empty.target", "root");
+
+        SudoSettings settings = SudoSettings.fromProperties(properties);
+
+        assertTrue(settings.getRules().isEmpty());
+        assertEquals(1, settings.getWarnings().size());
+    }
+
+    @Test
+    public void ignoresRuleKeysWithAnInvalidIdOrAnUnknownAttribute() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("rule.bad id.users", "alice");
+        properties.put("rule.ok.users", "alice");
+        properties.put("rule.ok.colour", "blue");
+        properties.put("rule.", "x");
+
+        SudoSettings settings = SudoSettings.fromProperties(properties);
+
+        assertEquals(1, settings.getRules().size());
+        assertEquals("ok", settings.getRules().get(0).getId());
+        assertEquals(3, settings.getWarnings().size());
+    }
+
+    @Test
+    public void ordersRulesByIdSoThatEvaluationIsDeterministic() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("rule.zeta.users", "alice");
+        properties.put("rule.alpha.users", "bob");
+
+        SudoSettings settings = SudoSettings.fromProperties(properties);
+
+        assertEquals("alpha", settings.getRules().get(0).getId());
+        assertEquals("zeta", settings.getRules().get(1).getId());
+    }
+
+    @Test(expected = UnsupportedOperationException.class)
+    public void theRuleListCannotBeModified() {
+        SudoSettings.fromProperties(null).getRules().add(null);
+    }
+}
