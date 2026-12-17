@@ -79,8 +79,9 @@ file at once, with no restart, and the change ends every elevation.
 | -- | -- | -- |
 | `enabled` | `true` | The value `false` switches the module off. Users stay signed in as themselves. |
 | `elevation.durationSeconds` | `900` | An elevation lasts this number of seconds, from 30 to 3600. |
-| `elevation.maxAttempts` | `3` | A user may give this number of wrong proofs in one window, from 1 to 10. |
+| `elevation.maxAttempts` | `3` | A user may try this number of proofs in one window, from 1 to 10. |
 | `elevation.attemptWindowSeconds` | `600` | The window lasts this number of seconds, from 60 to 86400. |
+| `proof.factorMinAgeSeconds` | `86400` | The `totp` proof accepts an authenticator that is at least this number of seconds old, from 0 to 2592000. |
 | `rule.<id>.users` | none | The rule names these users, separated by commas. |
 | `rule.<id>.groups` | none | The rule names the members of these groups, separated by commas. |
 | `rule.<id>.target` | `root` | The rule gives access to this target account. |
@@ -93,8 +94,9 @@ A value that the module cannot use never gives more access. A number that is out
 its default, and a rule that is not valid is left out. The module writes one warning in the log for
 each such value, and the Karaf command `sudo:status` shows the same warnings.
 
-After the limit of wrong proofs, the module refuses each elevation of this user until the window
-ends. The module never locks an account.
+The module counts each proof that it checks. After `elevation.maxAttempts` attempts, the module
+refuses each elevation of this user until the window ends. A valid proof clears the count. The
+module never locks an account.
 
 ### Rules
 
@@ -131,10 +133,37 @@ rule.deploy.proofs = totp
 
 The `password` proof writes nothing in the JCR.
 
+The `password` proof needs the Jahia setting `jahia.user.passwordUpdate.currentPasswordRequired`
+at its default value, `true`. With the value `false`, a user can set a new password without the
+current password. A person who holds the HTTP session of a user could then choose the password. In
+this case, the module refuses the `password` proof for every user and writes a warning in the log.
+
 The `totp` proof needs the MFA modules. The MFA modules check the code and record it as used, so
 each accepted code costs one write in the JCR. The MFA modules also count the wrong codes in the
 JCR. This count allows 5 wrong codes in 10 minutes for each user, and the TOTP management operations
 of the MFA modules use the same count. The `totp` proof refuses a backup code.
+
+### Age of an authenticator
+
+In the MFA modules, a signed-in user who has no authenticator can enroll one with no other proof
+than the HTTP session. A person who holds the HTTP session of a user can therefore enroll an
+authenticator of their own. For this reason, the `totp` proof accepts an authenticator only when
+both conditions are true:
+
+- The user enrolled the authenticator before the current HTTP session started.
+- The user enrolled the authenticator at least `proof.factorMinAgeSeconds` seconds ago. The default
+  is one day.
+
+A user who enrolls an authenticator must wait for this time, and then sign in again, before the
+`totp` proof accepts it. The module answers `PROOF_FAILED` until then, and the log of the MFA
+modules gives the reason.
+
+The MFA modules record the date of an enrollment in the same version that provides
+`MfaStepUpVerifier`. An authenticator that has no date counts as old enough.
+
+The two conditions delay the misuse of an HTTP session. An authenticator that another person
+enrolled earlier still passes them, so the `totp` proof is weaker than the `password` proof. Use
+the `totp` proof for users who have no password in Jahia.
 
 ## GraphQL API
 
@@ -187,12 +216,13 @@ When `success` is `false`, the field `error` holds one of these values:
 | `ALREADY_ROOT` | The real user is the root account. |
 | `NOT_ALLOWED` | No rule lets this user act as this target account with this type of proof. |
 | `PROOF_UNAVAILABLE` | The server cannot check this type of proof, for example `totp` without the MFA modules. |
-| `PROOF_FAILED` | The proof is wrong. |
-| `THROTTLED` | The user gave too many wrong proofs in the window. |
+| `PROOF_FAILED` | The proof is wrong, or the module does not accept it, for example an authenticator that is too recent. |
+| `THROTTLED` | The user tried too many proofs in the window. |
 | `TARGET_UNAVAILABLE` | The target account does not exist or is locked. |
 
 The module looks for a rule before it checks a proof. A user that no rule names always gets
-`NOT_ALLOWED`, and the module never checks a proof for such a user.
+`NOT_ALLOWED`, and the module never checks a proof for such a user. Such a user also does not learn
+which types of proof the server can check.
 
 ## Karaf commands
 
@@ -242,7 +272,12 @@ still reach root. Programs that sign in as root stop when `rootLogin` is `deny`.
 an account of its own, or add its address to `rootLogin.allowedIps`.
 
 The module refuses a login form or a Basic header that names root before Jahia checks the password.
-The answer is the same as the answer for a wrong password.
+The answer is the same as the answer for a wrong password. The module reads a Basic header with the
+decoder of the Jahia core, so the module and Jahia read the same user name.
+
+When the module reads the name, it ignores the case of the letters and the spaces around the name.
+The name of a user can differ from the name of root by its case only. While `rootLogin` is `deny`,
+such a user cannot sign in with the login form or with a Basic header.
 
 ### Protection against a locked root account
 
@@ -273,7 +308,7 @@ and removes the header that the client sent.
 ## Limits
 
 - An elevation is valid on the cluster node that granted it. Another node does not accept it.
-- The count of wrong proofs is in the memory of each node. A restart of the node clears it.
+- The count of attempts is in the memory of each node. A restart of the node clears it.
 - `sudo:revoke-all` acts on one node. A change of the configuration file ends the elevations of a
   node as soon as the node gets the change.
 - The provisioning API and the JCR commands API refuse a request that signed in through an HTTP
@@ -284,6 +319,19 @@ and removes the header that the client sent.
   example a login mutation of another module. When `rootLogin` is `deny` and such code signs root in,
   the module ends the HTTP session at the end of the request. The remaining part of that one request
   already ran as root, and the answer of the login shows that the password is correct.
+- The end of an elevation stops later requests only. What the user created during the elevation
+  stays. Examples are an account, a role, a token, and a scheduled job that runs later as the
+  target account. Use the `REQUEST` events of the audit log to review an elevation.
+- A user who holds the Jahia permission `setUsersPassword` can set a password without the current
+  password. Such a user can set the password of a user that a rule names, sign in as that user,
+  and then start an elevation. For a user who holds this permission, the `password` proof also
+  proves no more than the HTTP session. Give this permission only to users that a rule could also
+  name.
+- When Jahia refuses the access to the system tools during an elevation, the target account stays
+  on the server thread after the request. Jahia does the same with the real user when there is no
+  elevation. While the module is switched on, it clears this identity before each access check of
+  the system tools. A later access check therefore cannot use it. The session filter of Jahia
+  clears it for every other request.
 
 ## Security properties
 
@@ -296,5 +344,7 @@ and removes the header that the client sent.
   `sudo:revoke-all` and a restart change this value, and every earlier elevation ends.
 - The module checks the rule again at each request of an elevation.
 - A request that brings its own credentials, such as a token or a Basic header, is never elevated.
-- The audit log never holds a proof. The module removes control characters from each value that it
-  writes in the audit log.
+- The audit log never holds a proof. The module removes control characters and Unicode line
+  separators from each value that it writes in the audit log.
+- A proof must show more than the HTTP session shows. The module refuses an authenticator that the
+  user enrolled during the current HTTP session, or too recently.
