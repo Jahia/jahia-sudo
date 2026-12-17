@@ -443,6 +443,16 @@ public class ElevationServiceTest {
     }
 
     @Test
+    public void theLongestMinimumAgeIsComputedWithoutOverflow() {
+        // 30 days in milliseconds do not fit in an int.
+        service.configure(rules("rule.admins.users", "alice", "proof.factorMinAgeSeconds", "2592000"));
+
+        service.elevate(request, "password", "s3cret", null);
+
+        verify(passwordVerifier).verify(aliceNode, "s3cret", now - 2_592_000_000L);
+    }
+
+    @Test
     public void asksForADayByDefault() {
         service.elevate(request, "password", "s3cret", null);
 
