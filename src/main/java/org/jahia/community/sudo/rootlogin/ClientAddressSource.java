@@ -6,9 +6,14 @@ import java.util.Enumeration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 import javax.servlet.http.HttpServletRequest;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Where the module reads the address of a client, for the allow-list of the root login. Immutable.
@@ -35,10 +40,15 @@ import javax.servlet.http.HttpServletRequest;
  * It refuses to guess: the address is unknown, unless the operator says that the address of the
  * container can be trusted.
  * <p>
+ * The valve can read another header than {@code X-Forwarded-For}. The module asks the container
+ * which one, and it applies the same rule to the header that the container names.
+ * <p>
  * A setting that cannot be read makes every address unknown. A guess could be the address of a
  * proxy, which the allow-list may hold.
  */
 public final class ClientAddressSource {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(ClientAddressSource.class);
 
     static final String KEY_HEADER = "rootLogin.clientIpHeader";
     static final String KEY_POSITION = "rootLogin.clientIpPosition";
@@ -49,8 +59,12 @@ public final class ClientAddressSource {
      * it replaced the address of the peer or not. Named here, with no dependency on Tomcat.
      */
     static final String ATTR_TOMCAT_FORWARDED = "org.apache.tomcat.request.forwarded";
-    /** The header that the RemoteIpValve of Tomcat reads and rewrites, unless it is configured otherwise. */
-    private static final String HEADER_OF_THE_CONTAINER = "X-Forwarded-For";
+    /**
+     * The header that the RemoteIpValve of Tomcat reads and rewrites, unless it is configured
+     * otherwise. The module takes it for the header of the container when the container does not
+     * say which header it reads.
+     */
+    private static final String USUAL_HEADER_OF_THE_CONTAINER = "x-forwarded-for";
 
     private static final String POSITION_FIRST = "first";
     private static final String POSITION_LAST = "last";
@@ -66,19 +80,23 @@ public final class ClientAddressSource {
     private static final String HEADER_FORWARDED = "Forwarded";
     /** Marks a position that the module could not read. */
     private static final int UNREADABLE = -1;
-    private static final ClientAddressSource PEER = new ClientAddressSource("", LAST, false, true);
-    private static final ClientAddressSource NOWHERE = new ClientAddressSource("", LAST, false, false);
+    private static final ClientAddressSource PEER = new ClientAddressSource("", LAST, false, true, false);
+    private static final ClientAddressSource NOWHERE = new ClientAddressSource("", LAST, false, false, false);
 
     private final String header;
     private final int fromTheEnd;
     private final boolean trustContainerAddress;
     private final boolean readable;
+    /** True if the container reads and rewrites the named header before the module sees it. */
+    private final boolean headerOfTheContainer;
 
-    private ClientAddressSource(String header, int fromTheEnd, boolean trustContainerAddress, boolean readable) {
+    private ClientAddressSource(String header, int fromTheEnd, boolean trustContainerAddress, boolean readable,
+            boolean headerOfTheContainer) {
         this.header = header;
         this.fromTheEnd = fromTheEnd;
         this.trustContainerAddress = trustContainerAddress;
         this.readable = readable;
+        this.headerOfTheContainer = headerOfTheContainer;
     }
 
     /** @return the source that reads the address of the peer and trusts nothing else */
@@ -95,6 +113,32 @@ public final class ClientAddressSource {
      * @param warnings receives what the operator should fix
      */
     public static ClientAddressSource read(Map<String, String> values, List<String> warnings) {
+        // A lambda, and not a method reference: the class that asks the container must load
+        // inside the method that handles a failure to load it.
+        return read(values, warnings, headersOfTheContainer(() -> ContainerHeaders.read()));
+    }
+
+    /**
+     * The bundle imports the JMX packages as optional ones. Without them, the container gives no
+     * answer, and the module keeps the usual header for the one of the container.
+     */
+    static Set<String> headersOfTheContainer(Supplier<Set<String>> container) {
+        try {
+            return container.get();
+        } catch (LinkageError e) {
+            LOGGER.warn("Cannot ask the servlet container which header holds the address of a client,"
+                    + " because JMX is not available: {}", e.toString());
+            return Collections.emptySet();
+        }
+    }
+
+    /**
+     * @param headersOfTheContainer the names, in lower case, of the headers in which the container
+     *                              says that it reads the address of a client. Empty when the
+     *                              container does not say.
+     */
+    static ClientAddressSource read(Map<String, String> values, List<String> warnings,
+            Set<String> headersOfTheContainer) {
         String trust = lowerCase(values.get(KEY_TRUST_CONTAINER));
         boolean trustContainerAddress = "true".equals(trust);
         if (!trustContainerAddress && !trust.isEmpty() && !"false".equals(trust)) {
@@ -109,14 +153,24 @@ public final class ClientAddressSource {
             return NOWHERE;
         }
         if (header.isEmpty()) {
-            return trustContainerAddress ? new ClientAddressSource("", LAST, true, true) : PEER;
+            return trustContainerAddress ? new ClientAddressSource("", LAST, true, true, false) : PEER;
         }
-        boolean isHeaderOfTheContainer = HEADER_OF_THE_CONTAINER.equalsIgnoreCase(header);
+        boolean isNamedByTheContainer = headersOfTheContainer.contains(lowerCase(header));
+        boolean isHeaderOfTheContainer = headersOfTheContainer.isEmpty()
+                ? USUAL_HEADER_OF_THE_CONTAINER.equals(lowerCase(header))
+                : isNamedByTheContainer;
         if (trustContainerAddress && !isHeaderOfTheContainer) {
             warnings.add("'" + KEY_TRUST_CONTAINER + "' is ignored: '" + KEY_HEADER + "' names the header "
                     + header + ", which is then the only source of the address");
         }
-        return new ClientAddressSource(header, fromTheEnd, trustContainerAddress && isHeaderOfTheContainer, true);
+        if (isNamedByTheContainer && !trustContainerAddress) {
+            warnings.add("'" + KEY_HEADER + "' names the header " + header + ", which the servlet container reads"
+                    + " before the module and leaves with the part that it did not trust: the module knows no"
+                    + " address for a request that the container marked. Name a header that the container does"
+                    + " not read, or see '" + KEY_TRUST_CONTAINER + "'");
+        }
+        return new ClientAddressSource(header, fromTheEnd, trustContainerAddress && isHeaderOfTheContainer, true,
+                isHeaderOfTheContainer);
     }
 
     private static boolean isReadableHeader(String header, List<String> warnings) {
@@ -176,7 +230,7 @@ public final class ClientAddressSource {
             return null;
         }
         boolean markedByContainer = Boolean.TRUE.equals(request.getAttribute(ATTR_TOMCAT_FORWARDED));
-        boolean isLeftOverOfTheContainer = markedByContainer && HEADER_OF_THE_CONTAINER.equalsIgnoreCase(header);
+        boolean isLeftOverOfTheContainer = markedByContainer && headerOfTheContainer;
         if (header.isEmpty() || isLeftOverOfTheContainer) {
             // The address of a marked request is the one of the peer, or one that the peer wrote
             // in a header: nothing tells which. What the container left in its header is the part

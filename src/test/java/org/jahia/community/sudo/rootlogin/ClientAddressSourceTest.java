@@ -13,6 +13,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import javax.servlet.http.HttpServletRequest;
 
@@ -40,6 +41,15 @@ public class ClientAddressSourceTest {
             values.put(keyValues[i], keyValues[i + 1]);
         }
         return ClientAddressSource.read(values, warnings);
+    }
+
+    /** A source for a container whose valve reads the given headers, as Tomcat says through JMX. */
+    private ClientAddressSource sourceBehindAValveThatReads(String headerOfTheValve, String... keyValues) {
+        Map<String, String> values = new HashMap<>();
+        for (int i = 0; i < keyValues.length; i += 2) {
+            values.put(keyValues[i], keyValues[i + 1]);
+        }
+        return ClientAddressSource.read(values, warnings, Set.of(headerOfTheValve));
     }
 
     private void header(String name, String... lines) {
@@ -310,5 +320,102 @@ public class ClientAddressSourceTest {
                         .describe());
         assertEquals("the address 3 from the end of the header X-Client-Chain",
                 source("rootLogin.clientIpHeader", "X-Client-Chain", "rootLogin.clientIpPosition", "3").describe());
+    }
+
+    // ------------------------------------------- a valve that reads another header than the usual one
+
+    @Test
+    public void doesNotReadWhatTheValveLeftInAHeaderThatIsNotTheUsualOne() {
+        // The valve reads X-Real-IP here. It took the address that the proxy added, and it left
+        // in the header the part that the client wrote.
+        ClientAddressSource source = sourceBehindAValveThatReads("x-real-ip",
+                ClientAddressSource.KEY_HEADER, "X-Real-IP");
+        theContainerMarkedTheRequest();
+        header("X-Real-IP", "127.0.0.1");
+
+        assertNull(source.resolve(request));
+    }
+
+    @Test
+    public void tellsTheOperatorThatTheContainerReadsTheNamedHeaderFirst() {
+        sourceBehindAValveThatReads("x-real-ip", ClientAddressSource.KEY_HEADER, "X-Real-IP");
+
+        assertEquals(1, warnings.size());
+        assertTrue(warnings.get(0), warnings.get(0).contains("X-Real-IP"));
+        assertTrue(warnings.get(0), warnings.get(0).contains(ClientAddressSource.KEY_TRUST_CONTAINER));
+    }
+
+    @Test
+    public void acceptsTheAddressOfTheContainerForTheHeaderOfItsValveWhenTheOperatorTrustsIt() {
+        ClientAddressSource source = sourceBehindAValveThatReads("x-real-ip",
+                ClientAddressSource.KEY_HEADER, "X-Real-IP",
+                ClientAddressSource.KEY_TRUST_CONTAINER, "true");
+        theContainerMarkedTheRequest();
+        header("X-Real-IP", "127.0.0.1");
+
+        assertEquals(PEER, source.resolve(request));
+        assertTrue(source.isTrustContainerAddress());
+        assertTrue(warnings.toString(), warnings.isEmpty());
+    }
+
+    @Test
+    public void readsXForwardedForItselfWhenTheValveReadsAnotherHeader() {
+        // The valve does not touch X-Forwarded-For here, so the header is whole.
+        ClientAddressSource source = sourceBehindAValveThatReads("x-real-ip",
+                ClientAddressSource.KEY_HEADER, "X-Forwarded-For");
+        theContainerMarkedTheRequest();
+        header("X-Forwarded-For", "203.0.113.9, 198.51.100.7");
+
+        assertEquals("198.51.100.7", source.resolve(request));
+        assertTrue(warnings.toString(), warnings.isEmpty());
+    }
+
+    @Test
+    public void ignoresTheTrustForXForwardedForWhenTheValveReadsAnotherHeader() {
+        ClientAddressSource source = sourceBehindAValveThatReads("x-real-ip",
+                ClientAddressSource.KEY_HEADER, "X-Forwarded-For",
+                ClientAddressSource.KEY_TRUST_CONTAINER, "true");
+
+        assertFalse(source.isTrustContainerAddress());
+        assertEquals(1, warnings.size());
+        assertTrue(warnings.get(0), warnings.get(0).contains("is ignored"));
+    }
+
+    @Test
+    public void stillReadsAHeaderThatTheValveDoesNotRead() {
+        ClientAddressSource source = sourceBehindAValveThatReads("x-forwarded-for",
+                ClientAddressSource.KEY_HEADER, "X-Real-IP");
+        theContainerMarkedTheRequest();
+        header("X-Real-IP", "198.51.100.7");
+
+        assertEquals("198.51.100.7", source.resolve(request));
+        assertTrue(warnings.toString(), warnings.isEmpty());
+    }
+
+    @Test
+    public void tellsTheOperatorAlsoForTheUsualHeaderWhenTheContainerSaysThatItReadsIt() {
+        ClientAddressSource source = sourceBehindAValveThatReads("x-forwarded-for",
+                ClientAddressSource.KEY_HEADER, "X-Forwarded-For");
+        theContainerMarkedTheRequest();
+        header("X-Forwarded-For", "127.0.0.1");
+
+        assertNull(source.resolve(request));
+        assertEquals(1, warnings.size());
+    }
+
+    @Test
+    public void takesTheUsualHeaderForTheOneOfTheContainerWhenJmxIsNotThere() {
+        // The bundle imports the JMX packages as optional ones. Without them, the class that
+        // asks the container cannot load.
+        Set<String> headers = ClientAddressSource.headersOfTheContainer(() -> {
+            throw new NoClassDefFoundError("javax/management/MBeanServer");
+        });
+
+        assertTrue(headers.isEmpty());
+    }
+
+    @Test
+    public void givesTheAnswerOfTheContainerWhenThereIsOne() {
+        assertEquals(Set.of("x-real-ip"), ClientAddressSource.headersOfTheContainer(() -> Set.of("x-real-ip")));
     }
 }
