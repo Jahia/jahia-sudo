@@ -7,44 +7,44 @@
  * refuses to elevate such a request.
  */
 
-export type Headers = Record<string, string>
+export type Headers = Record<string, string>;
 
 export interface Credentials {
-    user: string
-    pass: string
+    user: string;
+    pass: string;
 }
 
 /** What makes a request differ from a plain request of the browser. */
 export interface Sender {
     /** Headers to add, for example the one that gives the address of the client. */
-    headers?: Headers
+    headers?: Headers;
     /** Credentials for a Basic header. Without them, the request only has the cookies. */
-    auth?: Credentials
+    auth?: Credentials;
 }
 
 export interface SudoStatus {
-    elevated: boolean
-    realUser: string | null
-    targetUser: string | null
-    remainingSeconds: number
+    elevated: boolean;
+    realUser: string | null;
+    targetUser: string | null;
+    remainingSeconds: number;
 }
 
 export interface SudoResult {
-    success: boolean
-    error: string | null
-    status: SudoStatus
+    success: boolean;
+    error: string | null;
+    status: SudoStatus;
 }
 
 /** The part of a GraphQL answer that the specs read. */
 export interface GraphqlBody {
     data?: {
-        currentUser?: { name?: string } | null
-        sudo?: { status?: SudoStatus; elevate?: SudoResult; drop?: SudoResult } | null
-        jcr?: { mutateNode?: { addChild?: { uuid?: string } | null } | null } | null
-        admin?: { jahia?: { configuration?: { value?: string | null } | null } | null } | null
-        __type?: { fields?: Array<{ name: string }> } | null
-    } | null
-    errors?: Array<{ message: string; errorType?: string }>
+        currentUser?: {name?: string} | null;
+        sudo?: {status?: SudoStatus; elevate?: SudoResult; drop?: SudoResult} | null;
+        jcr?: {mutateNode?: {addChild?: {uuid?: string} | null} | null} | null;
+        admin?: {jahia?: {configuration?: {value?: string | null} | null} | null} | null;
+        __type?: {fields?: Array<{name: string}>} | null;
+    } | null;
+    errors?: Array<{message: string; errorType?: string}>;
 }
 
 /** The password that the specs give to the users that they create. */
@@ -153,7 +153,7 @@ export const sudoStatus = (sender: Sender = {}): Cypress.Chainable<SudoStatus> =
 
 export const elevate = (
     value: string,
-    options: Sender & { proof?: string; target?: string } = {}
+    options: Sender & {proof?: string; target?: string} = {}
 ): Cypress.Chainable<SudoResult> =>
     graphql(MUTATION_ELEVATE, {value, proof: options.proof, target: options.target}, options).then(response => {
         expect(response.status, 'HTTP status of the elevation').to.eq(200);

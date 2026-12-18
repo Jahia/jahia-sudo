@@ -15,19 +15,16 @@ export default defineConfig({
     defaultCommandTimeout: 10000,
     e2e: {
         setupNodeEvents(on, config) {
-            on(
-                'after:spec',
-                (spec: Cypress.Spec, results: CypressCommandLine.RunResult) => {
-                    if (results && results.video) {
-                        const failures = results.tests.some(test =>
-                            test.attempts.some(attempt => attempt.state === 'failed')
-                        );
-                        if (!failures) {
-                            fs.unlinkSync(results.video);
-                        }
+            on('after:spec', (spec: Cypress.Spec, results: CypressCommandLine.RunResult) => {
+                if (results && results.video) {
+                    const failures = results.tests.some(test =>
+                        test.attempts.some(attempt => attempt.state === 'failed')
+                    );
+                    if (!failures) {
+                        fs.unlinkSync(results.video);
                     }
                 }
-            );
+            });
             // eslint-disable-next-line @typescript-eslint/no-require-imports
             return require('./cypress/plugins/index.js')(on, config);
         },

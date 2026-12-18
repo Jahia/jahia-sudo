@@ -41,7 +41,10 @@ export default [
             sourceType: 'module'
         },
         rules: {
-            'react/boolean-prop-naming': ['error', {rule: '^((is|has)[A-Z]([a-zA-Z0-9]?)+|disabled|readOnly|autoFocus)'}],
+            'react/boolean-prop-naming': [
+                'error',
+                {rule: '^((is|has)[A-Z]([a-zA-Z0-9]?)+|disabled|readOnly|autoFocus)'}
+            ],
             '@typescript-eslint/no-shadow': ['error'],
             'no-warning-comments': ['error', {terms: ['fixme']}]
         }

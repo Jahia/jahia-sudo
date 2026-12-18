@@ -3,10 +3,7 @@ import addContext from 'mochawesome/addContext';
 import {jsErrorsLogger} from '@jahia/cypress';
 
 jsErrorsLogger.enable();
-jsErrorsLogger.setAllowedJsWarnings([
-    'Unsatisfied version',
-    'No satisfying version'
-]);
+jsErrorsLogger.setAllowedJsWarnings(['Unsatisfied version', 'No satisfying version']);
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 require('cypress-terminal-report/src/installLogsCollector')();
