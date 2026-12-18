@@ -246,7 +246,8 @@ public class SudoSettingsTest {
 
         assertFalse(settings.getRootLogin().isDenied());
         assertTrue(settings.getRootLogin().getAllowedIps().isEmpty());
-        assertFalse(settings.getRootLogin().isTrustForwardedFor());
+        assertEquals("", settings.getRootLogin().getClientAddressSource().getHeader());
+        assertFalse(settings.getRootLogin().getClientAddressSource().isTrustContainerAddress());
     }
 
     @Test
@@ -254,14 +255,19 @@ public class SudoSettingsTest {
         Map<String, Object> properties = new HashMap<>();
         properties.put("rootLogin", " Deny ");
         properties.put("rootLogin.allowedIps", "127.0.0.1, 10.0.0.0/8");
-        properties.put("rootLogin.trustForwardedFor", "true");
+        properties.put("rootLogin.clientIpHeader", " X-Real-IP ");
+        properties.put("rootLogin.clientIpPosition", "first");
+        properties.put("rootLogin.trustContainerAddress", "true");
         properties.put("rule.admins.groups", "sudoers");
 
         SudoSettings settings = SudoSettings.fromProperties(properties);
 
         assertTrue(settings.getRootLogin().isDenied());
         assertEquals(2, settings.getRootLogin().getAllowedIps().getEntries().size());
-        assertTrue(settings.getRootLogin().isTrustForwardedFor());
+        assertEquals("X-Real-IP", settings.getRootLogin().getClientAddressSource().getHeader());
+        assertEquals("the first address of the header X-Real-IP",
+                settings.getRootLogin().getClientAddressSource().describe());
+        assertTrue(settings.getRootLogin().getClientAddressSource().isTrustContainerAddress());
         assertTrue(settings.getWarnings().isEmpty());
     }
 
@@ -297,13 +303,13 @@ public class SudoSettingsTest {
         // Root must never be blocked by a typing error.
         Map<String, Object> properties = new HashMap<>();
         properties.put("rootLogin", "dney");
-        properties.put("rootLogin.trustForwardedFor", "yes");
+        properties.put("rootLogin.trustContainerAddress", "yes");
         properties.put("rule.admins.groups", "sudoers");
 
         SudoSettings settings = SudoSettings.fromProperties(properties);
 
         assertFalse(settings.getRootLogin().isDenied());
-        assertFalse(settings.getRootLogin().isTrustForwardedFor());
+        assertFalse(settings.getRootLogin().getClientAddressSource().isTrustContainerAddress());
         assertEquals(2, settings.getWarnings().size());
     }
 

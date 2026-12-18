@@ -89,7 +89,9 @@ file at once, with no restart, and the change ends every elevation.
 | `rule.<id>.proofs` | `password` | The rule accepts these types of proof, separated by commas. |
 | `rootLogin` | `allow` | The value `deny` refuses the direct login of the root account. |
 | `rootLogin.allowedIps` | none | Root may still sign in directly from these addresses when `rootLogin` is `deny`. |
-| `rootLogin.trustForwardedFor` | `false` | The value `true` takes the address of the client from the `X-Forwarded-For` header. |
+| `rootLogin.clientIpHeader` | none | The name of the header in which a reverse proxy writes the address of the client. |
+| `rootLogin.clientIpPosition` | `last` | The place of the address in this header: `first`, `last`, or a number counted from the end. |
+| `rootLogin.trustContainerAddress` | `false` | The value `true` accepts an address that Tomcat read from a forwarding header. |
 
 A value that the module cannot use never gives more access. A number that is out of range becomes
 its default, and a rule that is not valid is left out. The module writes one warning in the log for
@@ -303,13 +305,60 @@ server. The change applies at once. An operator can also stop the module.
 `rootLogin.allowedIps` holds IPv4 addresses, IPv6 addresses and CIDR blocks, separated by commas, for
 example `127.0.0.1, ::1, 10.20.0.0/16`. The module never resolves a host name.
 
-By default, the module compares the address of the network peer with this list. Tomcat can replace
-that address with the address from a forwarding header, and a client can forge such a header. When
-Tomcat did this replacement, the module allows no address.
+### Address of a client
 
-With `rootLogin.trustForwardedFor = true`, the module compares the first address of the
-`X-Forwarded-For` header. Use this value only behind a reverse proxy that sets this header itself
-and removes the header that the client sent.
+By default, the module compares the address of the network peer with the allowed addresses. Behind
+a reverse proxy, the network peer is the proxy. The proxy writes the address of the client in a
+header of the request. `rootLogin.clientIpHeader` names this header, for example `X-Real-IP` or
+`X-Forwarded-For`.
+
+A client can write any header in its own request, so only a part that your proxy wrote is safe.
+`rootLogin.clientIpPosition` gives the place of the address in the header:
+
+- Use `last` when one proxy adds the address that it saw at the end of the header.
+- Use a number N when N proxies each add an address. The address of the client is then the address
+  N from the end. The number `1` and the word `last` give the same place.
+- Use `first` only when the proxy replaces the header that the client sent.
+- A header such as `X-Real-IP` holds one address, so each place gives this address.
+
+The module reads each line of the header, in the order of the request, and it removes a port from
+an address. If the header has fewer addresses than the place needs, the module allows no address.
+The module does not read the `Forwarded` header of RFC 7239, which has another format.
+
+A request without the header did not come through the proxy, so the module uses the address of the
+network peer. A client that reaches Jahia directly can also write the header itself. Name a header
+only if clients reach Jahia through the proxy only.
+
+### Tomcat and the X-Forwarded-For header
+
+The Docker image of Jahia starts Tomcat with a `RemoteIpValve`. This valve reads `X-Forwarded-For`
+before a module runs. The valve replaces the address of the network peer with an address from the
+header. The valve then removes from the header the addresses that it used. By default, the valve
+trusts each private address as a proxy. A client on a private network can therefore make the valve
+accept a forged address.
+
+When the valve replaced the address, the module does the following:
+
+- The module allows no address, unless the operator sets `rootLogin.trustContainerAddress`.
+- The module does not read `X-Forwarded-For` itself, because the header then holds only what the
+  valve did not trust.
+- The module still reads another header that `rootLogin.clientIpHeader` names.
+
+Two configurations work with the valve:
+
+1. Let the proxy write the address of the client in a header of its own, and name this header in
+   `rootLogin.clientIpHeader`. The proxy must replace a value that the client sent. The line for
+   HAProxy is `http-request set-header X-Real-IP %[src]`, and the line for nginx is
+   `proxy_set_header X-Real-IP $remote_addr;`. This configuration is the safer one.
+2. Set `rootLogin.trustContainerAddress = true`. The module then accepts the address that the valve
+   chose. This value is safe in two cases. In the first case, the attribute `internalProxies` of
+   the valve holds the addresses of your proxies only. In the second case, the proxy replaces the
+   `X-Forwarded-For` header of the client.
+
+The module expects that the valve reads `X-Forwarded-For`. If the attribute `remoteIpHeader` of the
+valve names another header, do not name this other header in `rootLogin.clientIpHeader`.
+
+The Karaf command `sudo:status` shows where the module reads the address.
 
 ## Limits
 

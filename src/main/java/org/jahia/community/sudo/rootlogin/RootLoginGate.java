@@ -21,15 +21,7 @@ public final class RootLoginGate {
     /** The request carries a Basic header with the name of root. */
     public static final String VIA_BASIC = "basic";
 
-    /**
-     * Set by the RemoteIpValve of Tomcat when it replaced the address of the peer with the one of
-     * a forwarding header. The valve keeps no copy of the real peer, so from then on the address
-     * of the request is worth what the header is worth. Named here, with no dependency on Tomcat.
-     */
-    static final String ATTR_TOMCAT_FORWARDED = "org.apache.tomcat.request.forwarded";
-
     private static final Logger LOGGER = LoggerFactory.getLogger(RootLoginGate.class);
-    private static final String HEADER_FORWARDED_FOR = "X-Forwarded-For";
     private static final String HEADER_AUTHORIZATION = "Authorization";
     private static final String SCHEME_BASIC = "basic ";
     private static final String PARAM_DO_LOGIN = "doLogin";
@@ -52,31 +44,11 @@ public final class RootLoginGate {
             return false;
         }
         try {
-            return !settings.getAllowedIps().matches(clientAddress(request, settings.isTrustForwardedFor()));
+            return !settings.getAllowedIps().matches(settings.getClientAddressSource().resolve(request));
         } catch (RuntimeException e) {
             LOGGER.warn("Cannot read the address of the client: root stays refused for this request", e);
             return true;
         }
-    }
-
-    /**
-     * @return the address of the client, or null when it cannot be trusted. Without
-     *         {@code trustForwardedFor} only the address of the peer counts, and it does not count
-     *         when the container already took it from a header. With it, the first address of
-     *         X-Forwarded-For counts: use it only behind a proxy that sets this header itself.
-     */
-    public static String clientAddress(HttpServletRequest request, boolean trustForwardedFor) {
-        if (trustForwardedFor) {
-            String forwarded = request.getHeader(HEADER_FORWARDED_FOR);
-            if (forwarded != null && !forwarded.trim().isEmpty()) {
-                return forwarded.split(",")[0].trim();
-            }
-            return request.getRemoteAddr();
-        }
-        if (Boolean.TRUE.equals(request.getAttribute(ATTR_TOMCAT_FORWARDED))) {
-            return null;
-        }
-        return request.getRemoteAddr();
     }
 
     /**

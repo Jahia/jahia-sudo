@@ -174,7 +174,7 @@ public class SudoFilter extends AbstractServletFilter {
             RootLoginSettings rootLogin = elevationService.getSettings().getRootLogin();
             if (RootLoginGate.isBlocked(rootLogin, request) && RootLoginGate.endRootSession(request)) {
                 SudoAudit.LOG.warn("sudo: ROOT_LOGIN_REFUSED via=request address={} method={} uri={}",
-                        SudoAudit.clean(RootLoginGate.clientAddress(request, rootLogin.isTrustForwardedFor())),
+                        SudoAudit.clean(rootLogin.getClientAddressSource().resolve(request)),
                         SudoAudit.clean(request.getMethod()), SudoAudit.clean(request.getRequestURI()));
             }
         } catch (RuntimeException e) {

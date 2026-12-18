@@ -52,7 +52,7 @@ public class SudoCommandsTest {
         properties.put("rule.admins.groups", "sudoers");
         properties.put("rootLogin", "deny");
         properties.put("rootLogin.allowedIps", "127.0.0.1, 10.0.0.0/8");
-        properties.put("rootLogin.trustForwardedFor", "true");
+        properties.put("rootLogin.clientIpHeader", "X-Real-IP");
         when(service.getSettings()).thenReturn(SudoSettings.fromProperties(properties));
         StatusCommand command = new StatusCommand();
         command.setElevationService(service);
@@ -60,7 +60,7 @@ public class SudoCommandsTest {
         String output = String.valueOf(command.execute());
 
         assertTrue(output, output.contains("Direct login of root: denied, except from [127.0.0.1, 10.0.0.0/8]"));
-        assertTrue(output, output.contains("X-Forwarded-For"));
+        assertTrue(output, output.contains("Address of a client: the last address of the header X-Real-IP"));
     }
 
     @Test

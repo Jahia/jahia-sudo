@@ -32,7 +32,11 @@ public class StatusCommand implements Action {
                 .append(settings.getAttemptWindowSeconds()).append(" s\n");
         out.append("Minimum age of an authenticator: ").append(settings.getFactorMinAgeSeconds()).append(" s\n");
         out.append("Proofs that can be checked: ").append(elevationService.getProofTypes()).append('\n');
-        out.append("Direct login of root: ").append(describe(settings.getRootLogin())).append('\n');
+        RootLoginSettings rootLogin = settings.getRootLogin();
+        out.append("Direct login of root: ").append(describe(rootLogin)).append('\n');
+        if (rootLogin.isDenied() && !rootLogin.getAllowedIps().isEmpty()) {
+            out.append("Address of a client: ").append(rootLogin.getClientAddressSource().describe()).append('\n');
+        }
         if (settings.getRules().isEmpty()) {
             out.append("No rule: nobody can elevate\n");
         }
@@ -48,7 +52,6 @@ public class StatusCommand implements Action {
         if (rootLogin.getAllowedIps().isEmpty()) {
             return "denied from every address";
         }
-        return "denied, except from " + rootLogin.getAllowedIps().getEntries()
-                + (rootLogin.isTrustForwardedFor() ? " (address read from X-Forwarded-For)" : "");
+        return "denied, except from " + rootLogin.getAllowedIps().getEntries();
     }
 }

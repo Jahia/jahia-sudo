@@ -16,20 +16,20 @@ public final class RootLoginSettings {
 
     static final String KEY_MODE = "rootLogin";
     static final String KEY_ALLOWED_IPS = "rootLogin.allowedIps";
-    static final String KEY_TRUST_FORWARDED_FOR = "rootLogin.trustForwardedFor";
 
     private static final String MODE_ALLOW = "allow";
     private static final String MODE_DENY = "deny";
-    private static final RootLoginSettings OPEN = new RootLoginSettings(false, IpAllowList.empty(), false);
+    private static final RootLoginSettings OPEN =
+            new RootLoginSettings(false, IpAllowList.empty(), ClientAddressSource.peer());
 
     private final boolean denied;
     private final IpAllowList allowedIps;
-    private final boolean trustForwardedFor;
+    private final ClientAddressSource clientAddressSource;
 
-    private RootLoginSettings(boolean denied, IpAllowList allowedIps, boolean trustForwardedFor) {
+    private RootLoginSettings(boolean denied, IpAllowList allowedIps, ClientAddressSource clientAddressSource) {
         this.denied = denied;
         this.allowedIps = allowedIps;
-        this.trustForwardedFor = trustForwardedFor;
+        this.clientAddressSource = clientAddressSource;
     }
 
     /** @return settings that let root sign in directly */
@@ -51,18 +51,14 @@ public final class RootLoginSettings {
         if (!denied && !mode.isEmpty() && !MODE_ALLOW.equals(mode)) {
             warnings.add("'" + KEY_MODE + "' must be allow or deny: root may sign in directly until it is fixed");
         }
-        String trust = lowerCase(values.get(KEY_TRUST_FORWARDED_FOR));
-        boolean trustForwardedFor = "true".equals(trust);
-        if (!trustForwardedFor && !trust.isEmpty() && !"false".equals(trust)) {
-            warnings.add("'" + KEY_TRUST_FORWARDED_FOR + "' must be true or false: using false");
-        }
+        ClientAddressSource clientAddressSource = ClientAddressSource.read(values, warnings);
         IpAllowList allowedIps = IpAllowList.parse(values.get(KEY_ALLOWED_IPS), warnings);
         if (denied && !rootReachable) {
             warnings.add("'" + KEY_MODE + " = deny' is ignored: the module is disabled or no rule has root as its"
                     + " target, so nobody could reach the root account any more");
             denied = false;
         }
-        return new RootLoginSettings(denied, allowedIps, trustForwardedFor);
+        return new RootLoginSettings(denied, allowedIps, clientAddressSource);
     }
 
     private static String lowerCase(String value) {
@@ -79,8 +75,8 @@ public final class RootLoginSettings {
         return allowedIps;
     }
 
-    /** @return true if the address of the client is read from the X-Forwarded-For header */
-    public boolean isTrustForwardedFor() {
-        return trustForwardedFor;
+    /** @return where the address of a client is read, to compare it with the allowed addresses */
+    public ClientAddressSource getClientAddressSource() {
+        return clientAddressSource;
     }
 }

@@ -44,6 +44,11 @@ public class RootLoginGateTest {
         return SudoSettings.fromProperties(properties).getRootLogin();
     }
 
+    private void header(String name, String... lines) {
+        when(request.getHeaders(name))
+                .thenAnswer(call -> java.util.Collections.enumeration(java.util.Arrays.asList(lines)));
+    }
+
     private void loginForm(String username) {
         when(request.getParameter("doLogin")).thenReturn("true");
         when(request.getParameter("username")).thenReturn(username);
@@ -85,22 +90,32 @@ public class RootLoginGateTest {
     @Test
     public void ignoresTheForwardedHeaderByDefaultBecauseAClientCanForgeIt() {
         RootLoginSettings settings = settings("rootLogin", "deny", "rootLogin.allowedIps", "127.0.0.1");
-        when(request.getHeader("X-Forwarded-For")).thenReturn("127.0.0.1");
+        header("X-Forwarded-For", "127.0.0.1");
 
         assertTrue(RootLoginGate.isBlocked(settings, request));
     }
 
     @Test
-    public void readsTheFirstForwardedAddressWhenTheOperatorTrustsTheProxy() {
+    public void readsTheAddressInTheHeaderThatTheOperatorNames() {
         RootLoginSettings settings = settings("rootLogin", "deny", "rootLogin.allowedIps", "192.0.2.10",
-                "rootLogin.trustForwardedFor", "true");
-        when(request.getHeader("X-Forwarded-For")).thenReturn("192.0.2.10, 10.0.0.1");
+                "rootLogin.clientIpHeader", "X-Real-IP");
+        header("X-Real-IP", "192.0.2.10");
 
         assertFalse(RootLoginGate.isBlocked(settings, request));
 
-        when(request.getHeader("X-Forwarded-For")).thenReturn(null);
+        when(request.getHeaders("X-Real-IP")).thenReturn(null);
         when(request.getRemoteAddr()).thenReturn("192.0.2.10");
         assertFalse("without the header, the peer address is used", RootLoginGate.isBlocked(settings, request));
+    }
+
+    @Test
+    public void anAddressThatAClientPutFirstInTheHeaderDoesNotOpenTheDoor() {
+        // The proxy adds the address that it saw after what the client sent.
+        RootLoginSettings settings = settings("rootLogin", "deny", "rootLogin.allowedIps", "127.0.0.1",
+                "rootLogin.clientIpHeader", "X-Forwarded-For");
+        header("X-Forwarded-For", "127.0.0.1, 198.51.100.7");
+
+        assertTrue(RootLoginGate.isBlocked(settings, request));
     }
 
     @Test
@@ -121,15 +136,6 @@ public class RootLoginGateTest {
         assertTrue(RootLoginGate.isBlocked(settings("rootLogin", "deny", "rootLogin.allowedIps", "203.0.113.7"), request));
         assertFalse(RootLoginGate.isBlocked(settings(), request));
         assertFalse(RootLoginGate.isBlocked(null, request));
-    }
-
-    @Test
-    public void resolvesTheClientAddress() {
-        assertEquals("203.0.113.7", RootLoginGate.clientAddress(request, false));
-
-        when(request.getAttribute(TOMCAT_FORWARDED)).thenReturn(Boolean.TRUE);
-        assertNull(RootLoginGate.clientAddress(request, false));
-        assertEquals("203.0.113.7", RootLoginGate.clientAddress(request, true));
     }
 
     // ------------------------------------------------------------ does the request ask for root?

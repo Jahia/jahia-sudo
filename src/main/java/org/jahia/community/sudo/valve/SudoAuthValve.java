@@ -171,7 +171,7 @@ public class SudoAuthValve extends BaseAuthValve {
 
     private static void auditRefusal(String via, HttpServletRequest request, RootLoginSettings rootLogin) {
         SudoAudit.LOG.warn("sudo: ROOT_LOGIN_REFUSED via={} address={} method={} uri={}", via,
-                SudoAudit.clean(RootLoginGate.clientAddress(request, rootLogin.isTrustForwardedFor())),
+                SudoAudit.clean(rootLogin.getClientAddressSource().resolve(request)),
                 SudoAudit.clean(request.getMethod()), SudoAudit.clean(request.getRequestURI()));
     }
 
