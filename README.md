@@ -34,10 +34,10 @@ WebSockets of Jahia. The end-to-end tests passed on Jahia 8.2.3.0 and on Jahia 8
 See [Tests](#tests).
 
 The SonarQube analysis of the module passes the Quality Gate, with no open issue. It reports one
-security hotspot that nobody has reviewed yet. Do not install the module on a production server
-before these steps are done:
+security hotspot, on the constant that holds the name of the proof type `password`. The hotspot was
+reviewed: the value is the name of a type of proof, not a secret. Do not install the module on a
+production server before these steps are done:
 
-- a review of the security hotspot in SonarQube,
 - a test in a cluster,
 - a test behind a reverse proxy,
 - a test on Jahia 8.2.3.1 to 8.2.3.7,
