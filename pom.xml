@@ -27,6 +27,22 @@
         <maven.compiler.target>11</maven.compiler.target>
         <yarn.arguments>build:production</yarn.arguments>
         <skipTests>false</skipTests>
+
+        <!-- SonarQube. Roles: Java in src/main/java and the front end in src/javascript are sources;
+             src/test/java, the *.test.* files and the Cypress project in tests/ are tests.
+             The paths are relative to the module. -->
+        <sonar.sources>src/main/java,src/main/resources,src/main/import,src/javascript</sonar.sources>
+        <sonar.tests>src/test/java,src/javascript,tests</sonar.tests>
+        <sonar.test.inclusions>src/test/java/**,src/javascript/**/*.test.js,src/javascript/**/*.test.jsx,src/javascript/testing/**,tests/**</sonar.test.inclusions>
+        <!-- Out of the sources: generated or downloaded files (the webpack bundle, node_modules, the
+             downloaded Node), and the test files of src/javascript, which are in sonar.tests. A file
+             must have one role only. -->
+        <sonar.exclusions>**/node_modules/**,node/**,target/**,src/main/resources/javascript/apps/**,src/javascript/**/*.test.js,src/javascript/**/*.test.jsx,src/javascript/testing/**</sonar.exclusions>
+        <sonar.test.exclusions>**/node_modules/**,tests/artifacts/**,tests/results/**</sonar.test.exclusions>
+        <sonar.coverage.exclusions>src/javascript/**/*.test.js,src/javascript/**/*.test.jsx,src/javascript/testing/**</sonar.coverage.exclusions>
+        <!-- Written by vitest (vitest.config.mjs) during yarn test; JaCoCo writes the Java report. -->
+        <sonar.javascript.lcov.reportPaths>target/coverage/lcov.info</sonar.javascript.lcov.reportPaths>
+        <sonar.coverage.jacoco.xmlReportPaths>target/site/jacoco/jacoco.xml</sonar.coverage.jacoco.xmlReportPaths>
     </properties>
 
     <repositories>
