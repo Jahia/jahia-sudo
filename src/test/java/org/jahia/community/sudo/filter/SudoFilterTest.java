@@ -24,6 +24,7 @@ import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import javax.servlet.http.HttpSession;
 import java.io.IOException;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -228,15 +229,29 @@ public class SudoFilterTest {
     }
 
     @Test
-    public void restoresTheRealUserEvenWhenTheApiScopesCannotBePutBack() throws Exception {
+    public void closesTheApiWhenTheScopesOfTheRealUserCannotBePutBack() throws Exception {
+        // For Jahia, a thread without a set of scopes passes every API check, and an empty set
+        // passes none. Neither the scopes of the target account nor "no set" may stay.
+        elevateAliceToRoot();
+        doThrow(new IllegalStateException("boom")).when(permissionService).setCurrentScopes(scopesOfAlice);
+
+        filter.doFilter(request, response, chain);
+
+        verify(sessionFactory).setCurrentUser(alice);
+        verify(permissionService).setCurrentScopes(Collections.emptySet());
+        // The only reset is the one that comes before the scopes of the target account.
+        verify(permissionService, times(1)).resetScopes();
+        assertNull(MDC.get(SudoConstants.MDC_KEY));
+    }
+
+    @Test
+    public void restoresTheRealUserEvenWhenTheApiCannotBeClosed() throws Exception {
         elevateAliceToRoot();
         doThrow(new IllegalStateException("boom")).when(permissionService).setCurrentScopes(any());
 
         filter.doFilter(request, response, chain);
 
         verify(sessionFactory).setCurrentUser(alice);
-        // The scopes of the target account must not stay on the thread.
-        verify(permissionService, times(2)).resetScopes();
         assertNull(MDC.get(SudoConstants.MDC_KEY));
     }
 

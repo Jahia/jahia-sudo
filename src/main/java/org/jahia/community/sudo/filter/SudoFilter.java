@@ -29,6 +29,7 @@ import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpSession;
 import java.io.IOException;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Optional;
 import java.util.Set;
@@ -200,16 +201,20 @@ public class SudoFilter extends AbstractServletFilter {
                 permissionService.setCurrentScopes(scopesOfRealUser);
             }
         } catch (RuntimeException e) {
-            LOGGER.error("Cannot put back the API scopes of the real user: the thread keeps no scope", e);
-            clearScopes();
+            LOGGER.error("Cannot put back the API scopes of the real user: the API is closed for the rest of the request", e);
+            closeApi();
         }
     }
 
-    private void clearScopes() {
+    /**
+     * For Jahia, a thread without a set of scopes passes every API check, and a thread with an
+     * empty set passes none. After a failure, the empty set is the safe one.
+     */
+    private void closeApi() {
         try {
-            permissionService.resetScopes();
+            permissionService.setCurrentScopes(Collections.emptySet());
         } catch (RuntimeException e) {
-            LOGGER.error("Cannot clear the API scopes after an elevated request", e);
+            LOGGER.error("Cannot close the API after an elevated request", e);
         }
     }
 
