@@ -11,9 +11,9 @@ The Java sources are in `src/main/java/org/jahia/community/sudo/`.
 | Package | Role |
 | -- | -- |
 | `admin` | The settings API: `SettingsAdminService` reads and saves the settings. `SettingsValidator` checks a form, and `JcrAccessCheck` checks the permission `adminSudo`. `ConfigChangeTracker`, `ChangeNotifier`, `ChangeMail` and `SettingsSnapshot` follow each change and send its mail. |
-| `audit` | `SudoAudit` writes each audit event with cleaned values. |
+| `audit` | `SudoAudit` writes each audit event with cleaned values. `SafeText` names the characters that the audit and the mail replace. |
 | `command` | The Karaf commands `sudo:status` and `sudo:revoke-all`. |
-| `config` | `SudoSettings` reads the configuration and gathers the warnings, which `IssueCode` names. `FilePlaceholders` finds the placeholders that the file writes. |
+| `config` | `SudoSettings` reads the configuration and gathers the warnings, which `IssueCode` names. `FilePlaceholders` finds the placeholders that the file writes, and audits a file that it cannot read. |
 | `elevation` | `ElevationService` grants, resolves and ends an elevation. |
 | `filter` | `SudoFilter` switches the identity. `ShiroSessionFilter` clears the Shiro login. |
 | `graphql` | The field `sudo` of the query type and of the mutation type: the elevation, `targets`, `settings` and `saveSettings`. The `Gql*` classes are the types of the settings API. |
@@ -93,7 +93,11 @@ A change must keep each of these rules.
 - The audit log never holds a proof.
 - The rules of the root login apply in the valve and in the servlet filter.
 - A value that the module cannot use never gives more access. A value with a placeholder `${` is
-  such a value.
+  such a value. An empty value of a key that is in the configuration is such a value too. Only a
+  key that is not there takes its default. This rule must not depend on a second read of the file.
+- A save of the page writes no empty value. It removes the key instead.
+- A name or a target account holds no character of the Unicode categories Cc, Cf, Zl and Zp. The
+  audit and the mail replace these characters through `SafeText`.
 - The settings API checks the permission `adminSudo` before it reads the configuration.
 - A refusal of the settings API reveals nothing: the answer is `Access denied`.
 - The page and the file use the same validation: `SettingsValidator` reads the form with

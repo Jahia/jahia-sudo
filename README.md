@@ -148,16 +148,39 @@ An administrator can also edit the settings on [a page of the server administrat
 
 A value that the module cannot use never gives more access. A number that is out of range becomes
 its default, and a rule that is not valid is left out. The module writes one warning in the log for
-each such value, and the Karaf command `sudo:status` shows the same warnings.
+each such value, and the Karaf command `sudo:status` and the settings page show the same warnings.
+
+The default of the table applies to a key that is not in the file. A key that is in the file with an
+empty value is a value that the module cannot use. To use the default, leave the key out. An empty
+value has the same effect as a wrong value of the same key:
+
+- An empty `rule.<id>.target` or `rule.<id>.proofs` skips the rule. It never means root or
+  `password`.
+- An empty `rule.<id>.users` or `rule.<id>.groups` adds nobody to the rule.
+- An empty `rootLogin` lets root sign in directly, as for any mode that the module cannot read. This
+  keeps a mistake from locking root out.
+- An empty `rootLogin.allowedIps` allows no address.
+- An empty `rootLogin.clientIpHeader`, or an empty `rootLogin.clientIpPosition` with a header, makes
+  the address of each client unknown. Under `deny`, root is then refused from every address.
+- An empty `enabled` switches the module off, an empty number takes its default, an empty
+  `rootLogin.trustContainerAddress` is `false`, and an empty `notification.configChange` is `true`.
 
 A value that holds `${` is a placeholder for Felix FileInstall, which resolves it when it reads the
-file. An unknown variable then becomes an empty value, and an empty target means root. The module
-therefore never uses such a value:
+file. An unknown variable then becomes an empty value, which the module refuses as described above.
+The module also reads the file again to find the placeholder and to name it in the warning:
 
 - A key with a value that holds `${` is not used, and the module writes a warning.
 - An entry of a list that holds `${` is ignored.
 - A rule with a target that holds `${` is skipped.
 - The settings page refuses a value that holds `${`.
+
+If the module cannot read the file again, the empty value stays, and the module still refuses it.
+The audit log then shows the line `CONFIG_FILE_UNREADABLE`.
+
+A user name, a group name and a target account cannot hold `|` or a control character. They cannot
+hold a format character or a Unicode separator of lines or paragraphs either. Format characters include the characters
+that change the direction of the text, and the characters of zero width. Such a name is refused as a
+name that holds characters that are not allowed.
 
 A key that the file writes with a placeholder that resolves to a value is used. A save of the
 settings page keeps such a key as it is, and the page cannot change it. Change it in the file.
@@ -301,8 +324,9 @@ A save works in this order:
    - `rootLogin = deny`, when the configuration does not deny root yet.
    - No rule, when the configuration holds a rule now.
 5. The module writes the configuration. It writes no key whose value is its default, unless the file
-   already holds the key. A rule that the page removed loses its keys. A key that the module does not
-   know stays.
+   already holds the key. It writes no empty value: a field that the page leaves empty removes its
+   key from the file, so the module uses the default. A rule that the page removed loses its keys. A
+   key that the module does not know stays.
 6. The module waits at most 5 seconds until it has read the new configuration, then it answers.
 
 A save ends every elevation, also the elevation of the user who saves. The page says so. If the
@@ -372,11 +396,15 @@ these facts:
 
 - The name of the server, and the node of the cluster when a cluster is on.
 - The time in UTC, and the origin: the settings page with the name of the user, or the file.
-- Each changed key, with its old value and its new value.
+- Each changed key, with its old value and its new value. The mail shows an empty value as
+  `(empty)`, and a key that is not in the file as `(not set)`.
 - For a list, the entries that the change added and the entries that it removed, 50 at most for each.
 - A mark `[cut: N more characters]` on a value that is longer than 2000 characters, and a mark
   `[and N more entries]` on a list that is longer than 50 entries.
 - A statement that the change ended every elevation.
+
+The mail replaces each line break, control character and format character of a value with a space.
+A value therefore cannot add a line, change the direction of the text, or hide a part of a name.
 
 Changes that come close together share one mail. The module waits 3 seconds after the first change.
 When a change turns the notifications off, the module still sends one last mail, and the mail says
@@ -562,12 +590,12 @@ Each entry of `fieldErrors` names a field and a code. For a rule, the field is
 | `INVALID_RULE_KEY` | The key of a rule is not `users`, `groups`, `target` or `proofs`. |
 | `INVALID_RULE_ID` | The identifier of a rule holds characters that are not allowed, or it is too long. |
 | `DUPLICATE_RULE_ID` | Two rules have the same identifier. |
-| `INVALID_USER` | A user of a rule holds characters that are not allowed. |
-| `INVALID_GROUP` | A group of a rule is not written `name` or `name:siteKey`. |
+| `INVALID_USER` | A user of a rule holds characters that are not allowed, or the list of users is empty. |
+| `INVALID_GROUP` | A group of a rule is not written `name` or `name:siteKey`, or the list of groups is empty. |
 | `EVERYONE_GROUP` | A group of a rule holds every user, so the module ignores it. |
 | `NO_PRINCIPAL` | A rule names no valid user and no valid group. |
-| `INVALID_TARGET` | The target of a rule is not a user name. |
-| `INVALID_PROOF` | A proof of a rule holds characters that are not allowed. |
+| `INVALID_TARGET` | The target of a rule is not a user name, or it is empty. |
+| `INVALID_PROOF` | A proof of a rule holds characters that are not allowed, or the list of proofs is empty. |
 | `NO_PROOF` | A rule accepts no valid proof. |
 | `INVALID_MODE` | The mode of the root login is neither `allow` nor `deny`. |
 | `INVALID_HEADER` | The name of the header of the address is not the name of a header. |
@@ -576,7 +604,7 @@ Each entry of `fieldErrors` names a field and a code. For a rule, the field is
 | `INVALID_POSITION` | The place is not `first`, `last` or a number in range. |
 | `TRUST_IGNORED` | A named header makes `rootLogin.trustContainerAddress` useless. |
 | `HEADER_READ_BY_CONTAINER` | The named header is the one that Tomcat reads and rewrites. |
-| `INVALID_ADDRESS` | An allowed address is not an address nor a CIDR block. |
+| `INVALID_ADDRESS` | An allowed address is not an address nor a CIDR block, or the list of addresses is empty. |
 | `ADDRESS_TOO_WIDE` | An allowed block matches every address of its family. |
 | `PLACEHOLDER` | The value holds `${`. |
 | `FILE_PLACEHOLDER` | The file writes this key with a placeholder, and the form changes it. |
@@ -621,6 +649,7 @@ logger to a file of its own in `log4j2.xml` to keep the events apart from the se
 | `NOTIFICATION_SENT` | INFO | The module sent the mail about a change. The event names the changed keys. |
 | `NOTIFICATION_NOT_SENT` | WARN | The module did not send the mail about a change. The event gives the `reason` and the keys. |
 | `SETTINGS_SNAPSHOT_FAILED` | WARN | The module could not read or write the file of the last settings. The event gives the `operation` and the class of the error. |
+| `CONFIG_FILE_UNREADABLE` | WARN | The module could not read the configuration file again to find its placeholders. The event gives the `file` and the `reason`. The module still refuses each empty value. |
 
 The event `ROOT_LOGIN_REFUSED` has a field `via`. It shows which check refused root:
 
@@ -863,7 +892,7 @@ is 0 only if every spec passed.
 | `07-navigation-entry.cy.ts` | The entry of the navigation bar shows only to a user that a rule names. The user starts an elevation, sees it and ends it. A wrong proof keeps the dialog open. |
 | `08-settings-page.cy.ts` | The settings page shows the settings in use. A save writes the file of `karaf/etc`, applies the change, sends the mail and writes the audit line. The page adds and removes a rule. |
 | `09-settings-permission.cy.ts` | The permission `adminSudo` opens the page and the API. A server administrator without it, a visitor and a user with no role get a refusal, and the module audits it. A member of the group `administrators` has access. |
-| `10-settings-validation.cy.ts` | The page and the API refuse an invalid value or a placeholder, with the name of the field. The page asks to confirm `deny`. |
+| `10-settings-validation.cy.ts` | The page and the API refuse an invalid value or a placeholder, with the name of the field. The page asks to confirm `deny`. An empty target in the file skips its rule, and a save removes the key of an empty field. |
 | `11-settings-conflict.cy.ts` | A save with an old revision is refused, from the page and from the API. |
 | `12-settings-mail.cy.ts` | The mail names a change of the file with no author. It names the entries that a list gained or lost. The last mail comes when the notifications are turned off. |
 
@@ -1022,14 +1051,15 @@ The end-to-end tests do not cover these cases:
   of the HTTP session, so this login never outlives an elevation.
 - The module applies the rules of the root login in the valve and in the servlet filter. The check
   of the filter does not depend on the place of the valve.
-- The audit log never holds a proof. The module removes control characters and Unicode line
-  separators from each value that it writes in the audit log.
+- The audit log never holds a proof. The module removes control characters, format characters and
+  Unicode separators of lines and paragraphs from each value that it writes in the audit log.
 - A proof must show more than the HTTP session shows. The module refuses an authenticator that the
   user enrolled during the current HTTP session, or too recently.
 - The settings API checks the permission `adminSudo` before it reads the configuration. A refusal
   reveals nothing: the answer is `Access denied`, with no setting, no rule and no warning.
-- A value that the module cannot use never gives more access. This includes a value with a
-  placeholder `${`: the module refuses it, and it never reads it as an empty target, which means root.
+- A value that the module cannot use never gives more access. This includes an empty value and a
+  value with a placeholder `${`. An empty target or an empty list of proofs skips the rule, so the
+  rule never gives root or the `password` proof by mistake.
 - The settings page and the file use the same validation. The page refuses what the module would
   ignore or replace.
 - A save needs the revision that the page read, so it never overwrites a change that the page did not
