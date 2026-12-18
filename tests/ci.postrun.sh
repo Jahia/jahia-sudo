@@ -11,3 +11,4 @@ mkdir -p ./results
 rm -f ./results/test_success ./results/test_failure
 docker compose cp cypress:/home/jahians/results/. ./results/ || echo "No result to copy from the Cypress container" >&2
 docker compose logs --no-color jahia > ./results/jahia.log 2>&1
+docker compose logs --no-color mailpit > ./results/mailpit.log 2>&1

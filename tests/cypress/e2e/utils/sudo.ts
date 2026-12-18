@@ -266,7 +266,7 @@ const resultOf = (response: unknown): string => {
 };
 
 /** Runs a Groovy fixture as root. The request says that it comes from the allowed address. */
-const runGroovy = (scriptFile: string, replacements: Record<string, string>): Cypress.Chainable<string> => {
+export const runGroovy = (scriptFile: string, replacements: Record<string, string>): Cypress.Chainable<string> => {
     let output = '';
     asRoot(() => {
         cy.runProvisioningScript({

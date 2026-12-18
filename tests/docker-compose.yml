@@ -19,6 +19,7 @@ services:
         shm_size: 1gb
         depends_on:
             - jahia
+            - mailpit
         environment:
             - MANIFEST=${MANIFEST}
             - MODULE_ID=${MODULE_ID}
@@ -26,6 +27,19 @@ services:
             - JAHIA_URL=http://jahia:8080
             - NEXUS_USERNAME=${NEXUS_USERNAME}
             - NEXUS_PASSWORD=${NEXUS_PASSWORD}
+            # The specs read the mails of Jahia through the API of Mailpit, in the network of the stack.
+            - CYPRESS_MAILPIT_URL=http://mailpit:8025
+        networks:
+            - stack
+    # Receives every mail that Jahia sends: the provisioning manifest points the mail settings of
+    # Jahia to it (assets/setup-mail.groovy). Nothing leaves the stack.
+    mailpit:
+        image: '${MAILPIT_IMAGE:-axllent/mailpit:v1.27}'
+        # On this machine only, to read the mails in a browser. The ports are free to change: a
+        # second stack, or another program, may hold the defaults.
+        ports:
+            - '127.0.0.1:${MAILPIT_UI_PORT:-18025}:8025'
+            - '127.0.0.1:${MAILPIT_SMTP_PORT:-11025}:1025'
         networks:
             - stack
 networks:

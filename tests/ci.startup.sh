@@ -1,7 +1,7 @@
 #!/bin/bash
 # Starts Jahia in Docker, then the Cypress container, which installs the module and runs the specs.
 #   bash ci.startup.sh           runs the whole suite; the exit status is the one of the suite
-#   bash ci.startup.sh notests   starts Jahia only
+#   bash ci.startup.sh notests   starts Jahia and Mailpit only
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
 source ./set-env.sh
 
@@ -24,7 +24,7 @@ fi
 echo "== Start of Jahia"
 # A Jahia of an earlier run can hold a configuration that refuses root, and the specs act as
 # root: each run starts from a new Jahia.
-docker compose up --detach --force-recreate --renew-anon-volumes jahia || exit 1
+docker compose up --detach --force-recreate --renew-anon-volumes jahia mailpit || exit 1
 if [[ "$1" == "notests" ]]; then
   exit 0
 fi
