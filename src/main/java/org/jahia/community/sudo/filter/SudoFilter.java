@@ -10,6 +10,8 @@ import org.jahia.community.sudo.rootlogin.RootLoginGate;
 import org.jahia.community.sudo.rootlogin.RootLoginSettings;
 import org.jahia.params.valves.AuthValveContext;
 import org.jahia.services.content.JCRSessionFactory;
+import org.jahia.services.securityfilter.PermissionService;
+import org.jahia.services.securityfilter.ScopeDefinition;
 import org.jahia.services.usermanager.JahiaUser;
 import org.jahia.services.usermanager.JahiaUserManagerService;
 import org.osgi.service.component.annotations.Component;
@@ -26,6 +28,8 @@ import javax.servlet.ServletResponse;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpSession;
 import java.io.IOException;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.Optional;
 import java.util.Set;
 
@@ -39,6 +43,11 @@ import java.util.Set;
  * itself.
  * <p>
  * A failure to read the elevation never blocks a request: the request goes on as the real user.
+ * <p>
+ * The API security of Jahia chooses the scopes of a request in a filter that runs before this one,
+ * so it chooses them for the real user. This filter chooses them again for the target account.
+ * Otherwise a user who is not privileged would run as root and still get the answer
+ * "Permission denied" from the GraphQL API.
  * <p>
  * It also completes the block of the direct root login. The valve of this module refuses root in
  * the authentication pipeline, but code that runs inside a request can sign a user in without the
@@ -56,6 +65,7 @@ public class SudoFilter extends AbstractServletFilter {
 
     private ElevationService elevationService;
     private JCRSessionFactory sessionFactory;
+    private PermissionService permissionService;
 
     public SudoFilter() {
         setFilterName("SudoFilter");
@@ -73,6 +83,11 @@ public class SudoFilter extends AbstractServletFilter {
     @Reference
     public void setSessionFactory(JCRSessionFactory sessionFactory) {
         this.sessionFactory = sessionFactory;
+    }
+
+    @Reference
+    public void setPermissionService(PermissionService permissionService) {
+        this.permissionService = permissionService;
     }
 
     @Override
@@ -144,22 +159,57 @@ public class SudoFilter extends AbstractServletFilter {
         SudoAudit.LOG.info("sudo: REQUEST user={} target={} method={} uri={} ip={}", realName, targetName,
                 SudoAudit.clean(request.getMethod()), SudoAudit.clean(request.getRequestURI()),
                 SudoAudit.clean(request.getRemoteAddr()));
+        Collection<ScopeDefinition> scopesOfRealUser = copyOfCurrentScopes();
         try {
             sessionFactory.setCurrentUser(targetUser);
+            // An error here ends the request: it must not run with the identity of one user and
+            // the scopes of another.
+            permissionService.resetScopes();
+            permissionService.initScopes(request);
             MDC.put(SudoConstants.MDC_KEY, realName + " as " + targetName);
             chain.doFilter(request, response);
         } finally {
-            endElevatedRequest(request, realUser, targetUser);
+            endElevatedRequest(request, realUser, targetUser, scopesOfRealUser);
         }
     }
 
-    private void endElevatedRequest(HttpServletRequest request, JahiaUser realUser, JahiaUser targetUser) {
+    /** @return the API scopes that Jahia chose for the real user, or null when it chose none */
+    private Collection<ScopeDefinition> copyOfCurrentScopes() {
+        Collection<ScopeDefinition> current = permissionService.getCurrentScopes();
+        return current == null ? null : new HashSet<>(current);
+    }
+
+    private void endElevatedRequest(HttpServletRequest request, JahiaUser realUser, JahiaUser targetUser,
+            Collection<ScopeDefinition> scopesOfRealUser) {
         try {
             // First, and whatever the next steps do: the thread stops being the target account.
             sessionFactory.setCurrentUser(realUser);
         } finally {
+            putBackScopes(scopesOfRealUser);
             MDC.remove(SudoConstants.MDC_KEY);
             guardSession(request, realUser, targetUser);
+        }
+    }
+
+    /** Never throws: the steps after it must run, and an error would hide the outcome of the request. */
+    private void putBackScopes(Collection<ScopeDefinition> scopesOfRealUser) {
+        try {
+            if (scopesOfRealUser == null) {
+                permissionService.resetScopes();
+            } else {
+                permissionService.setCurrentScopes(scopesOfRealUser);
+            }
+        } catch (RuntimeException e) {
+            LOGGER.error("Cannot put back the API scopes of the real user: the thread keeps no scope", e);
+            clearScopes();
+        }
+    }
+
+    private void clearScopes() {
+        try {
+            permissionService.resetScopes();
+        } catch (RuntimeException e) {
+            LOGGER.error("Cannot clear the API scopes after an elevated request", e);
         }
     }
 

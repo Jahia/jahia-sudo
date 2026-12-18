@@ -8,6 +8,8 @@ import org.jahia.community.sudo.elevation.Elevation;
 import org.jahia.community.sudo.elevation.ElevationService;
 import org.jahia.params.valves.AuthValveContext;
 import org.jahia.services.content.JCRSessionFactory;
+import org.jahia.services.securityfilter.PermissionService;
+import org.jahia.services.securityfilter.ScopeDefinition;
 import org.jahia.services.usermanager.JahiaUser;
 import org.junit.Before;
 import org.junit.Test;
@@ -25,6 +27,7 @@ import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
@@ -38,7 +41,9 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 public class SudoFilterTest {
@@ -46,6 +51,8 @@ public class SudoFilterTest {
     private SudoFilter filter;
     private ElevationService elevationService;
     private JCRSessionFactory sessionFactory;
+    private PermissionService permissionService;
+    private Set<ScopeDefinition> scopesOfAlice;
     private HttpServletRequest request;
     private HttpServletResponse response;
     private FilterChain chain;
@@ -57,6 +64,9 @@ public class SudoFilterTest {
     public void setUp() {
         elevationService = mock(ElevationService.class);
         sessionFactory = mock(JCRSessionFactory.class);
+        permissionService = mock(PermissionService.class);
+        scopesOfAlice = Set.of(mock(ScopeDefinition.class));
+        when(permissionService.getCurrentScopes()).thenReturn(scopesOfAlice);
         request = mock(HttpServletRequest.class);
         response = mock(HttpServletResponse.class);
         chain = mock(FilterChain.class);
@@ -77,6 +87,7 @@ public class SudoFilterTest {
         filter = new SudoFilter();
         filter.setElevationService(elevationService);
         filter.setSessionFactory(sessionFactory);
+        filter.setPermissionService(permissionService);
     }
 
     private static JahiaUser user(String name, String path) {
@@ -149,6 +160,84 @@ public class SudoFilterTest {
         order.verify(sessionFactory).setCurrentUser(alice);
         verify(request).setAttribute(SudoConstants.REQUEST_ATTR_REAL_USER, "alice");
         verify(request).setAttribute(SudoConstants.REQUEST_ATTR_TARGET_USER, "root");
+    }
+
+    @Test
+    public void givesTheElevatedRequestTheApiScopesOfTheTargetUser() throws Exception {
+        // Jahia chooses the API scopes of a request before this filter, for the real user. A user
+        // who is not privileged would keep a closed GraphQL API during an elevation to root.
+        elevateAliceToRoot();
+
+        filter.doFilter(request, response, chain);
+
+        InOrder order = inOrder(sessionFactory, permissionService, chain);
+        order.verify(sessionFactory).setCurrentUser(root);
+        order.verify(permissionService).resetScopes();
+        order.verify(permissionService).initScopes(request);
+        order.verify(chain).doFilter(request, response);
+        order.verify(sessionFactory).setCurrentUser(alice);
+        order.verify(permissionService).setCurrentScopes(scopesOfAlice);
+    }
+
+    @Test
+    public void leavesTheApiScopesAloneWithoutElevation() throws Exception {
+        filter.doFilter(request, response, chain);
+
+        verifyNoInteractions(permissionService);
+    }
+
+    @Test
+    public void putsTheApiScopesOfTheRealUserBackWhenTheChainFails() throws Exception {
+        elevateAliceToRoot();
+        doThrow(new ServletException("downstream")).when(chain).doFilter(request, response);
+
+        try {
+            filter.doFilter(request, response, chain);
+            fail("the exception of the chain must not be swallowed");
+        } catch (ServletException expected) {
+            verify(permissionService).setCurrentScopes(scopesOfAlice);
+        }
+    }
+
+    @Test
+    public void leavesNoApiScopeBehindWhenTheRequestHadNoneBefore() throws Exception {
+        when(permissionService.getCurrentScopes()).thenReturn(null);
+        elevateAliceToRoot();
+
+        filter.doFilter(request, response, chain);
+
+        // Once before the scopes of the target account, once after the request.
+        verify(permissionService, times(2)).resetScopes();
+        verify(permissionService, never()).setCurrentScopes(any());
+    }
+
+    @Test
+    public void doesNotRunTheRequestWhenTheApiScopesCannotBeChosen() throws Exception {
+        elevateAliceToRoot();
+        doThrow(new IllegalStateException("boom")).when(permissionService).initScopes(request);
+
+        try {
+            filter.doFilter(request, response, chain);
+            fail("a request must not go on with the identity of one user and the scopes of another");
+        } catch (IllegalStateException expected) {
+            verify(chain, never()).doFilter(any(), any());
+            verify(sessionFactory).setCurrentUser(alice);
+            verify(permissionService).setCurrentScopes(scopesOfAlice);
+            assertNull(MDC.get(SudoConstants.MDC_KEY));
+        }
+    }
+
+    @Test
+    public void restoresTheRealUserEvenWhenTheApiScopesCannotBePutBack() throws Exception {
+        elevateAliceToRoot();
+        doThrow(new IllegalStateException("boom")).when(permissionService).setCurrentScopes(any());
+
+        filter.doFilter(request, response, chain);
+
+        verify(sessionFactory).setCurrentUser(alice);
+        // The scopes of the target account must not stay on the thread.
+        verify(permissionService, times(2)).resetScopes();
+        assertNull(MDC.get(SudoConstants.MDC_KEY));
     }
 
     @Test
