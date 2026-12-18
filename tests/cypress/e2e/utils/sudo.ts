@@ -304,3 +304,101 @@ export const deleteNode = (path: string): Cypress.Chainable<string> =>
         expect(output, 'result of the removal').to.match(/REMOVED=(true|false)/);
         return output;
     });
+
+/** The subprotocol that the GraphQL WebSocket endpoint of Jahia speaks (the Apollo one). */
+const WEBSOCKET_PROTOCOL = 'graphql-ws';
+const WEBSOCKET_PATH = '/modules/graphqlws';
+const WEBSOCKET_PATIENCE_MS = 10000;
+/** A page of Jahia that opens no WebSocket of its own: the sockets of the specs start from its window. */
+const PAGE_OF_THE_SOCKETS = '/cms/login';
+
+/**
+ * Loads a page of Jahia, so that the window of the browser belongs to the origin of Jahia and
+ * its WebSocket sends the cookies of the session. Call it before the sign-in: a page that Jahia
+ * shows to a signed-in user opens sockets of its own.
+ */
+export const loadPageForSockets = (): void => {
+    cy.visit(PAGE_OF_THE_SOCKETS);
+};
+
+/** What the server did with a socket: it accepted it (`socket`), or it closed it with `closeCode`. */
+export interface SocketOutcome {
+    socket: WebSocket | null;
+    closeCode: number | null;
+}
+
+/**
+ * Opens the GraphQL WebSocket of Jahia from the browser, as a page does, and waits until the
+ * server accepted the connection ("connection_ack") or closed it.
+ *
+ * @param marker tells this socket apart for the server: it is the query string of the URL
+ * @returns the open socket, if any. The caller closes it with {@link closeSocket}.
+ */
+export const tryGraphqlSocket = (marker: string): Cypress.Chainable<SocketOutcome> =>
+    cy.window({log: false}).then(
+        win =>
+            new Cypress.Promise<SocketOutcome>((resolve, reject) => {
+                const scheme = win.location.protocol === 'https:' ? 'wss' : 'ws';
+                const socket = new win.WebSocket(
+                    `${scheme}://${win.location.host}${WEBSOCKET_PATH}?${marker}`,
+                    WEBSOCKET_PROTOCOL
+                );
+                const timer = win.setTimeout(
+                    () => reject(new Error(`The server did not answer for the WebSocket ${marker}`)),
+                    WEBSOCKET_PATIENCE_MS
+                );
+                socket.onopen = () => socket.send(JSON.stringify({type: 'connection_init', payload: {}}));
+                socket.onerror = () => reject(new Error(`The WebSocket ${marker} failed`));
+                socket.onclose = event => {
+                    win.clearTimeout(timer);
+                    resolve({socket: null, closeCode: event.code});
+                };
+
+                socket.onmessage = message => {
+                    if (JSON.parse(String(message.data)).type === 'connection_ack') {
+                        win.clearTimeout(timer);
+                        socket.onclose = null;
+                        socket.onerror = null;
+                        resolve({socket, closeCode: null});
+                    }
+                };
+            })
+    );
+
+/**
+ * Like {@link tryGraphqlSocket}, for a user whom the server must accept: a refusal fails the spec.
+ *
+ * @returns the open socket. The caller closes it with {@link closeSocket}.
+ */
+export const openGraphqlSocket = (marker: string): Cypress.Chainable<WebSocket> =>
+    tryGraphqlSocket(marker).then(outcome => {
+        if (outcome.socket === null) {
+            throw new Error(`The server closed the WebSocket ${marker}: ${outcome.closeCode}`);
+        }
+
+        return outcome.socket;
+    });
+
+/** Closes a socket of {@link openGraphqlSocket}. */
+export const closeSocket = (socket: WebSocket): void => {
+    socket.close();
+};
+
+/**
+ * Reads, from the server, which Jahia user each open WebSocket holds. The GraphQL endpoint of
+ * Jahia copies the user into the socket when it opens and keeps it for the life of the socket.
+ *
+ * @returns the user of each socket, by the marker that the spec gave to its URL
+ */
+export const webSocketUsers = (): Cypress.Chainable<Record<string, string>> =>
+    runGroovy('groovy/webSocketUsers.groovy', {}).then(output => {
+        const users: Record<string, string> = {};
+        output.split('\n').forEach(line => {
+            const match = /^SOCKET query=(.*) user=(\S+)$/.exec(line);
+            if (match) {
+                users[match[1]] = match[2];
+            }
+        });
+        expect(output, 'result of the list of sockets').to.match(/SOCKETS=\d+/);
+        return users;
+    });
