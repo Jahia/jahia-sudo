@@ -1,0 +1,107 @@
+import {describe, it, expect} from 'vitest';
+import {
+    checkForm,
+    errorsFromServer,
+    fieldId,
+    fieldOrder,
+    firstInvalidField,
+    formFromSettings,
+    formToInput,
+    isFormChanged,
+    isRuleKey,
+    NOT_A_NUMBER,
+    splitList,
+    withoutErrorsOf,
+    withoutRuleErrors
+} from './settingsForm';
+import {SETTINGS} from '../testing/settings.fixture';
+
+describe('the values of the form', () => {
+    it('come from the answer of the server, with lists as text', () => {
+        const form = formFromSettings(SETTINGS);
+
+        expect(form.durationSeconds).toBe('900');
+        expect(form.allowedIps).toBe('127.0.0.1, ::1');
+        expect(form.rules[0]).toMatchObject({id: 'admins', users: 'alice, bob', groups: 'sudoers', target: '',
+            proofs: 'password, totp'});
+        expect(form.rules[0].key).toMatch(/^rule\d+$/);
+    });
+
+    it('become the input of a save, with lists split on commas and new lines', () => {
+        const form = {...formFromSettings(SETTINGS), durationSeconds: ' 60 ', allowedIps: '10.0.0.1,\n 10.0.0.2 ,,'};
+
+        const input = formToInput(form);
+
+        expect(input.durationSeconds).toBe(60);
+        expect(input.allowedIps).toEqual(['10.0.0.1', '10.0.0.2']);
+        expect(input.rules).toEqual([{id: 'admins', users: ['alice', 'bob'], groups: ['sudoers'], target: '',
+            proofs: ['password', 'totp']}]);
+        expect(input).not.toHaveProperty('revision');
+    });
+
+    it('count as changed only when a value differs, not when spaces around a list item do', () => {
+        const initial = formFromSettings(SETTINGS);
+
+        expect(isFormChanged(initial, initial)).toBe(false);
+        expect(isFormChanged({...initial, rules: [{...initial.rules[0], users: 'alice ,bob'}]}, initial)).toBe(false);
+        expect(isFormChanged({...initial, maxAttempts: '4'}, initial)).toBe(true);
+        expect(isFormChanged({...initial, rules: []}, initial)).toBe(true);
+        expect(isFormChanged(null, initial)).toBe(false);
+    });
+
+    it('splits a list and drops the empty items', () => {
+        expect(splitList(' a, ,b\nc ')).toEqual(['a', 'b', 'c']);
+        expect(splitList('')).toEqual([]);
+        expect(splitList(undefined)).toEqual([]);
+    });
+});
+
+describe('the check of the page', () => {
+    it('refuses a number field that is not a whole number, and only that', () => {
+        const form = {...formFromSettings(SETTINGS), durationSeconds: '1.5', maxAttempts: '', attemptWindowSeconds: '-1'};
+
+        expect(Object.keys(checkForm(form))).toEqual(['durationSeconds', 'maxAttempts']);
+        expect(checkForm(form).durationSeconds[0].code).toBe(NOT_A_NUMBER);
+        expect(checkForm(formFromSettings(SETTINGS))).toEqual({});
+    });
+});
+
+describe('the errors of a save', () => {
+    it('go to the field of the page for a key of the file, and stay as they are for a rule', () => {
+        const errors = errorsFromServer([
+            {field: 'elevation.durationSeconds', code: 'OUT_OF_RANGE', message: 'too long'},
+            {field: 'rules.0.users', code: 'INVALID_USER', message: 'x|y'},
+            {field: 'rules.0.users', code: 'NO_PRINCIPAL', message: 'none'}
+        ]);
+
+        expect(Object.keys(errors)).toEqual(['durationSeconds', 'rules.0.users']);
+        expect(errors['rules.0.users'].map(error => error.code)).toEqual(['INVALID_USER', 'NO_PRINCIPAL']);
+    });
+
+    it('name the first invalid field in the order of the screen', () => {
+        const form = formFromSettings(SETTINGS);
+
+        expect(firstInvalidField(form, {allowedIps: [{}], 'rules.0.groups': [{}]})).toBe('rules.0.groups');
+        expect(firstInvalidField(form, {})).toBeNull();
+        expect(fieldOrder(form)).toContain('rules.0.proofs');
+    });
+
+    it('find the element of each field', () => {
+        const form = formFromSettings(SETTINGS);
+
+        expect(fieldId(form, 'maxAttempts')).toBe('jahia-sudo-settings-maxAttempts');
+        expect(fieldId(form, 'rules.0.users')).toBe(`jahia-sudo-settings-${form.rules[0].key}-users`);
+    });
+
+    it('go away for a field that changes, and all at once for the rules', () => {
+        const errors = {maxAttempts: [{}], 'rules.0.id': [{}], 'rules.1.users': [{}]};
+
+        expect(Object.keys(withoutErrorsOf(errors, 'maxAttempts'))).toEqual(['rules.0.id', 'rules.1.users']);
+        expect(Object.keys(withoutRuleErrors(errors))).toEqual(['maxAttempts']);
+    });
+
+    it('tell the key of a rule from another key', () => {
+        expect(isRuleKey('rule.admins.users')).toBe(true);
+        expect(isRuleKey('rootLogin.allowedIps')).toBe(false);
+    });
+});

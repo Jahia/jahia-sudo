@@ -72,5 +72,210 @@
     "ALREADY_ROOT": "You are already the root account.",
     "NOT_SESSION_AUTHENTICATED": "Your session cannot start an elevation. Sign in again, then try again.",
     "generic": "The server did not answer. Try again."
+  },
+  "settings": {
+    "menuLabel": "Sudo",
+    "title": "Sudo settings",
+    "intro": "These settings control who may act as another account for a limited time, and how. They are kept in the file karaf/etc/org.jahia.community.sudo.cfg.",
+    "saveNotice": "Saving ends every elevation at once, yours too if you are elevated now. If your own account cannot open this page, you will need to elevate again to come back.",
+    "load": {
+      "loading": "Loading the settings…",
+      "denied": "You do not have the permission to see these settings.",
+      "failed": "The settings could not be loaded. Reload the page to try again."
+    },
+    "general": {
+      "title": "General",
+      "enabled": {
+        "label": "Elevation is switched on",
+        "help": "When it is off, nobody can elevate. Users stay signed in as themselves."
+      },
+      "durationSeconds": {
+        "label": "Duration of an elevation (seconds)",
+        "help": "From 30 to 3600 seconds. Activity does not extend it. Default: 900."
+      },
+      "maxAttempts": {
+        "label": "Failed proofs allowed",
+        "help": "From 1 to 10 within the period below. Past the limit, elevation is refused until the period ends. Default: 3."
+      },
+      "attemptWindowSeconds": {
+        "label": "Period of the failed proofs (seconds)",
+        "help": "From 60 to 86400 seconds. Default: 600."
+      },
+      "factorMinAgeSeconds": {
+        "label": "Minimum age of an enrolled authenticator (seconds)",
+        "help": "From 0 to 2592000 seconds. An authenticator counts only if it was enrolled before the session started and at least this long ago. The password proof does not use it. Default: 86400 (one day)."
+      }
+    },
+    "rules": {
+      "title": "Rules",
+      "intro": "A rule says who may act as which account, and with which proofs. Without a rule, nobody can elevate.",
+      "none": "Warning: there is no rule. Nobody can elevate.",
+      "legend": "Rule {{number}}: {{name}}",
+      "unnamed": "no identifier yet",
+      "add": "Add a rule",
+      "added": "A new rule is added at the end of the list.",
+      "remove": "Remove rule {{number}}: {{name}}",
+      "removed": "Rule {{number}}, {{name}}, is removed.",
+      "id": {
+        "label": "Identifier",
+        "help": "Required. 1 to 64 letters, digits, hyphens or underscores. It names the rule in the file and in the audit log."
+      },
+      "users": {
+        "label": "Users",
+        "help": "Names of global users, or JCR paths of any user, separated by commas. A rule needs at least one user or one group."
+      },
+      "groups": {
+        "label": "Groups",
+        "help": "Separated by commas: a name for a global group, name:siteKey for a group of a site. The groups guest, users and site-users are refused."
+      },
+      "target": {
+        "label": "Account to act as",
+        "help": "A user name. Empty for root."
+      },
+      "proofs": {
+        "label": "Accepted proofs",
+        "help": "Separated by commas, for example password or totp. Empty for the password."
+      }
+    },
+    "rootLogin": {
+      "title": "Direct login of root",
+      "mode": {
+        "label": "Direct login of the root account",
+        "help": "With deny, root is refused however it signs in, and is reached through an elevation only. Deny is ignored while no rule has root as its account to act as.",
+        "allow": "Allow",
+        "deny": "Deny"
+      },
+      "allowedIps": {
+        "label": "Addresses still allowed under deny",
+        "help": "IPv4 or IPv6 addresses and CIDR blocks, separated by commas. Example: 127.0.0.1, ::1, 10.20.0.0/16. A block of every address (/0) is refused."
+      },
+      "clientIpHeader": {
+        "label": "Header with the address of a client",
+        "help": "Empty to use the address of the network peer. Behind a reverse proxy, name the header in which the proxy writes the address, for example X-Real-IP. The Forwarded header is refused."
+      },
+      "clientIpPosition": {
+        "label": "Place of the address in this header",
+        "help": "last (default), first, or a number N from 1 to 20 counted from the end. Only used when a header is named above."
+      },
+      "trustContainerAddress": {
+        "label": "Trust the address that the RemoteIpValve of Tomcat gives",
+        "help": "Only if the valve trusts your proxies only, or if only your proxies reach Tomcat. Only used when no header is named above. Default: off."
+      }
+    },
+    "notifications": {
+      "title": "Notifications",
+      "notifyOnConfigChange": {
+        "label": "Send a mail to the administrator when these settings change",
+        "help": "A change from this page or from the file sends one plain-text mail to the administrator address of the mail settings of Jahia. Turning this off still sends one last mail. Default: on."
+      },
+      "status": {
+        "READY": "Mail can be sent: the mail server of Jahia is set up.",
+        "MAIL_NOT_CONFIGURED": "Warning: no mail can be sent. Set up the mail server of Jahia in the server administration.",
+        "LAST_SEND_FAILED": "Warning: the last mail could not be sent. Check the mail server settings and the log."
+      }
+    },
+    "warnings": {
+      "title": "Warnings about the settings in use",
+      "notFileBacked": "Warning: no file of karaf/etc holds these settings. A change saved here is kept by Karaf only, and can be lost when the module is installed again.",
+      "line": "Warning: {{key}}: {{text}}",
+      "ruleKey": "rule {{id}}, {{attribute}}"
+    },
+    "keys": {
+      "enabled": "Elevation is switched on",
+      "elevation_durationSeconds": "Duration of an elevation",
+      "elevation_maxAttempts": "Failed proofs allowed",
+      "elevation_attemptWindowSeconds": "Period of the failed proofs",
+      "proof_factorMinAgeSeconds": "Minimum age of an enrolled authenticator",
+      "rootLogin": "Direct login of the root account",
+      "rootLogin_allowedIps": "Addresses still allowed under deny",
+      "rootLogin_clientIpHeader": "Header with the address of a client",
+      "rootLogin_clientIpPosition": "Place of the address in this header",
+      "rootLogin_trustContainerAddress": "Trust the address of the RemoteIpValve",
+      "notification_configChange": "Mail when these settings change"
+    },
+    "fields": {
+      "enabled": "Elevation is switched on",
+      "durationSeconds": "Duration of an elevation",
+      "maxAttempts": "Failed proofs allowed",
+      "attemptWindowSeconds": "Period of the failed proofs",
+      "factorMinAgeSeconds": "Minimum age of an enrolled authenticator",
+      "rootLogin": "Direct login of the root account",
+      "allowedIps": "Addresses still allowed under deny",
+      "clientIpHeader": "Header with the address of a client",
+      "clientIpPosition": "Place of the address in this header",
+      "trustContainerAddress": "Trust the address of the RemoteIpValve",
+      "notifyOnConfigChange": "Mail when these settings change"
+    },
+    "summary": {
+      "title": "Nothing was saved. {{count}} field needs a change:",
+      "title_one": "Nothing was saved. {{count}} field needs a change:",
+      "title_other": "Nothing was saved. {{count}} fields need a change:",
+      "title_plural": "Nothing was saved. {{count}} fields need a change:",
+      "line": "{{field}}: {{text}}",
+      "ruleField": "Rule {{number}} ({{name}}), {{attribute}}"
+    },
+    "messages": {
+      "saved": "Success: the settings are saved and in use. Every elevation has ended.",
+      "unchanged": "Nothing to save: the settings already hold these values.",
+      "reloaded": "The settings are loaded again. Your changes were not saved.",
+      "conflict": "Not saved: someone changed the settings after you opened this page. Load the settings again to see their values; your changes will be lost.",
+      "failed": "Not saved: the server could not write the settings. Nothing changed. Check the log of the server.",
+      "error": "The server did not answer. Your changes are still on this page: try again.",
+      "accessLost": "Your account cannot see these settings any more. If you were elevated, the save ended your elevation. Reload the page to continue."
+    },
+    "actions": {
+      "save": "Save the settings",
+      "saving": "Saving…",
+      "discard": "Undo my changes",
+      "reloadSettings": "Load the settings again",
+      "reloadPage": "Reload the page"
+    },
+    "dialogs": {
+      "ROOT_LOGIN_DENY": {
+        "title": "Deny the direct login of root?",
+        "text": "After the save, nobody can sign in as root any more, by any means, except from the addresses that you listed. Root is then reached only through an elevation. Scripts that sign in as root stop working.",
+        "confirm": "Deny the login of root and save",
+        "cancel": "Go back"
+      },
+      "NO_RULE": {
+        "title": "Save with no rule?",
+        "text": "After the save, nobody can elevate any more, you included. To allow it again, add a rule here as root, or edit the file karaf/etc/org.jahia.community.sudo.cfg.",
+        "confirm": "Save with no rule",
+        "cancel": "Go back"
+      },
+      "leave": {
+        "title": "Leave without saving?",
+        "text": "Your changes to the Sudo settings are not saved. If you leave this page, they are lost.",
+        "confirm": "Leave and lose my changes",
+        "cancel": "Stay on this page"
+      }
+    },
+    "errors": {
+      "generic": "This value is refused.",
+      "withDetail": "{{text}} Detail: {{detail}}",
+      "NOT_A_NUMBER": "Enter a whole number.",
+      "OUT_OF_RANGE": "This number is outside the allowed range.",
+      "INVALID_BOOLEAN": "Use true or false.",
+      "INVALID_USER": "A user name or path is not valid.",
+      "INVALID_GROUP": "A group is not valid.",
+      "EVERYONE_GROUP": "This group holds every user: it is refused.",
+      "NO_PRINCIPAL": "The rule needs at least one valid user or group.",
+      "INVALID_TARGET": "The account to act as is not valid.",
+      "INVALID_PROOF": "A proof name is not valid.",
+      "NO_PROOF": "The rule has no valid proof.",
+      "INVALID_RULE_KEY": "This key of a rule is unknown.",
+      "INVALID_RULE_ID": "Use 1 to 64 letters, digits, hyphens or underscores.",
+      "DUPLICATE_RULE_ID": "Another rule has the same identifier.",
+      "INVALID_MODE": "Choose allow or deny.",
+      "DENY_IGNORED": "Deny is ignored while no rule has root as its account to act as.",
+      "INVALID_ADDRESS": "An address is not a valid IP address or CIDR block.",
+      "ADDRESS_TOO_WIDE": "A block holds every address: it is refused.",
+      "INVALID_HEADER": "This is not a valid header name.",
+      "UNREADABLE_HEADER": "The module cannot read this header.",
+      "POSITION_IGNORED": "A place needs a header name above. Leave it empty.",
+      "INVALID_POSITION": "Use last, first, or a number from 1 to 20.",
+      "TRUST_IGNORED": "This only applies when no header is named, or when the header is the one that the RemoteIpValve reads.",
+      "HEADER_READ_BY_CONTAINER": "The RemoteIpValve of Tomcat already reads this header."
+    }
   }
 }

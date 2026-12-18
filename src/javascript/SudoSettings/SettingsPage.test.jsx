@@ -1,0 +1,322 @@
+import React from 'react';
+import {describe, it, expect, vi, beforeEach} from 'vitest';
+import {render, screen, waitFor, within} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import {MockedProvider} from '@apollo/client/testing';
+import {GraphQLError} from 'graphql';
+import SettingsPage from './SettingsPage';
+import {SaveSettingsMutation, SettingsQuery} from './settings.gql';
+import {reloadPage} from '../SudoNav/sudo.page';
+import {settingsAnswer} from '../testing/settings.fixture';
+
+vi.mock('@jahia/moonstone', () => import('../testing/moonstone.mock'));
+vi.mock('../SudoNav/sudo.page', () => ({reloadPage: vi.fn()}));
+
+const sel = role => document.querySelector(`[data-sel-role="${role}"]`);
+const saveAnswer = (status, extra = {}) => ({data: {sudo: {saveSettings: {success: status === 'SAVED' ||
+    status === 'UNCHANGED', status, revision: 'rev-2', fieldErrors: [], confirmations: [], warnings: [], ...extra}}}});
+const denied = () => ({errors: [new GraphQLError('Access denied')]});
+
+/**
+ * Renders the page. The query answers each read with the next of reads; the mutation answers each
+ * save with the next of saves, and records its variables.
+ */
+function renderPage({reads = [settingsAnswer()], saves = []} = {}) {
+    const calls = vi.fn();
+    const mocks = [
+        ...reads.map(result => ({request: {query: SettingsQuery}, result})),
+        ...saves.map(({delay, ...result}) => ({
+            request: {query: SaveSettingsMutation},
+            variableMatcher: variables => {
+                calls(variables);
+                return true;
+            },
+            result,
+            delay
+        }))
+    ];
+    render(
+        <MockedProvider mocks={mocks} addTypename={false}>
+            <SettingsPage/>
+        </MockedProvider>
+    );
+    return {calls, user: userEvent.setup()};
+}
+
+const field = label => screen.getByLabelText(label);
+const saveButton = () => screen.getByRole('button', {name: 'Save the settings'});
+const loaded = () => screen.findByRole('heading', {level: 2, name: 'General'});
+
+beforeEach(() => {
+    vi.mocked(reloadPage).mockClear();
+});
+
+describe('SettingsPage - reading', () => {
+    it('shows each setting in a field bound to its label and its help, with headings in order', async () => {
+        renderPage();
+        await loaded();
+
+        expect(screen.getByRole('heading', {level: 1, name: 'Sudo settings'})).toBeInTheDocument();
+        expect(screen.getAllByRole('heading', {level: 2}).map(heading => heading.textContent))
+            .toEqual(['General', 'Rules', 'Direct login of root', 'Notifications']);
+        expect(field('Duration of an elevation (seconds)')).toHaveValue('900');
+        expect(field('Duration of an elevation (seconds)')).toHaveAccessibleDescription(/From 30 to 3600 seconds/);
+        expect(field('Elevation is switched on')).toBeChecked();
+        expect(field('Users')).toHaveValue('alice, bob');
+        expect(field('Addresses still allowed under deny')).toHaveValue('127.0.0.1, ::1');
+        expect(screen.getByRole('radio', {name: 'Allow'})).toBeChecked();
+        expect(sel('jahia-sudo-settings-mail-status')).toHaveTextContent('Mail can be sent');
+    });
+
+    it('shows the warnings of the module and a configuration that no file holds at the top', async () => {
+        renderPage({reads: [settingsAnswer({fileBacked: false, notificationStatus: 'MAIL_NOT_CONFIGURED',
+            warnings: [{field: 'rootLogin', code: 'DENY_IGNORED', message: 'rootLogin = deny is ignored'}]})]});
+        await loaded();
+
+        const panel = sel('jahia-sudo-settings-warnings');
+        expect(within(panel).getByRole('heading', {level: 2})).toHaveTextContent('Warnings about the settings in use');
+        expect(panel).toHaveTextContent('Warning: no file of karaf/etc holds these settings');
+        expect(panel).toHaveTextContent('Warning: Direct login of the root account: Deny is ignored');
+        expect(sel('jahia-sudo-settings-mail-status')).toHaveTextContent('Warning: no mail can be sent');
+    });
+
+    it('says plainly that the user lacks the permission, and shows no setting', async () => {
+        renderPage({reads: [denied()]});
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('You do not have the permission');
+        expect(screen.queryByLabelText('Users')).not.toBeInTheDocument();
+    });
+});
+
+describe('SettingsPage - saving', () => {
+    it('keeps the save disabled until something changes, and says that a save ends every elevation', async () => {
+        const {user} = renderPage();
+        await loaded();
+
+        expect(saveButton()).toBeDisabled();
+        expect(saveButton()).toHaveAccessibleDescription(/Saving ends every elevation/);
+        await user.clear(field('Failed proofs allowed'));
+        await user.type(field('Failed proofs allowed'), '5');
+        expect(saveButton()).toBeEnabled();
+    });
+
+    it('sends every key with the revision that it read, then shows the success and the new values', async () => {
+        const {calls, user} = renderPage({
+            reads: [settingsAnswer(), settingsAnswer({maxAttempts: 5, revision: 'rev-2'})],
+            saves: [saveAnswer('SAVED')]
+        });
+        await loaded();
+
+        await user.clear(field('Failed proofs allowed'));
+        await user.type(field('Failed proofs allowed'), '5');
+        await user.click(saveButton());
+
+        await waitFor(() => expect(sel('jahia-sudo-settings-message')).toHaveAttribute('data-type', 'saved'));
+        expect(sel('jahia-sudo-settings-message')).toHaveTextContent('Success: the settings are saved');
+        expect(sel('jahia-sudo-settings-message')).toHaveFocus();
+        expect(sel('jahia-sudo-settings-message')).toHaveAttribute('role', 'status');
+        expect(calls).toHaveBeenCalledWith(expect.objectContaining({
+            revision: 'rev-1', confirmRootLoginDeny: false, confirmNoRule: false,
+            settings: expect.objectContaining({maxAttempts: 5, durationSeconds: 900, allowedIps: ['127.0.0.1', '::1']})
+        }));
+        expect(field('Failed proofs allowed')).toHaveValue('5');
+        expect(saveButton()).toBeDisabled();
+    });
+
+    it('refuses a number that is not whole without asking the server, and moves the focus to it', async () => {
+        const {calls, user} = renderPage();
+        await loaded();
+
+        await user.clear(field('Duration of an elevation (seconds)'));
+        await user.type(field('Duration of an elevation (seconds)'), 'ten');
+        await user.click(saveButton());
+
+        const duration = field('Duration of an elevation (seconds)');
+        expect(duration).toHaveFocus();
+        expect(duration).toHaveAttribute('aria-invalid', 'true');
+        expect(duration).toHaveAccessibleDescription(/Enter a whole number/);
+        expect(screen.getByRole('alert')).toHaveTextContent('Nothing was saved. 1 field needs a change');
+        expect(calls).not.toHaveBeenCalled();
+    });
+
+    it('shows each refusal of the server next to its field, with a summary that links to it', async () => {
+        const {user} = renderPage({saves: [saveAnswer('INVALID', {fieldErrors: [
+            {field: 'elevation.durationSeconds', code: 'OUT_OF_RANGE', message: '\'elevation.durationSeconds\' = 5'},
+            {field: 'rules.0.users', code: 'INVALID_USER', message: '\'x|y\' is not a valid user'}
+        ]})]});
+        await loaded();
+
+        await user.clear(field('Duration of an elevation (seconds)'));
+        await user.type(field('Duration of an elevation (seconds)'), '5');
+        await user.click(saveButton());
+
+        const duration = field('Duration of an elevation (seconds)');
+        await waitFor(() => expect(duration).toHaveFocus());
+        expect(duration).toHaveAccessibleDescription(/This number is outside the allowed range/);
+        expect(field('Users')).toHaveAccessibleDescription(/A user name or path is not valid/);
+        const summary = sel('jahia-sudo-settings-error-summary');
+        expect(summary).toHaveAttribute('role', 'alert');
+        await user.click(within(summary).getByRole('link', {name: /Rule 1 \(admins\), Users/}));
+        expect(field('Users')).toHaveFocus();
+    });
+
+    it('asks to confirm deny in plain words, and saves with the confirmation', async () => {
+        const {calls, user} = renderPage({
+            reads: [settingsAnswer(), settingsAnswer({rootLogin: 'deny', revision: 'rev-2'})],
+            saves: [saveAnswer('CONFIRMATION_REQUIRED', {confirmations: ['ROOT_LOGIN_DENY']}), saveAnswer('SAVED')]
+        });
+        await loaded();
+
+        await user.click(screen.getByRole('radio', {name: 'Deny'}));
+        await user.click(saveButton());
+
+        const dialog = await screen.findByRole('dialog');
+        expect(dialog).toHaveAccessibleName('Deny the direct login of root?');
+        expect(dialog).toHaveAccessibleDescription(/nobody can sign in as root any more/);
+        await user.click(within(dialog).getByRole('button', {name: 'Deny the login of root and save'}));
+
+        await waitFor(() => expect(sel('jahia-sudo-settings-message')).toHaveAttribute('data-type', 'saved'));
+        expect(calls).toHaveBeenCalledTimes(2);
+        expect(calls.mock.calls[1][0]).toMatchObject({confirmRootLoginDeny: true, confirmNoRule: false});
+    });
+
+    it('saves nothing when the user goes back from a confirmation', async () => {
+        const {calls, user} = renderPage({saves: [saveAnswer('CONFIRMATION_REQUIRED', {confirmations: ['NO_RULE']})]});
+        await loaded();
+
+        await user.click(screen.getByRole('button', {name: 'Remove rule 1: admins'}));
+        await user.click(saveButton());
+        const dialog = await screen.findByRole('dialog');
+        expect(dialog).toHaveAccessibleName('Save with no rule?');
+        await user.click(within(dialog).getByRole('button', {name: 'Go back'}));
+
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(calls).toHaveBeenCalledTimes(1);
+        expect(saveButton()).toHaveFocus();
+    });
+
+    it('forgets a confirmation once the user edits the form again', async () => {
+        const {calls, user} = renderPage({saves: [
+            saveAnswer('CONFIRMATION_REQUIRED', {confirmations: ['NO_RULE']}),
+            saveAnswer('FAILED'),
+            saveAnswer('CONFIRMATION_REQUIRED', {confirmations: ['NO_RULE']})
+        ]});
+        await loaded();
+
+        await user.click(screen.getByRole('button', {name: 'Remove rule 1: admins'}));
+        await user.click(saveButton());
+        await user.click(within(await screen.findByRole('dialog')).getByRole('button', {name: 'Save with no rule'}));
+        await waitFor(() => expect(sel('jahia-sudo-settings-message')).toHaveAttribute('data-type', 'failed'));
+        await user.clear(field('Failed proofs allowed'));
+        await user.type(field('Failed proofs allowed'), '4');
+        await user.click(saveButton());
+
+        await screen.findByRole('dialog');
+        expect(calls.mock.calls.map(call => call[0].confirmNoRule)).toEqual([false, true, false]);
+    });
+
+    it('freezes the fields while a save runs', async () => {
+        const {user} = renderPage({saves: [{...saveAnswer('FAILED'), delay: 200}]});
+        await loaded();
+
+        await user.click(field('Elevation is switched on'));
+        await user.click(saveButton());
+
+        expect(field('Users')).toBeDisabled();
+        expect(screen.getByRole('button', {name: 'Saving…'})).toBeDisabled();
+        await waitFor(() => expect(field('Users')).toBeEnabled());
+    });
+
+    it('offers to load the settings again after a conflict', async () => {
+        const {user} = renderPage({
+            reads: [settingsAnswer(), settingsAnswer({maxAttempts: 7, revision: 'rev-3'})],
+            saves: [saveAnswer('CONFLICT')]
+        });
+        await loaded();
+
+        await user.clear(field('Failed proofs allowed'));
+        await user.type(field('Failed proofs allowed'), '5');
+        await user.click(saveButton());
+
+        const message = await screen.findByRole('alert');
+        expect(message).toHaveTextContent('Not saved: someone changed the settings');
+        await user.click(within(message).getByRole('button', {name: 'Load the settings again'}));
+        await waitFor(() => expect(field('Failed proofs allowed')).toHaveValue('7'));
+        expect(sel('jahia-sudo-settings-message')).toHaveAttribute('data-type', 'reloaded');
+    });
+
+    it('offers a reload of the page when the save took the access away', async () => {
+        const {user} = renderPage({reads: [settingsAnswer(), denied()], saves: [saveAnswer('SAVED')]});
+        await loaded();
+
+        await user.click(field('Elevation is switched on'));
+        await user.click(saveButton());
+
+        await waitFor(() => expect(sel('jahia-sudo-settings-message')).toHaveAttribute('data-type', 'accessLost'));
+        expect(sel('jahia-sudo-settings-message')).toHaveTextContent('the save ended your elevation');
+        await user.click(screen.getByRole('button', {name: 'Reload the page'}));
+        expect(reloadPage).toHaveBeenCalledTimes(1);
+    });
+
+    it('says that nothing changed when the server holds the values already, or that a save failed', async () => {
+        const {user} = renderPage({reads: [settingsAnswer(), settingsAnswer()],
+            saves: [saveAnswer('UNCHANGED'), saveAnswer('FAILED')]});
+        await loaded();
+
+        await user.click(field('Elevation is switched on'));
+        await user.click(saveButton());
+        await waitFor(() => expect(sel('jahia-sudo-settings-message')).toHaveAttribute('data-type', 'unchanged'));
+
+        await user.click(field('Elevation is switched on'));
+        await user.click(saveButton());
+        await waitFor(() => expect(sel('jahia-sudo-settings-message')).toHaveAttribute('data-type', 'failed'));
+        expect(screen.getByRole('alert')).toHaveTextContent('Not saved: the server could not write the settings');
+    });
+
+    it('undoes the changes of the user', async () => {
+        const {user} = renderPage();
+        await loaded();
+
+        await user.clear(field('Users'));
+        await user.click(screen.getByRole('button', {name: 'Undo my changes'}));
+
+        expect(field('Users')).toHaveValue('alice, bob');
+        expect(saveButton()).toBeDisabled();
+    });
+});
+
+describe('SettingsPage - the list of rules with the keyboard', () => {
+    it('gives the focus to the identifier of a new rule, and announces it', async () => {
+        const {user} = renderPage();
+        await loaded();
+
+        sel('jahia-sudo-settings-rule-add').focus();
+        await user.keyboard('{Enter}');
+
+        const rules = document.querySelectorAll('[data-sel-role="jahia-sudo-settings-rule"]');
+        expect(rules).toHaveLength(2);
+        expect(within(rules[1]).getByLabelText('Identifier')).toHaveFocus();
+        expect(screen.getByText('A new rule is added at the end of the list.')).toHaveAttribute('role', 'status');
+    });
+
+    it('moves the focus to the add button when the last rule is removed, and announces it', async () => {
+        const {user} = renderPage();
+        await loaded();
+
+        screen.getByRole('button', {name: 'Remove rule 1: admins'}).focus();
+        await user.keyboard('{Enter}');
+
+        expect(sel('jahia-sudo-settings-rule-add')).toHaveFocus();
+        expect(screen.getByText('Rule 1, admins, is removed.')).toHaveAttribute('role', 'status');
+        expect(sel('jahia-sudo-settings-no-rule')).toHaveTextContent('Warning: there is no rule');
+    });
+
+    it('names each rule by its number and identifier', async () => {
+        const {user} = renderPage();
+        await loaded();
+
+        expect(screen.getByRole('group', {name: 'Rule 1: admins'})).toBeInTheDocument();
+        await user.click(screen.getByRole('button', {name: 'Add a rule'}));
+        expect(screen.getByRole('group', {name: 'Rule 2: no identifier yet'})).toBeInTheDocument();
+    });
+});
