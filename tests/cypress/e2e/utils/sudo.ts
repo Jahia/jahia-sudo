@@ -168,6 +168,39 @@ export const dropElevation = (sender: Sender = {}): Cypress.Chainable<SudoResult
         return response.body.data.sudo.drop;
     });
 
+/** A page of the system tools. Jahia opens it only to a user with the permission systemToolsAccess. */
+export const SYSTEM_TOOLS_PAGE = '/modules/tools/index.jsp';
+
+/** Opens the page of the system tools, and does not follow a redirection: the caller reads it. */
+export const openSystemTools = (sender: Sender = {}): Cypress.Chainable<Cypress.Response<unknown>> =>
+    cy.request({
+        method: 'GET',
+        url: SYSTEM_TOOLS_PAGE,
+        headers: {...sender.headers},
+        followRedirect: false,
+        failOnStatusCode: false,
+        ...(sender.auth ? {auth: sender.auth} : {})
+    });
+
+/** Checks that Jahia shows the page of the system tools to the request. */
+export const expectSystemToolsOpen = (sender: Sender = {}): void => {
+    openSystemTools(sender).then(response => {
+        expect(response.status, 'HTTP status of the system tools').to.eq(200);
+    });
+};
+
+/**
+ * Checks that Jahia refuses the page of the system tools to the request. Jahia refuses with a
+ * redirection: to the login page when it knows no user, and to the page "unauthorized" when the
+ * user lacks the permission.
+ */
+export const expectSystemToolsClosed = (sender: Sender = {}): void => {
+    openSystemTools(sender).then(response => {
+        expect(response.status, 'HTTP status of the system tools').to.eq(302);
+        expect(String(response.headers.location), 'redirection of the refusal').to.match(/\/cms\/(login|unauthorized)/);
+    });
+};
+
 /** Posts the login form. It does not fail on a refusal: the caller checks who is signed in. */
 export const signIn = (
     username: string,
