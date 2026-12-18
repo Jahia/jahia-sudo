@@ -181,6 +181,43 @@ describe('ElevateDialog - a refusal', () => {
     });
 });
 
+describe('ElevateDialog - one consistent Moonstone dialog', () => {
+    // Each text of the dialog is a Typography of Moonstone of the variant body: the label does not
+    // take the size of the page, and the room between the parts comes from the gap of the column.
+    it('gives the body size to the paragraphs, the label, the field and the hint', () => {
+        renderDialog();
+
+        const dialog = screen.getByRole('dialog');
+        const label = dialog.querySelector('label');
+        expect(label).toHaveAttribute('data-variant', 'body');
+        expect(label).toHaveAttribute('data-weight', 'bold');
+        dialog.querySelectorAll('p').forEach(paragraph => expect(paragraph).toHaveAttribute('data-variant', 'body'));
+        expect(screen.getByLabelText('Your password')).toHaveAttribute('data-size', 'big');
+        expect(dialog.querySelector('form').className).toMatch(/stack/);
+    });
+
+    it('gives the body size to the label of the list, the legend and each choice', () => {
+        renderDialog({targets: [DEPLOYER, ROOT]});
+
+        const dialog = screen.getByRole('dialog');
+        const texts = [...dialog.querySelectorAll('label, legend')];
+        expect(texts.length).toBeGreaterThanOrEqual(4);
+        texts.forEach(text => expect(text).toHaveAttribute('data-variant', 'body'));
+        expect(screen.getByRole('combobox').className).toMatch(/select/);
+    });
+
+    it('shows an error in the body size, in bold', async () => {
+        const user = userEvent.setup();
+        renderDialog({answers: [answer(false, 'PROOF_FAILED')]});
+
+        await typeAndSubmit(user);
+
+        const error = await screen.findByRole('alert');
+        expect(error).toHaveAttribute('data-variant', 'body');
+        expect(error).toHaveAttribute('data-weight', 'bold');
+    });
+});
+
 describe('ElevateDialog - several targets or proofs', () => {
     it('lets the user choose the target with a labelled list', async () => {
         const user = userEvent.setup();

@@ -16,12 +16,16 @@ describe('the registration of the entry', () => {
         expect(typeof entries[0].render).toBe('function');
     });
 
-    it('adds the page of the settings to the server administration, for the holders of its permission', () => {
+    it('adds the page of the settings to the group Users and Roles, after the entries of Jahia', () => {
         register();
 
-        const routes = registry.find({type: 'adminRoute', target: 'administration-server'});
+        const routes = registry.find({type: 'adminRoute', target: 'administration-server-usersAndRoles'});
         const route = routes.find(entry => entry.key === 'jahia-sudo-settings');
-        expect(route.targets).toEqual([{id: 'administration-server', priority: 25}]);
+        // One entry only: the page is not at the top level of the server administration any more.
+        expect(registry.find({type: 'adminRoute'}).map(entry => entry.key)).toEqual(['jahia-sudo-settings']);
+        expect(registry.find({type: 'adminRoute', target: 'administration-server'})).toEqual([]);
+        // The last entry of Jahia in the group, the properties of root, has the priority 70.
+        expect(route.targets).toEqual([{id: 'administration-server-usersAndRoles', priority: 80}]);
         expect(route.requiredPermission).toBe('adminSudo');
         expect(route.label).toBe('jahia-sudo:settings.menuLabel');
         expect(route.isSelectable).toBe(true);

@@ -41,18 +41,27 @@ const ElevatedContent = ({realUser, targetUser, minutesLeft, onClose}) => {
                    footer={footer}
                    onClose={onClose}
         >
-            <Typography component="p" id={whoId} className={styles.paragraph}>
-                {t('elevated.who', {realUser, target: targetUser})}
-            </Typography>
-            <Typography component="p" className={styles.paragraph} data-sel-role="jahia-sudo-time-left">
-                {t('elevated.remaining', {count: minutesLeft})}
-            </Typography>
-            <Typography component="p" className={styles.paragraph}>{t('elevated.reload')}</Typography>
-            {errorKey && (
-                <Typography key={attempt} component="p" role="alert" className={styles.error} data-sel-role="jahia-sudo-error">
-                    {t(errorKey)}
+            <div className={styles.stack}>
+                <Typography component="p" variant="body" id={whoId}>
+                    {t('elevated.who', {realUser, target: targetUser})}
                 </Typography>
-            )}
+                <Typography component="p" variant="body" data-sel-role="jahia-sudo-time-left">
+                    {t('elevated.remaining', {count: minutesLeft})}
+                </Typography>
+                <Typography component="p" variant="body">{t('elevated.reload')}</Typography>
+                {errorKey && (
+                    <Typography key={attempt}
+                                component="p"
+                                variant="body"
+                                weight="bold"
+                                role="alert"
+                                className={styles.error}
+                                data-sel-role="jahia-sudo-error"
+                    >
+                        {t(errorKey)}
+                    </Typography>
+                )}
+            </div>
         </SudoModal>
     );
 };

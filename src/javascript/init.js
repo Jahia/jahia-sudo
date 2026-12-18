@@ -3,7 +3,7 @@ import i18next from 'i18next';
 import register from './JahiaSudo.register';
 import {I18N_NAMESPACE} from './SudoNav/sudo.constants';
 
-export default function () {
+export default function initJahiaSudo() {
     registry.add('callback', 'jahia-sudo', {
         targets: ['jahiaApp-init:99'],
         callback: async () => {

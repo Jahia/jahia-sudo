@@ -11,7 +11,7 @@ const CheckboxField = ({id, label, help, isChecked, errors, onChange}) => {
 
     return (
         <div className={styles.field}>
-            <label htmlFor={id} className={styles.choice}>
+            <Typography component="label" variant="body" weight="bold" htmlFor={id} className={styles.choice}>
                 <input id={id}
                        type="checkbox"
                        data-sel-role={id}
@@ -20,9 +20,9 @@ const CheckboxField = ({id, label, help, isChecked, errors, onChange}) => {
                        aria-describedby={describedBy}
                        aria-invalid={hasErrors ? 'true' : undefined}
                        onChange={event => onChange(event.target.checked)}/>
-                <span className={styles.label}>{label}</span>
-            </label>
-            <Typography component="p" id={`${id}-help`} className={styles.help}>{help}</Typography>
+                <span>{label}</span>
+            </Typography>
+            <Typography component="p" variant="body" id={`${id}-help`}>{help}</Typography>
             <FieldErrors id={`${id}-error`} errors={errors}/>
         </div>
     );

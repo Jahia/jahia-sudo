@@ -1,6 +1,6 @@
 import React from 'react';
 import {describe, it, expect, vi, beforeEach} from 'vitest';
-import {render, screen, waitFor, within} from '@testing-library/react';
+import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {MockedProvider} from '@apollo/client/testing';
 import {GraphQLError} from 'graphql';
@@ -88,6 +88,70 @@ describe('SettingsPage - reading', () => {
     });
 });
 
+describe('SettingsPage - the layout of the server administration', () => {
+    it('puts the only heading of level 1 and the actions in the header, and each section in a panel', async () => {
+        renderPage();
+        await loaded();
+
+        const header = screen.getByRole('heading', {level: 1}).closest('header');
+        expect(screen.getAllByRole('heading', {level: 1})).toHaveLength(1);
+        expect(within(header).getByRole('button', {name: 'Save the settings'})).toBe(saveButton());
+        expect(within(header).getByRole('button', {name: 'Undo my changes'})).toBeInTheDocument();
+        expect(saveButton()).toHaveAttribute('form', 'jahia-sudo-settings-form');
+        expect(document.getElementById('jahia-sudo-settings-form').tagName).toBe('FORM');
+        screen.getAllByRole('heading', {level: 2}).forEach(heading => {
+            expect(heading).toHaveAttribute('data-variant', 'heading');
+            expect(heading.closest('[data-paper]')).not.toBeNull();
+        });
+    });
+
+    it('gives the body size of Moonstone to every label, legend and help, and the big size to every field', async () => {
+        renderPage();
+        await loaded();
+
+        const page = document.querySelector('[data-layout="content"]');
+        const texts = [...page.querySelectorAll('label, legend:not([class*="visuallyHidden"]), p, [role="radiogroup"] > span')];
+        expect(texts.length).toBeGreaterThan(20);
+        texts.forEach(text => {
+            const isRuleLegend = text.tagName === 'LEGEND' && text.closest('[data-sel-role="jahia-sudo-settings-rule"]');
+            expect(text).toHaveAttribute('data-variant', isRuleLegend ? 'subheading' : 'body');
+        });
+        page.querySelectorAll('input:not([type])').forEach(input => expect(input).toHaveAttribute('data-size', 'big'));
+    });
+
+    // The save button of the header belongs to the form through its attribute form: it is the default
+    // button of the form, so that the browser submits the form on Enter in a field. user-event looks
+    // for that button inside the form only, so this test submits the form as the browser does.
+    it('saves when the form is submitted, as Enter in a field does through the save button of the header', async () => {
+        const {user, calls} = renderPage({reads: [settingsAnswer(), settingsAnswer({maxAttempts: 5, revision: 'rev-2'})],
+            saves: [saveAnswer('SAVED')]});
+        await loaded();
+        const form = document.getElementById('jahia-sudo-settings-form');
+        expect([...form.elements]).toContain(saveButton());
+
+        await user.clear(field('Failed proofs allowed'));
+        await user.type(field('Failed proofs allowed'), '5');
+        fireEvent.submit(form);
+
+        await waitFor(() => expect(calls).toHaveBeenCalledTimes(1));
+    });
+
+    it('puts the invalid state of a group of choices on the group, not on each choice', async () => {
+        const {user} = renderPage({saves: [saveAnswer('INVALID',
+            {success: false, fieldErrors: [{field: 'rootLogin', code: 'INVALID_VALUE', message: 'rootLogin is wrong'}]})]});
+        await loaded();
+
+        await user.clear(field('Failed proofs allowed'));
+        await user.type(field('Failed proofs allowed'), '5');
+        await user.click(saveButton());
+
+        const group = await screen.findByRole('radiogroup', {name: 'Direct login of the root account'});
+        await waitFor(() => expect(group).toHaveAttribute('aria-invalid', 'true'));
+        expect(group).toHaveAccessibleDescription(/rootLogin is wrong/);
+        within(group).getAllByRole('radio').forEach(radio => expect(radio).not.toHaveAttribute('aria-invalid'));
+    });
+});
+
 describe('SettingsPage - saving', () => {
     it('keeps the save disabled until something changes, and says that a save ends every elevation', async () => {
         const {user} = renderPage();
@@ -114,7 +178,7 @@ describe('SettingsPage - saving', () => {
         await waitFor(() => expect(sel('jahia-sudo-settings-message')).toHaveAttribute('data-type', 'saved'));
         expect(sel('jahia-sudo-settings-message')).toHaveTextContent('Success: the settings are saved');
         expect(sel('jahia-sudo-settings-message')).toHaveFocus();
-        expect(sel('jahia-sudo-settings-message')).toHaveAttribute('role', 'status');
+        expect(sel('jahia-sudo-settings-message')).toHaveRole('status');
         expect(calls).toHaveBeenCalledWith(expect.objectContaining({
             revision: 'rev-1', confirmRootLoginDeny: false, confirmNoRule: false,
             settings: expect.objectContaining({maxAttempts: 5, durationSeconds: 900, allowedIps: ['127.0.0.1', '::1']})
@@ -296,7 +360,7 @@ describe('SettingsPage - the list of rules with the keyboard', () => {
         const rules = document.querySelectorAll('[data-sel-role="jahia-sudo-settings-rule"]');
         expect(rules).toHaveLength(2);
         expect(within(rules[1]).getByLabelText('Identifier')).toHaveFocus();
-        expect(screen.getByText('A new rule is added at the end of the list.')).toHaveAttribute('role', 'status');
+        expect(screen.getByText('A new rule is added at the end of the list.')).toHaveRole('status');
     });
 
     it('moves the focus to the add button when the last rule is removed, and announces it', async () => {
@@ -307,7 +371,7 @@ describe('SettingsPage - the list of rules with the keyboard', () => {
         await user.keyboard('{Enter}');
 
         expect(sel('jahia-sudo-settings-rule-add')).toHaveFocus();
-        expect(screen.getByText('Rule 1, admins, is removed.')).toHaveAttribute('role', 'status');
+        expect(screen.getByText('Rule 1, admins, is removed.')).toHaveRole('status');
         expect(sel('jahia-sudo-settings-no-rule')).toHaveTextContent('Warning: there is no rule');
     });
 

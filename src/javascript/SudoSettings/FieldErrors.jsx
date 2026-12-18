@@ -19,7 +19,7 @@ const FieldErrors = ({id, errors}) => {
     return (
         <div id={id} className={styles.error} data-sel-role="jahia-sudo-settings-field-error">
             {errors.map(error => (
-                <Typography key={error.code} component="p" className={styles.errorLine}>
+                <Typography key={error.code} component="p" variant="body" weight="bold" className={styles.errorLine}>
                     {errorText(t, error)}
                 </Typography>
             ))}

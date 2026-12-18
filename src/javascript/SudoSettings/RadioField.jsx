@@ -5,20 +5,28 @@ import FieldErrors from './FieldErrors';
 import styles from './settings.module.scss';
 
 /**
- * A group of native radio buttons in a fieldset. The id of the group is the id of its first
- * choice, so that focus can go to the group when it has an error.
+ * A group of native radio buttons with the role radiogroup, named by its visible title: the group
+ * carries the invalid state, and refers to its help and to its errors. It is a div, not a fieldset:
+ * a fieldset already has the role group, which has no invalid state, and a radiogroup is
+ * interactive, which a fieldset is not. The id of the group is the id of its first choice, so that
+ * focus can go to the group when it has an error.
  */
 const RadioField = ({id, legend, help, value, choices, errors, onChange}) => {
     const hasErrors = Boolean(errors && errors.length > 0);
     const describedBy = hasErrors ? `${id}-help ${id}-error` : `${id}-help`;
 
     return (
-        <fieldset className={styles.field} aria-describedby={describedBy}>
-            <legend className={styles.label}>{legend}</legend>
+        <div role="radiogroup"
+             className={styles.field}
+             aria-labelledby={`${id}-legend`}
+             aria-describedby={describedBy}
+             aria-invalid={hasErrors ? 'true' : undefined}
+        >
+            <Typography component="span" variant="body" weight="bold" id={`${id}-legend`}>{legend}</Typography>
             {choices.map((choice, index) => {
                 const choiceId = index === 0 ? id : `${id}-${choice.value}`;
                 return (
-                    <label key={choice.value} htmlFor={choiceId} className={styles.choice}>
+                    <Typography key={choice.value} component="label" variant="body" htmlFor={choiceId} className={styles.choice}>
                         <input id={choiceId}
                                type="radio"
                                name={id}
@@ -26,15 +34,14 @@ const RadioField = ({id, legend, help, value, choices, errors, onChange}) => {
                                className={styles.checkbox}
                                value={choice.value}
                                checked={value === choice.value}
-                               aria-invalid={hasErrors ? 'true' : undefined}
                                onChange={() => onChange(choice.value)}/>
                         <span>{choice.label}</span>
-                    </label>
+                    </Typography>
                 );
             })}
-            <Typography component="p" id={`${id}-help`} className={styles.help}>{help}</Typography>
+            <Typography component="p" variant="body" id={`${id}-help`}>{help}</Typography>
             <FieldErrors id={`${id}-error`} errors={errors}/>
-        </fieldset>
+        </div>
     );
 };
 

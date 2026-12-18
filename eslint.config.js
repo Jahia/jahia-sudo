@@ -11,6 +11,10 @@ module.exports = [
     ...compat.extends('@jahia/eslint-config'),
     {
         files: ['**/*.js', '**/*.jsx'],
+        languageOptions: {
+            // The shared configuration of Jahia predates globalThis, which every supported browser has.
+            globals: {globalThis: 'readonly'}
+        },
         rules: {
             // Internal presentational components pass props locally; we don't require
             // PropTypes across the board (the GraphQL layer is the real contract).

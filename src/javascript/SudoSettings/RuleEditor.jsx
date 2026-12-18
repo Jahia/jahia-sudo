@@ -1,7 +1,7 @@
 import React from 'react';
 import PropTypes from 'prop-types';
 import {useTranslation} from 'react-i18next';
-import {Button} from '@jahia/moonstone';
+import {Button, Typography} from '@jahia/moonstone';
 import {I18N_NAMESPACE} from '../SudoNav/sudo.constants';
 import TextField from './TextField';
 import {RULE_ATTRIBUTES} from './settingsForm';
@@ -14,7 +14,9 @@ const RuleEditor = ({index, rule, bindRule, onRemove}) => {
 
     return (
         <fieldset className={styles.rule} data-sel-role="jahia-sudo-settings-rule">
-            <legend className={styles.ruleLegend}>{t('settings.rules.legend', {number: index + 1, name})}</legend>
+            <Typography component="legend" variant="subheading" weight="bold" className={styles.ruleLegend}>
+                {t('settings.rules.legend', {number: index + 1, name})}
+            </Typography>
             {RULE_ATTRIBUTES.map(attribute => (
                 <TextField key={attribute}
                            {...bindRule(index, attribute)}

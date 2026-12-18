@@ -163,6 +163,7 @@ describe('SudoNavItem - during an elevation', () => {
 
         await screen.findByRole('button', {name: /^Acting as root, 1 min left/});
         const notice = screen.getByRole('status');
+        expect(notice.tagName).toBe('OUTPUT');
         expect(notice).toHaveTextContent('Your elevation ends in less than a minute. The page will then reload');
         expect(document.body).toContainElement(notice);
         expect(notice.closest('ul')).toBeNull();

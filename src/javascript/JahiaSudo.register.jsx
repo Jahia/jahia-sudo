@@ -14,16 +14,19 @@ export const NAV_TARGET = 'nav-root-profile:2';
 export const NAV_KEY = 'jahia-sudo';
 
 /**
- * The page of the settings, at the top level of the server administration, after "Users and
- * roles" ('administration-server:20'). The server administration shows it only to a user who
- * holds administrationAccess and the permission of the module on the root node; the server
- * checks the permission again on each read and each save.
+ * The page of the settings, in the group "Users and Roles" of the server administration
+ * ('administration-server-usersAndRoles'), after the last entry of Jahia in that group: the
+ * properties of root ('administration-server-usersAndRoles:70'). The group has no permission of its
+ * own, so it shows to every user who may open one of its pages. The server administration shows the
+ * page only to a user who holds administrationAccess and the permission of the module on the root
+ * node; the server checks the permission again on each read and each save. The address of the page
+ * does not depend on its group: /jahia/administration/jahia-sudo-settings.
  */
-export const SETTINGS_TARGET = 'administration-server:25';
+export const SETTINGS_TARGET = 'administration-server-usersAndRoles:80';
 export const SETTINGS_KEY = 'jahia-sudo-settings';
 export const SETTINGS_PERMISSION = 'adminSudo';
 
-export default function () {
+export default function registerJahiaSudo() {
     registry.add('primary-nav-item', NAV_KEY, {
         targets: [NAV_TARGET],
         render: () => <SafeSudoNavItem/>

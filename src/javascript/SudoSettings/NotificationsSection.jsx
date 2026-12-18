@@ -20,7 +20,8 @@ const NotificationsSection = ({bind, notificationStatus}) => {
                            label={t('settings.notifications.notifyOnConfigChange.label')}
                            help={t('settings.notifications.notifyOnConfigChange.help')}/>
             <Typography component="p"
-                        className={isReady ? styles.paragraph : styles.warning}
+                        variant="body"
+                        className={isReady ? styles.text : styles.warning}
                         data-sel-role="jahia-sudo-settings-mail-status"
                         data-status={notificationStatus}
             >

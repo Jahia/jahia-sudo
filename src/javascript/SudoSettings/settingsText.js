@@ -15,4 +15,4 @@ export const errorText = (t, error) => {
 };
 
 /** @returns {string} the label of a key of the configuration, for a warning or the summary */
-export const keyLabel = (t, key) => t(`settings.keys.${key.replace(/\./g, '_')}`, {defaultValue: key});
+export const keyLabel = (t, key) => t(`settings.keys.${key.replaceAll('.', '_')}`, {defaultValue: key});

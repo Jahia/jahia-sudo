@@ -98,14 +98,14 @@ const ElevateForm = ({targets, onClose}) => {
                    footer={footer}
                    onClose={onClose}
         >
-            <form noValidate onSubmit={start}>
-                <Typography component="p" id={ids.intro} className={styles.paragraph}>
+            <form noValidate className={styles.stack} onSubmit={start}>
+                <Typography component="p" variant="body" id={ids.intro}>
                     {t('elevate.intro', {
                         target: target.name,
                         count: minutesLeft(target.durationSeconds * MILLIS_PER_SECOND)
                     })}
                 </Typography>
-                <Typography component="p" className={styles.paragraph}>{t('elevate.reload')}</Typography>
+                <Typography component="p" variant="body">{t('elevate.reload')}</Typography>
                 <ProofChoice ids={ids}
                              targets={targets}
                              target={target}

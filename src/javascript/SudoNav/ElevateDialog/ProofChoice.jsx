@@ -1,6 +1,7 @@
 import React from 'react';
 import PropTypes from 'prop-types';
 import {useTranslation} from 'react-i18next';
+import {Typography} from '@jahia/moonstone';
 import {I18N_NAMESPACE} from '../sudo.constants';
 import {proofTextKey} from './proof';
 import styles from '../sudo.module.scss';
@@ -8,7 +9,8 @@ import styles from '../sudo.module.scss';
 /**
  * The choices that appear only when there is something to choose: the target account when the
  * rules give several, the type of proof when the target accepts several. Native controls, each
- * with a visible label, so that every browser and screen reader knows them.
+ * with a visible label, so that every browser and screen reader knows them. The labels and the
+ * legend are Typography of Moonstone, of the size of the body text, as the rest of the dialog.
  */
 const ProofChoice = ({ids, targets, target, proof, isDisabled, onTargetChange, onProofChange}) => {
     const {t} = useTranslation(I18N_NAMESPACE);
@@ -17,7 +19,9 @@ const ProofChoice = ({ids, targets, target, proof, isDisabled, onTargetChange, o
         <>
             {targets.length > 1 && (
                 <div className={styles.field}>
-                    <label htmlFor={ids.target} className={styles.label}>{t('elevate.target')}</label>
+                    <Typography component="label" variant="body" weight="bold" htmlFor={ids.target}>
+                        {t('elevate.target')}
+                    </Typography>
                     <select id={ids.target}
                             className={styles.select}
                             data-sel-role="jahia-sudo-target"
@@ -31,9 +35,9 @@ const ProofChoice = ({ids, targets, target, proof, isDisabled, onTargetChange, o
             )}
             {target.proofs.length > 1 && (
                 <fieldset className={styles.field} disabled={isDisabled}>
-                    <legend className={styles.label}>{t('elevate.proofType')}</legend>
+                    <Typography component="legend" variant="body" weight="bold">{t('elevate.proofType')}</Typography>
                     {target.proofs.map(type => (
-                        <label key={type} className={styles.choice}>
+                        <Typography key={type} component="label" variant="body" className={styles.choice}>
                             <input type="radio"
                                    name={ids.proofType}
                                    value={type}
@@ -41,7 +45,7 @@ const ProofChoice = ({ids, targets, target, proof, isDisabled, onTargetChange, o
                                    data-sel-role={`jahia-sudo-proof-type-${type}`}
                                    onChange={() => onProofChange(type)}/>
                             {t(proofTextKey(type, 'choice'), {type})}
-                        </label>
+                        </Typography>
                     ))}
                 </fieldset>
             )}

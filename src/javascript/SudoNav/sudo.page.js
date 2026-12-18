@@ -3,5 +3,5 @@
  * built again for the account that the session now acts as.
  */
 export const reloadPage = () => {
-    window.location.reload();
+    globalThis.location.reload();
 };

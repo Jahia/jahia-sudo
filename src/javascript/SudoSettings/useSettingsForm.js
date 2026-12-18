@@ -78,8 +78,8 @@ export const useSettingsForm = () => {
 
             apply(settings);
             return true;
-        } catch (refusal) {
-            setMessage({type: isAccessDenied(refusal) ? MESSAGE.ACCESS_LOST : MESSAGE.ERROR});
+        } catch (reloadError) {
+            setMessage({type: isAccessDenied(reloadError) ? MESSAGE.ACCESS_LOST : MESSAGE.ERROR});
             return false;
         }
     }, [refetch, apply]);
@@ -139,8 +139,8 @@ export const useSettingsForm = () => {
                 confirmNoRule: confirmed.current.has('NO_RULE')
             }});
             await handleResult(answer.sudo.saveSettings);
-        } catch (refusal) {
-            setMessage({type: isAccessDenied(refusal) ? MESSAGE.ACCESS_LOST : MESSAGE.ERROR});
+        } catch (saveError) {
+            setMessage({type: isAccessDenied(saveError) ? MESSAGE.ACCESS_LOST : MESSAGE.ERROR});
         } finally {
             setSaving(false);
         }

@@ -33,10 +33,10 @@ const WarningsPanel = ({warnings, isFileBacked}) => {
                  className={styles.warningPanel}
                  data-sel-role="jahia-sudo-settings-warnings"
         >
-            <Typography component="h2" id="jahia-sudo-settings-warnings-title" className={styles.sectionTitle}>
+            <Typography component="h2" variant="heading" weight="bold" id="jahia-sudo-settings-warnings-title" className={styles.sectionTitle}>
                 {t('settings.warnings.title')}
             </Typography>
-            <ul className={styles.warningList}>
+            <ul className={styles.list}>
                 {!isFileBacked && (
                     <li data-sel-role="jahia-sudo-settings-not-file-backed">{t('settings.warnings.notFileBacked')}</li>
                 )}

@@ -10,7 +10,8 @@ import styles from '../sudo.module.scss';
  * The field of the proof, with its visible label, its hint and its error. The error is announced
  * when it appears, and the field refers to it. A new attempt that fails again shows the message
  * again, so that it is announced again. While the proof is checked, the field cannot change, so
- * that nothing typed then is lost when the field is emptied.
+ * that nothing typed then is lost when the field is emptied. The label, the field, the hint and the
+ * error have the size of the body text of Moonstone, as the rest of the dialog.
  */
 const ProofField = ({ids, proof, target, value, errorKey, attempt, isBusy, onChange}) => {
     const {t} = useTranslation(I18N_NAMESPACE);
@@ -18,10 +19,11 @@ const ProofField = ({ids, proof, target, value, errorKey, attempt, isBusy, onCha
 
     return (
         <div className={styles.field}>
-            <label htmlFor={ids.field} className={styles.label}>
+            <Typography component="label" variant="body" weight="bold" htmlFor={ids.field}>
                 {t(proofTextKey(proof, 'label'), {type: proof})}
-            </label>
+            </Typography>
             <Input id={ids.field}
+                   size="big"
                    data-sel-role="jahia-sudo-proof"
                    value={value}
                    aria-describedby={describedBy}
@@ -33,12 +35,14 @@ const ProofField = ({ids, proof, target, value, errorKey, attempt, isBusy, onCha
                    autoCapitalize="none"
                    {...proofInputProps(proof)}
                    onChange={event => onChange(event.target.value)}/>
-            <Typography component="p" id={ids.hint} className={styles.paragraph}>
+            <Typography component="p" variant="body" id={ids.hint}>
                 {t(proofTextKey(proof, 'hint'), {target, type: proof})}
             </Typography>
             {errorKey && (
                 <Typography key={attempt}
                             component="p"
+                            variant="body"
+                            weight="bold"
                             id={ids.error}
                             role="alert"
                             className={styles.error}

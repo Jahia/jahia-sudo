@@ -9,7 +9,7 @@ import styles from '../sudo.module.scss';
 export const ENDING_SOON_MINUTES = 1;
 
 /**
- * Tells a screen reader, politely and once, that the elevation is about to end and that the page
+ * Tells a screen reader, politely and once (an output element is a polite status), that the elevation is about to end and that the page
  * will reload. The region exists for the whole elevation, empty until the last minute, so that the
  * text that comes into it is announced. It lives in the body of the page, not in the list of the
  * navigation bar, and it never takes the focus.
@@ -18,9 +18,9 @@ const EndingNotice = ({minutes}) => {
     const {t} = useTranslation(I18N_NAMESPACE);
     const isEndingSoon = minutes > 0 && minutes <= ENDING_SOON_MINUTES;
     return createPortal(
-        <div role="status" className={styles.visuallyHidden} data-sel-role="jahia-sudo-ending-notice">
+        <output className={styles.visuallyHidden} data-sel-role="jahia-sudo-ending-notice">
             {isEndingSoon ? t('nav.elevated.endingSoon') : ''}
-        </div>,
+        </output>,
         document.body
     );
 };

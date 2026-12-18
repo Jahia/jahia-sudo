@@ -6,7 +6,8 @@ import styles from './settings.module.scss';
 
 /**
  * A field of text with its visible label, its help and its errors. The help states what the
- * module accepts; the field refers to the help and to the errors.
+ * module accepts; the field refers to the help and to the errors. The label and the help have the
+ * size of the body text of Moonstone; the field is of the big size of Moonstone, with the same text.
  */
 const TextField = ({id, label, help, value, errors, isRequired, inputMode, onChange}) => {
     const hasErrors = Boolean(errors && errors.length > 0);
@@ -14,8 +15,9 @@ const TextField = ({id, label, help, value, errors, isRequired, inputMode, onCha
 
     return (
         <div className={styles.field}>
-            <label htmlFor={id} className={styles.label}>{label}</label>
+            <Typography component="label" variant="body" weight="bold" htmlFor={id}>{label}</Typography>
             <Input id={id}
+                   size="big"
                    data-sel-role={id}
                    value={value}
                    inputMode={inputMode}
@@ -26,7 +28,7 @@ const TextField = ({id, label, help, value, errors, isRequired, inputMode, onCha
                    autoCapitalize="none"
                    autoComplete="off"
                    onChange={event => onChange(event.target.value)}/>
-            <Typography component="p" id={`${id}-help`} className={styles.help}>{help}</Typography>
+            <Typography component="p" variant="body" id={`${id}-help`}>{help}</Typography>
             <FieldErrors id={`${id}-error`} errors={errors}/>
         </div>
     );

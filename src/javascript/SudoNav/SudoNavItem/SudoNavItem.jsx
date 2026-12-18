@@ -1,4 +1,5 @@
 import React, {useCallback, useMemo, useState} from 'react';
+import PropTypes from 'prop-types';
 import {useQuery} from '@apollo/client';
 import {SudoStateQuery} from '../SudoNav.gql';
 import {usableTargets} from '../sudo.targets';
@@ -58,6 +59,11 @@ const SudoNavItem = ({role, ...groupProps}) => {
             )}
         </>
     );
+};
+
+SudoNavItem.propTypes = {
+    // The role that the navigation group gives, left out on purpose: see above.
+    role: PropTypes.string
 };
 
 export default SudoNavItem;

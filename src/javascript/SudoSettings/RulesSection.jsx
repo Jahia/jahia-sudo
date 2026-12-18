@@ -45,9 +45,9 @@ const RulesSection = ({rules, bindRule, onAdd, onRemove}) => {
 
     return (
         <SettingsSection id="jahia-sudo-settings-rules" title={t('settings.rules.title')}>
-            <Typography component="p" className={styles.help}>{t('settings.rules.intro')}</Typography>
+            <Typography component="p" variant="body" className={styles.text}>{t('settings.rules.intro')}</Typography>
             {rules.length === 0 ? (
-                <Typography component="p" className={styles.warning} data-sel-role="jahia-sudo-settings-no-rule">
+                <Typography component="p" variant="body" className={styles.warning} data-sel-role="jahia-sudo-settings-no-rule">
                     {t('settings.rules.none')}
                 </Typography>
             ) : (
@@ -65,7 +65,7 @@ const RulesSection = ({rules, bindRule, onAdd, onRemove}) => {
                     variant="outlined"
                     label={t('settings.rules.add')}
                     onClick={add}/>
-            <div role="status" className={styles.visuallyHidden}>{announcement}</div>
+            <output className={styles.visuallyHidden}>{announcement}</output>
         </SettingsSection>
     );
 };

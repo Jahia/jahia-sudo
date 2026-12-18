@@ -41,11 +41,11 @@ const ErrorSummary = ({form, errors}) => {
     };
 
     return (
-        <div role="alert" className={styles.summary} data-sel-role="jahia-sudo-settings-error-summary">
-            <Typography component="p" className={styles.label}>
+        <div role="alert" className={`${styles.message} ${styles.problem}`} data-sel-role="jahia-sudo-settings-error-summary">
+            <Typography component="p" variant="body" weight="bold" className={styles.messageText}>
                 {t('settings.summary.title', {count: fields.length + others.length})}
             </Typography>
-            <ul>
+            <ul className={styles.list}>
                 {fields.map(field => (
                     <li key={field}>
                         <a href={`#${fieldId(form, field)}`} className={styles.link} onClick={event => focus(event, field)}>

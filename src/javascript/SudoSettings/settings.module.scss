@@ -1,5 +1,18 @@
+// The page follows the layout of the React pages of the server administration of Jahia: the
+// LayoutContent of Moonstone (its grey background, its padding and its scroll over the whole width of
+// the content area), the Header with the title and the main actions, and a Paper for each section.
+// These rules add only what Moonstone does not give, and what level AAA asks for.
+//
+// Moonstone resets the margins of its Typography with '.moonstone-typography:not(td, th)', which wins
+// over one class: the room between the parts comes from the gap of their column, never from a margin
+// on a Typography. A rule that changes a property that Moonstone also sets has a doubled class, so that
+// it wins whatever the order in which the style sheets load.
+
 // The size of a target that WCAG 2.5.5 (AAA) asks for.
 $target-size: 44px;
+// A line of text of about 80 characters at most (WCAG 1.4.8): the body text of Moonstone is 14 pixels
+// of Nunito Sans, about 6.5 pixels a character.
+$measure: 34rem;
 // Dark red on white: 8.4:1. Dark green on white: 7.5:1. Dark amber text on its pale fill: 7.3:1.
 // The text of each message says what it is: the colour is never the only sign.
 $problem: #a00000;
@@ -7,73 +20,109 @@ $success: #1b5e20;
 $warning-text: #5c3c00;
 $warning-fill: #fff6e0;
 $focus: #005fcc;
+// A dark accent for the main action: white on it is 7.6:1. The accent of Moonstone is below 7:1.
+$accent-dark: #005a87;
+$accent-darker: #00466a;
 
-.page {
-    max-width: 960px;
-    padding: var(--spacing-large, 24px);
-    overflow-y: auto;
-    line-height: 1.5;
+// At 200 % zoom or on a narrow screen, the actions of the header go under the title instead of
+// cutting it: Moonstone keeps the title on one line and cuts it with an ellipsis.
+.page.page :global(.moonstone-header_main) {
+    flex-wrap: wrap;
+    row-gap: var(--spacing-small, 8px);
 }
 
-.title {
-    display: block;
-    margin: 0 0 var(--spacing-medium, 16px);
-    font-size: 1.75rem;
-    font-weight: 700;
+.page.page :global(.moonstone-header_title) {
+    flex: 1 1 auto;
+    overflow: visible;
+    white-space: normal;
+    text-overflow: clip;
+    overflow-wrap: break-word;
+}
+
+.page.page :global(.moonstone-header_mainActions) {
+    flex-wrap: wrap;
+    gap: var(--spacing-small, 8px);
+}
+
+.page.page :global(.moonstone-header_mainActions) > * {
+    margin: 0;
+}
+
+// The style sheet of the edit mode of Jahia (jahia-anthracite, edit_en.css), which the administration
+// loads too, gives every fieldset a margin, a padding and a border with !important ('fieldset { margin: 0 23px 0 0
+// !important; padding: 43px 10px 20px 39px !important }'). Only a declaration with !important wins over
+// it: these classes set the room of their fieldsets back, whatever the order of the style sheets.
+.frame.frame,
+.field.field {
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+}
+
+.rule.rule {
+    margin: 0 !important;
+    padding: var(--spacing-medium, 16px) !important;
+    border: 1px solid #757575 !important;
+}
+
+// The column of the panels, in the scrolling content of the layout.
+.content {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-large, 24px);
+    min-width: 0;
+}
+
+// A panel: a Paper of Moonstone whose parts are in one column.
+.panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-medium, 16px);
+    min-width: 0;
 }
 
 // The frame that freezes the fields while a save runs: no border, no room of its own.
 .frame {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-large, 24px);
     min-width: 0;
     margin: 0;
     padding: 0;
     border: 0;
 }
 
-.section {
-    margin: 0 0 var(--spacing-large, 24px);
-    padding: var(--spacing-medium, 16px) 0 0;
-    border-top: 1px solid #757575;
-}
-
-.sectionTitle {
-    display: block;
-    margin: 0 0 var(--spacing-medium, 16px);
-    font-size: 1.25rem;
-    font-weight: 700;
-}
-
-.paragraph {
-    display: block;
-    margin: 0 0 var(--spacing-medium, 16px);
-}
-
-.help {
-    display: block;
-    margin: 0;
-    color: #333;
+// A block of text keeps a readable length of line, whatever the width of the page.
+.text {
+    max-width: $measure;
+    overflow-wrap: anywhere;
 }
 
 .field {
     display: flex;
     flex-direction: column;
     gap: var(--spacing-nano, 4px);
-    margin: 0 0 var(--spacing-medium, 16px);
+    max-width: $measure;
+    min-width: 0;
+    margin: 0;
     border: 0;
     padding: 0;
 
-    input:not([type]),
-    input[type='text'] {
+    input:not([type='radio'], [type='checkbox']) {
+        width: 100%;
+        min-width: 0;
         min-height: $target-size;
+    }
+
+    // A field may become as narrow as the page: at 320 pixels, nothing scrolls sideways.
+    :global(.moonstone-baseInput),
+    :global(.moonstone-baseInput_elementsWrapper) {
+        min-width: 0;
     }
 }
 
-.label {
-    font-weight: 600;
-}
-
 // Each choice is a target of 44 by 44 pixels at least, with its label.
-.choice {
+.choice.choice {
     display: flex;
     min-height: $target-size;
     gap: var(--spacing-small, 8px);
@@ -82,63 +131,75 @@ $focus: #005fcc;
 }
 
 .checkbox {
+    flex: none;
     width: 24px;
     height: 24px;
     margin: 0;
+    accent-color: $accent-dark;
 }
 
 .error {
-    margin: var(--spacing-nano, 4px) 0 0;
-    color: $problem;
-    font-weight: 600;
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-nano, 4px);
 }
 
-.errorLine {
-    display: block;
-    margin: 0;
+.error .errorLine.errorLine {
+    color: $problem;
 }
 
 .ruleList {
-    margin: 0 0 var(--spacing-medium, 16px);
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-medium, 16px);
+    margin: 0;
     padding: 0;
     list-style: none;
 }
 
+// A rule: a fieldset with a thin frame, inside the panel of the rules.
 .rule {
-    margin: 0 0 var(--spacing-medium, 16px);
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-medium, 16px);
+    min-width: 0;
+    margin: 0;
     padding: var(--spacing-medium, 16px);
     border: 1px solid #757575;
     border-radius: 4px;
 }
 
-.ruleLegend {
+.ruleLegend.ruleLegend {
     padding: 0 var(--spacing-small, 8px);
-    font-weight: 700;
 }
 
 .button.button {
+    align-self: flex-start;
     min-width: $target-size;
+    max-width: 100%;
+    height: auto;
     min-height: $target-size;
 }
 
-.actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--spacing-small, 8px);
-    align-items: center;
-    padding: var(--spacing-medium, 16px) 0;
+// A long label, such as "Remove rule 1: name", goes on two lines rather than make the page scroll
+// sideways at 320 pixels: Moonstone keeps the label of a button on one line.
+.button.button,
+.button.button * {
+    white-space: normal;
 }
 
-.notice {
-    display: block;
-    flex-basis: 100%;
-    margin: 0;
-    font-weight: 600;
+// The main action of the header: the dark accent keeps its label above 7:1.
+.primary.primary:not(:disabled) {
+    background-color: $accent-dark;
+    color: #fff;
+
+    &:hover {
+        background-color: $accent-darker;
+    }
 }
 
-.warning {
-    display: block;
-    margin: 0 0 var(--spacing-medium, 16px);
+.warning.warning {
+    max-width: $measure;
     padding: var(--spacing-small, 8px) var(--spacing-medium, 16px);
     border-left: 4px solid $warning-text;
     background: $warning-fill;
@@ -146,42 +207,53 @@ $focus: #005fcc;
 }
 
 .warningPanel {
-    @extend .warning;
-    padding: var(--spacing-medium, 16px);
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-small, 8px);
+    padding: var(--spacing-medium, 16px) var(--spacing-large, 24px);
+    border-left: 4px solid $warning-text;
+    border-radius: 4px;
+    background: $warning-fill;
+    color: $warning-text;
+
+    .sectionTitle.sectionTitle {
+        color: $warning-text;
+    }
 }
 
-.warningList {
+.list {
+    max-width: $measure;
     margin: 0;
     padding-left: var(--spacing-large, 24px);
+    font-size: 0.875rem;
+    line-height: 1.1875rem;
 }
 
-.success,
-.problem,
-.summary {
-    margin: 0 0 var(--spacing-medium, 16px);
-    padding: var(--spacing-medium, 16px);
+.message {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-small, 8px);
+    padding: var(--spacing-medium, 16px) var(--spacing-large, 24px);
     border-left: 4px solid currentColor;
+    border-radius: 4px;
     background: #fff;
-
-    &:focus-visible {
-        outline: 3px solid $focus;
-        outline-offset: 2px;
-    }
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
 }
 
 .success {
     color: $success;
 }
 
-.problem,
-.summary {
+.problem {
     color: $problem;
 }
 
-.messageText {
-    display: block;
-    margin: 0 0 var(--spacing-small, 8px);
-    font-weight: 600;
+.success .messageText.messageText {
+    color: $success;
+}
+
+.problem .messageText.messageText {
+    color: $problem;
 }
 
 .link {
@@ -190,18 +262,13 @@ $focus: #005fcc;
     padding: var(--spacing-small, 8px) 0;
     color: $problem;
     text-decoration: underline;
-
-    &:focus-visible {
-        outline: 3px solid $focus;
-        outline-offset: 2px;
-    }
 }
 
-// Moonstone lays out the footer in reverse order; the buttons follow the order of the keyboard.
-.footer.footer {
-    flex-direction: row;
-    justify-content: flex-end;
-    gap: var(--spacing-small, 8px);
+// A focus of 3 pixels on each control of the page and of its header.
+.page.page :focus-visible,
+.message:focus-visible {
+    outline: 3px solid $focus;
+    outline-offset: 2px;
 }
 
 // Read by a screen reader, not shown.
@@ -218,7 +285,9 @@ $focus: #005fcc;
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .page * {
+    .page *,
+    .page *::before,
+    .page *::after {
         transition: none;
         animation: none;
     }

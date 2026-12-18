@@ -36,6 +36,15 @@ describe('ElevatedDialog', () => {
         expect(dialog).toHaveTextContent('When you end the elevation, or when the time is over, the page reloads.');
     });
 
+    it('puts its paragraphs in one column, in the body size of Moonstone', () => {
+        renderDialog();
+
+        const paragraphs = [...screen.getByRole('dialog').querySelectorAll('p')];
+        expect(paragraphs).toHaveLength(3);
+        paragraphs.forEach(paragraph => expect(paragraph).toHaveAttribute('data-variant', 'body'));
+        expect(paragraphs[0].parentElement.className).toMatch(/stack/);
+    });
+
     it('does not put the time left in a live region', () => {
         renderDialog();
 

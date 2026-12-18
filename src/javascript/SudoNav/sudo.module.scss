@@ -25,43 +25,68 @@ $target-size: 44px;
     box-shadow: inset 4px 0 0 var(--color-light, #fff);
 }
 
-.paragraph {
-    display: block;
-    margin: 0 0 var(--spacing-medium, 16px);
+// The content of a dialog: one column, with room between its parts. The room comes from the gap of
+// the column and not from margins: Moonstone resets the margins of its Typography with a rule that
+// wins over one class ('.moonstone-typography:not(td, th)'), so a margin on a paragraph is lost.
+.stack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-medium, 16px);
 }
 
+// A field: its label, its control, its hint and its error, close together.
 .field {
     display: flex;
     flex-direction: column;
     gap: var(--spacing-nano, 4px);
-    margin: 0 0 var(--spacing-medium, 16px);
+    margin: 0;
     border: 0;
     padding: 0;
+
+    // A target of 44 pixels high, with the text of the body: the Input of Moonstone is 32 pixels.
+    input:not([type='radio']) {
+        min-height: $target-size;
+    }
 }
 
-.label {
-    font-weight: 600;
+// The style sheet of the edit mode of Jahia (jahia-anthracite, edit_en.css), which the administration
+// loads too, gives every fieldset a margin, a padding and a border with !important ('fieldset { margin: 0 23px 0 0
+// !important; padding: 43px 10px 20px 39px !important }'). Only a declaration with !important wins over
+// it: these classes set the room of their fieldsets back, whatever the order of the style sheets.
+.field.field {
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
 }
 
+// The labels and the legends are Typography of Moonstone, of the size of the body text. The text of
+// the native select follows the same size: by default it takes the 16 pixels of the dialog.
 .select {
     min-height: $target-size;
-    font: inherit;
+    font-family: inherit;
+    font-size: 0.875rem;
+    line-height: 1.1875rem;
 }
 
 // Each choice is a target of 44 by 44 pixels at least, with its label.
-.choice {
+.choice.choice {
     display: flex;
     min-height: $target-size;
     gap: var(--spacing-small, 8px);
     align-items: center;
 }
 
-// Dark red on white: 8.4:1. The text of the message says that it is an error.
-.error {
-    display: block;
-    margin: var(--spacing-small, 8px) 0 0;
+// Dark red on white: 8.4:1. The text of the message says that it is an error. The class is doubled
+// so that the colour wins over the colour of the Typography of Moonstone, in any order.
+.error.error {
     color: #a00000;
-    font-weight: 600;
+}
+
+// A focus of 3 pixels, in the content of the dialog and on its buttons.
+.stack.stack :focus-visible,
+.footer.footer button:focus-visible {
+    outline: 3px solid #005fcc;
+    outline-offset: 2px;
 }
 
 // Moonstone lays out the footer in reverse order; the buttons follow the order of the keyboard.

@@ -1,6 +1,6 @@
 import React, {useEffect, useRef} from 'react';
 import {useTranslation} from 'react-i18next';
-import {Button, Typography} from '@jahia/moonstone';
+import {Button, Paper, Typography} from '@jahia/moonstone';
 import {I18N_NAMESPACE} from '../SudoNav/sudo.constants';
 import ConfirmDialog from './ConfirmDialog';
 import ErrorSummary from './ErrorSummary';
@@ -9,6 +9,7 @@ import NotificationsSection from './NotificationsSection';
 import RootLoginSection from './RootLoginSection';
 import RulesSection from './RulesSection';
 import SaveMessage from './SaveMessage';
+import SettingsLayout from './SettingsLayout';
 import WarningsPanel from './WarningsPanel';
 import {fieldId, ruleField} from './settingsForm';
 import {isAccessDenied, MESSAGE, useSettingsForm} from './useSettingsForm';
@@ -17,6 +18,7 @@ import styles from './settings.module.scss';
 
 const SAVE_ID = 'jahia-sudo-settings-save';
 const NOTICE_ID = 'jahia-sudo-settings-save-notice';
+const FORM_ID = 'jahia-sudo-settings-form';
 
 const focusElement = id => {
     const element = id && document.getElementById(id);
@@ -25,7 +27,10 @@ const focusElement = id => {
     }
 };
 
-/** The page of the settings of the module, in the server administration. */
+/**
+ * The page of the settings of the module, in the group Users and Roles of the server
+ * administration. The header holds the title and the actions; each section is a panel.
+ */
 const SettingsPage = () => {
     const {t} = useTranslation(I18N_NAMESPACE);
     const state = useSettingsForm();
@@ -55,20 +60,18 @@ const SettingsPage = () => {
         if (state.loadError) {
             const key = isAccessDenied(state.loadError) ? 'settings.load.denied' : 'settings.load.failed';
             return (
-                <div className={styles.page}>
-                    <Typography component="h1" className={styles.title}>{t('settings.title')}</Typography>
-                    <Typography component="p" role="alert" className={styles.problem} data-sel-role="jahia-sudo-settings-load-error">
+                <SettingsLayout title={t('settings.title')}>
+                    <Typography component="p" variant="body" role="alert" className={`${styles.message} ${styles.problem}`} data-sel-role="jahia-sudo-settings-load-error">
                         {t(key)}
                     </Typography>
-                </div>
+                </SettingsLayout>
             );
         }
 
         return (
-            <div className={styles.page} aria-busy="true">
-                <Typography component="h1" className={styles.title}>{t('settings.title')}</Typography>
-                <Typography component="p" role="status">{t('settings.load.loading')}</Typography>
-            </div>
+            <SettingsLayout isBusy title={t('settings.title')}>
+                <Typography component="p" variant="body" role="status">{t('settings.load.loading')}</Typography>
+            </SettingsLayout>
         );
     }
 
@@ -85,14 +88,48 @@ const SettingsPage = () => {
         onChange: value => state.setRuleField(index, attribute, value)
     });
 
+    // The main actions of the header. The save button belongs to the form through its attribute
+    // form, so that Enter in a field saves too.
+    const actions = (
+        <>
+            <Button className={styles.button}
+                    data-sel-role="jahia-sudo-settings-discard"
+                    variant="outlined"
+                    size="big"
+                    isDisabled={!state.isChanged || state.isSaving}
+                    label={t('settings.actions.discard')}
+                    onClick={state.discard}/>
+            <Button id={SAVE_ID}
+                    type="submit"
+                    form={FORM_ID}
+                    className={`${styles.button} ${styles.primary}`}
+                    data-sel-role={SAVE_ID}
+                    variant="default"
+                    color="accent"
+                    size="big"
+                    aria-describedby={NOTICE_ID}
+                    isDisabled={!state.isChanged || state.isSaving}
+                    label={state.isSaving ? t('settings.actions.saving') : t('settings.actions.save')}
+                    onClick={event => {
+                        event.preventDefault();
+                        state.save();
+                    }}/>
+        </>
+    );
+
     return (
-        <div className={styles.page} data-sel-role="jahia-sudo-settings">
-            <Typography component="h1" className={styles.title}>{t('settings.title')}</Typography>
-            <Typography component="p" className={styles.paragraph}>{t('settings.intro')}</Typography>
+        <SettingsLayout title={t('settings.title')} actions={actions} selRole="jahia-sudo-settings">
+            <Paper className={styles.panel}>
+                <Typography component="p" variant="body" className={styles.text}>{t('settings.intro')}</Typography>
+                <Typography component="p" variant="body" weight="bold" id={NOTICE_ID} className={styles.text}>
+                    {t('settings.saveNotice')}
+                </Typography>
+            </Paper>
             <WarningsPanel warnings={server.warnings} isFileBacked={server.fileBacked}/>
             <SaveMessage ref={messageRef} message={message} onReloadSettings={state.reloadLatest}/>
             {message && message.type === MESSAGE.INVALID && <ErrorSummary form={form} errors={errors}/>}
             <form noValidate
+                  id={FORM_ID}
                   onSubmit={event => {
                       event.preventDefault();
                       if (state.isChanged && !state.isSaving) {
@@ -111,36 +148,12 @@ const SettingsPage = () => {
                     <RootLoginSection bind={bind}/>
                     <NotificationsSection bind={bind} notificationStatus={server.notificationStatus}/>
                 </fieldset>
-                <div className={styles.actions}>
-                    <Typography component="p" id={NOTICE_ID} className={styles.notice}>
-                        {t('settings.saveNotice')}
-                    </Typography>
-                    <Button id={SAVE_ID}
-                            type="submit"
-                            className={styles.button}
-                            data-sel-role={SAVE_ID}
-                            variant="default"
-                            color="accent"
-                            aria-describedby={NOTICE_ID}
-                            isDisabled={!state.isChanged || state.isSaving}
-                            label={state.isSaving ? t('settings.actions.saving') : t('settings.actions.save')}
-                            onClick={event => {
-                                event.preventDefault();
-                                state.save();
-                            }}/>
-                    <Button className={styles.button}
-                            data-sel-role="jahia-sudo-settings-discard"
-                            variant="outlined"
-                            isDisabled={!state.isChanged || state.isSaving}
-                            label={t('settings.actions.discard')}
-                            onClick={state.discard}/>
-                </div>
             </form>
             <ConfirmDialog kind={state.confirmation} onConfirm={state.confirm} onCancel={state.cancelConfirmation}/>
             <ConfirmDialog kind={leavePrompt.isAsking ? 'leave' : null}
                            onConfirm={leavePrompt.leave}
                            onCancel={leavePrompt.stay}/>
-        </div>
+        </SettingsLayout>
     );
 };
 

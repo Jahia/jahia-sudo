@@ -7,17 +7,36 @@ import React from 'react';
  */
 
 export const Button = ({label, onClick, isDisabled, isLoading, variant, color, size, icon, ...props}) => (
-    <button type="button" disabled={isDisabled || isLoading} data-color={color} onClick={onClick} {...props}>
+    <button type="button" disabled={isDisabled || isLoading} data-color={color} data-variant={variant} onClick={onClick} {...props}>
         {label}
     </button>
 );
 
+/** The variant and the weight show as data attributes, so that a test can read the typography. */
 export const Typography = ({children, component: Component = 'span', variant, weight, isNowrap, ...props}) => (
-    <Component {...props}>{children}</Component>
+    <Component data-variant={variant} data-weight={weight} {...props}>{children}</Component>
 );
 
-export const Input = ({value, onChange, isReadOnly, ...props}) => (
-    <input value={value} readOnly={isReadOnly} onChange={onChange} {...props}/>
+/** The layout of a page of the administration: the header, then the content. */
+export const LayoutContent = ({header, content, isCentered, isLoading, hasPadding, ...props}) => (
+    <div data-layout="content" {...props}>
+        {header}
+        <div>{content}</div>
+    </div>
+);
+
+/** The header of a page: the title is the heading of level 1, then the main actions. */
+export const Header = ({title, mainActions, ...props}) => (
+    <header {...props}>
+        <h1>{title}</h1>
+        {mainActions && <div data-header="mainActions">{mainActions}</div>}
+    </header>
+);
+
+export const Paper = ({children, hasPadding, ...props}) => (children ? <section data-paper="true" {...props}>{children}</section> : null);
+
+export const Input = ({value, onChange, isReadOnly, size, ...props}) => (
+    <input value={value} readOnly={isReadOnly} data-size={size} onChange={onChange} {...props}/>
 );
 
 /** The real Modal closes on Escape through onOpenChange(false); the stand-in does the same. */

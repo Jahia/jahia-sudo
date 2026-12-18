@@ -42,7 +42,7 @@ const ConfirmDialog = ({kind, onConfirm, onCancel}) => {
                    footer={footer}
                    onClose={onCancel}
         >
-            <Typography component="p" id="jahia-sudo-settings-dialog-text" className={styles.paragraph}>
+            <Typography component="p" id="jahia-sudo-settings-dialog-text" variant="body">
                 {t(`${prefix}.text`)}
             </Typography>
         </SudoModal>
