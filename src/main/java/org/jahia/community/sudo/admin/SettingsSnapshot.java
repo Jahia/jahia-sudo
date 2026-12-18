@@ -25,7 +25,7 @@ final class SettingsSnapshot {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SettingsSnapshot.class);
     private static final String FOLDER = "jahia-sudo";
-    private static final String FILE = "last-settings.properties";
+    private static final String FILE_NAME = "last-settings.properties";
 
     private final Path file;
 
@@ -41,7 +41,7 @@ final class SettingsSnapshot {
             LOGGER.warn("Karaf names no data folder: the sudo module cannot tell about a change made while it was stopped");
             return new SettingsSnapshot(null);
         }
-        return new SettingsSnapshot(Paths.get(data, FOLDER, FILE));
+        return new SettingsSnapshot(Paths.get(data, FOLDER, FILE_NAME));
     }
 
     boolean isEnabled() {
@@ -81,7 +81,7 @@ final class SettingsSnapshot {
         Files.createDirectories(folder);
         Properties properties = new Properties();
         properties.putAll(known);
-        Path temporary = Files.createTempFile(folder, "." + FILE, ".tmp");
+        Path temporary = Files.createTempFile(folder, "." + FILE_NAME, ".tmp");
         try {
             try (OutputStream output = Files.newOutputStream(temporary)) {
                 properties.store(output, "The last settings that the sudo module saw. Do not edit.");

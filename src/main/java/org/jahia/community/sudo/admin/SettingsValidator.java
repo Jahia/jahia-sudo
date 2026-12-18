@@ -31,9 +31,9 @@ final class SettingsValidator {
 
     private static final String RULES_FIELD = "rules.";
     private static final String ATTR_ID = "id";
-    private static final Pattern RULE_FIELD = Pattern.compile("rule\\.(.+)\\.(users|groups|target|proofs)");
-    private static final int ID_GROUP = 1;
-    private static final int ATTRIBUTE_GROUP = 2;
+    private static final Pattern RULE_FIELD = RuleReader.RULE_KEY;
+    private static final int ID_GROUP = RuleReader.ID_GROUP;
+    private static final int ATTRIBUTE_GROUP = RuleReader.ATTRIBUTE_GROUP;
 
     /** The longest value that a save of the page writes, in characters. */
     static final int MAX_VALUE_LENGTH = 2000;

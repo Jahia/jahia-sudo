@@ -62,7 +62,7 @@ public class SudoMutation {
             return new GqlSudoSaveResult(SudoGraphQL.settingsService().save(SudoGraphQL.request(environment),
                     new SaveRequest(settings.toForm(), revision, confirmed)));
         } catch (SettingsAccessDeniedException e) {
-            throw new SudoAccessDeniedException();
+            throw SudoGraphQL.accessDenied();
         }
     }
 }

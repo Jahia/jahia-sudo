@@ -46,7 +46,7 @@ public class SudoQuery {
         try {
             return new GqlSudoSettings(SudoGraphQL.settingsService().read(SudoGraphQL.request(environment)));
         } catch (SettingsAccessDeniedException e) {
-            throw new SudoAccessDeniedException();
+            throw SudoGraphQL.accessDenied();
         } catch (IOException e) {
             throw new DataFetchingException("The settings of the sudo module cannot be read");
         }

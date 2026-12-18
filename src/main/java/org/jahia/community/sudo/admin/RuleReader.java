@@ -16,10 +16,18 @@ import java.util.regex.Pattern;
  */
 final class RuleReader {
 
-    private static final int ID_GROUP = 1;
-    private static final int ATTRIBUTE_GROUP = 2;
-    private static final Pattern RULE_KEY =
-            Pattern.compile("rule\\.([^.]+)\\.(users|groups|target|proofs)");
+    /** The group of {@link #RULE_KEY} that holds the identifier of the rule. */
+    static final int ID_GROUP = 1;
+    /** The group of {@link #RULE_KEY} that holds the attribute of the rule. */
+    static final int ATTRIBUTE_GROUP = 2;
+    /**
+     * A key of a rule as the file or the page may write it. The identifier is wider than the one that
+     * the module accepts ({@code [A-Za-z0-9_-]{1,64}}, see {@link SudoSettings}), so that a rule that
+     * the module skips still shows: any characters but a dot, at most 255 of them, matched once and
+     * possessively, so that the match never backtracks.
+     */
+    static final Pattern RULE_KEY =
+            Pattern.compile("rule\\.([^.]{1,255}+)\\.(users|groups|target|proofs)");
 
     private RuleReader() {
         // static helpers only

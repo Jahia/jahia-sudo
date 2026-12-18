@@ -222,8 +222,9 @@ public class SudoGraphQLTest {
     public void theSettingsOfAUserWithoutThePermissionAreAPlainRefusal() throws Exception {
         when(settingsService().read(request)).thenThrow(new SettingsAccessDeniedException());
 
-        SudoAccessDeniedException refused = assertThrows(SudoAccessDeniedException.class,
-                () -> new SudoQuery().settings(environment));
+        SudoQuery query = new SudoQuery();
+
+        DataFetchingException refused = assertThrows(DataFetchingException.class, () -> query.settings(environment));
 
         assertEquals("Access denied", refused.getMessage());
     }
@@ -232,8 +233,13 @@ public class SudoGraphQLTest {
     public void aSaveOfAUserWithoutThePermissionIsAPlainRefusal() {
         when(settingsService().save(eq(request), any())).thenThrow(new SettingsAccessDeniedException());
 
-        assertThrows(SudoAccessDeniedException.class,
-                () -> new SudoMutation().saveSettings(input(), "rev", null, null, environment));
+        GqlSudoSettingsInput form = input();
+        SudoMutation mutation = new SudoMutation();
+
+        DataFetchingException refused = assertThrows(DataFetchingException.class,
+                () -> mutation.saveSettings(form, "rev", null, null, environment));
+
+        assertEquals("Access denied", refused.getMessage());
     }
 
     @Test
