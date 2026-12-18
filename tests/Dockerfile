@@ -1,4 +1,4 @@
-FROM cypress/base:22.15.1
+FROM cypress/base:26.15.0
 
 # corepack gives the version of Yarn that package.json names.
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
