@@ -1,0 +1,17 @@
+---
+# Lets a request reach the sudo fields of the GraphQL API when it comes from a page of this
+# Jahia. Without this scope, Jahia gives its GraphQL API to privileged users only, and a user
+# that a rule names could not ask for an elevation.
+# This scope only opens the door of the API. The module then decides: it elevates a user who is
+# signed in with a session, whom a rule names, and who gives a valid proof.
+sudo:
+  description: Can ask for a sudo elevation from a page of Jahia
+  grants:
+  - api: "graphql.Query.sudo"
+  - api: "graphql.Mutation.sudo"
+  - api: "graphql.SudoQuery"
+  - api: "graphql.SudoMutation"
+  - api: "graphql.SudoResult"
+  - api: "graphql.SudoStatus"
+  auto_apply:
+  - origin: "hosted"
