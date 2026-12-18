@@ -11,25 +11,39 @@ With this module, you can do these things:
 - Record each elevation and each elevated request in an audit log, with the name of the real user.
 - Refuse the direct login of the root account, so that a user reaches root through an elevation
   only.
+- Start and end an elevation from an entry in the navigation bar of Jahia.
+- Edit the settings of the module in the server administration, and tell the administrator by mail
+  when they change.
 
-Build the module with Java 11:
+Build the module with a JDK 17 or later. The Java bytecode stays at Java 11:
 
 ```bash
-JAVA_HOME=/path/to/jdk-11 mvn clean install
+JAVA_HOME=/path/to/jdk-17 mvn clean install
 ```
+
+The build also builds the front end. See [Build](#build).
 
 ## Status
 
-The version is `1.0.0-SNAPSHOT`. The module has unit tests, and end-to-end tests that run on one
-Jahia server in Docker. The module protects the GraphQL API, the system tools and the WebSockets of
-Jahia. The end-to-end tests passed on Jahia 8.2.3.0 and on Jahia 8.2.4.0-SNAPSHOT.
-See [Tests](#tests). The SonarQube analysis of the module passes the Quality Gate, with no open
-finding. Do not install the module on a production server before these steps are done:
+The version is `1.0.0-SNAPSHOT`. The module has unit tests, front-end tests, and end-to-end tests
+that run on one Jahia server in Docker.
 
+The module has an entry in the navigation bar, a settings page in the server administration, and a
+mail about each change of the configuration. It protects the GraphQL API, the system tools and the
+WebSockets of Jahia. The end-to-end tests passed on Jahia 8.2.3.0 and on Jahia 8.2.4.0-SNAPSHOT.
+See [Tests](#tests).
+
+The SonarQube analysis of the module passes the Quality Gate, with no open issue. It reports one
+security hotspot that nobody has reviewed yet. Do not install the module on a production server
+before these steps are done:
+
+- a review of the security hotspot in SonarQube,
 - a test in a cluster,
 - a test behind a reverse proxy,
+- a test on Jahia 8.2.3.1 to 8.2.3.7,
 - for the `totp` proof, a release of the MFA modules that provides the service `MfaStepUpVerifier`,
 - a test of the `totp` proof on a Jahia server,
+- a check of the user interface with a screen reader,
 - a security audit,
 - a release version.
 
@@ -41,6 +55,8 @@ The module is a community module, so it has no Jahia module signature.
 - The module `graphql-dxm-provider`.
 - For the `totp` proof only: the MFA modules `mfa-factors-extensions` and `mfa-factors-totp`, in a
   version that provides the service `MfaStepUpVerifier`.
+- For the mail about a change: the mail settings of Jahia, with the mail service switched on.
+- To build the module: a JDK 17 or later, and network access. See [Build](#build).
 
 ## Terms
 
@@ -49,11 +65,14 @@ The module is a community module, so it has no Jahia module signature.
 - **Target account**: the account that the real user acts as during an elevation.
 - **Proof**: what the real user gives to prove their identity again.
 - **Rule**: one entry of the configuration that names who may act as which target account.
+- **Revision**: a hash of the values that the module reads. The settings page sends it back with a
+  save, so that a save never overwrites a change that the page did not show.
 
 ## How an elevation works
 
 1. A user signs in to Jahia as usual.
-2. The user calls the GraphQL mutation `sudo.elevate` and gives a proof.
+2. The user gives a proof in the dialog of the navigation bar, or calls the GraphQL mutation
+   `sudo.elevate`.
 3. The module looks for a rule that lets this user act as the target account with this type of proof.
 4. The module checks the proof. The proof is always about the real user, never about the target
    account.
@@ -66,7 +85,7 @@ An elevation also ends in each of these cases:
 
 - The user calls the GraphQL mutation `sudo.drop`.
 - The user signs out, or the HTTP session ends.
-- An operator changes the configuration of the module.
+- An operator changes the configuration of the module, from the file or from the settings page.
 - An operator runs the Karaf command `sudo:revoke-all`.
 - The module restarts.
 - The real user does not match the rule any more, for example after a removal from a group.
@@ -105,8 +124,9 @@ user therefore gets the GraphQL API of the target account during an elevation.
 
 ## Configuration
 
-The configuration file is `karaf/etc/org.jahia.community.sudo.cfg`. Jahia applies a change of this
-file at once, with no restart, and the change ends every elevation.
+The configuration file is `karaf/etc/org.jahia.community.sudo.cfg`. It stays the source of truth.
+Jahia applies a change of this file at once, with no restart, and the change ends every elevation.
+An administrator can also edit the settings on [a page of the server administration](#settings-page).
 
 | Key | Default | Meaning |
 | -- | -- | -- |
@@ -124,10 +144,23 @@ file at once, with no restart, and the change ends every elevation.
 | `rootLogin.clientIpHeader` | none | The name of the header in which a reverse proxy writes the address of the client. |
 | `rootLogin.clientIpPosition` | `last` | The place of the address in this header: `first`, `last`, or a number counted from the end. |
 | `rootLogin.trustContainerAddress` | `false` | The value `true` accepts the address that Tomcat gives for a request that its `RemoteIpValve` marked. |
+| `notification.configChange` | `true` | The value `true` sends a mail to the administrator when the configuration changes. See [Notification of a change](#notification-of-a-change). |
 
 A value that the module cannot use never gives more access. A number that is out of range becomes
 its default, and a rule that is not valid is left out. The module writes one warning in the log for
 each such value, and the Karaf command `sudo:status` shows the same warnings.
+
+A value that holds `${` is a placeholder for Felix FileInstall, which resolves it when it reads the
+file. An unknown variable then becomes an empty value, and an empty target means root. The module
+therefore never uses such a value:
+
+- A key with a value that holds `${` is not used, and the module writes a warning.
+- An entry of a list that holds `${` is ignored.
+- A rule with a target that holds `${` is skipped.
+- The settings page refuses a value that holds `${`.
+
+A key that the file writes with a placeholder that resolves to a value is used. A save of the
+settings page keeps such a key as it is, and the page cannot change it. Change it in the file.
 
 The module counts each proof that it checks. After `elevation.maxAttempts` attempts, the module
 refuses each elevation of this user until the window ends. A valid proof clears the count. The
@@ -205,10 +238,164 @@ The two conditions delay the misuse of an HTTP session. An authenticator that an
 enrolled earlier still passes them, so the `totp` proof is weaker than the `password` proof. Use
 the `totp` proof for users who have no password in Jahia.
 
+## User interface
+
+The module adds an entry to the navigation bar of Jahia. The entry is in the profile group, after
+the profile entry. Its texts are in English and in French.
+
+The entry shows to a user in one of these two cases:
+
+- A rule names the user, with at least one proof that the server can check now.
+- The session of the user is elevated.
+
+In each other case, the entry shows nothing. It also shows nothing while the state is unknown, or
+when the server does not answer. A failure of the entry stays inside the entry, so the rest of the
+navigation bar keeps working.
+
+To start an elevation, the user opens the entry. The dialog lists the data of the GraphQL field
+`sudo.targets`:
+
+- The user chooses the account to act as, if the rules name more than one.
+- The user chooses the type of proof, if the rules accept more than one.
+- The user gives the proof and starts the elevation. The dialog says that the page reloads at the
+  start. A wrong proof keeps the dialog open, shows the reason and empties the field.
+- The dialog never offers a proof that the server cannot check, for example `totp` without the MFA
+  modules.
+
+During an elevation, the entry shows the target account and the minutes that are left. The count
+changes once a minute. The dialog of the entry shows the real user, the target account and the time
+left. A button ends the elevation. In the last minute, a notice tells the user that the page reloads
+soon, and that the user must save their work.
+
+The page reloads when an elevation starts, when it ends, and when its time is over. The reload
+builds the whole interface again for the account that the session now acts as. During an elevation,
+the header of the page can still show the real user, because Jahia builds it from the HTTP session.
+
+The texts are in `src/main/resources/javascript/locales`, one file for each language. Each plural
+text has the keys `key_one` and `key_other` of i18next v4, and the key `key_plural` of i18next v3.
+
+The interface was checked with automated tests and with measurements. A person has not checked it
+with a screen reader.
+
+## Settings page
+
+An administrator edits the settings on a page of the server administration. The menu path is
+Administration > Server > Users and Roles > Sudo. The address is
+`/jahia/administration/jahia-sudo-settings`. The user needs the permission
+[`adminSudo`](#permission-adminsudo).
+
+The page edits every key of the configuration: the general settings, the rules, the direct login of
+root and the mail about a change. The page shows the settings as the configuration holds them, and
+the warnings of the module. The buttons "Save the settings" and "Undo my changes" are in the header
+of the page. The Enter key in a field saves too. The fields are frozen while a save runs.
+
+A save works in this order:
+
+1. The module checks the permission `adminSudo`.
+2. The module compares the revision that the page read with the revision of the configuration now. If
+   they differ, the save ends with the status `CONFLICT`, and nothing is written. The page then
+   offers to load the settings again.
+3. The module checks the values with the code that reads the file. The page therefore refuses each
+   value that the module would ignore or replace. A value may hold 2000 characters at most.
+4. The module asks for a confirmation of a risky change. The page shows a dialog for each one:
+   - `rootLogin = deny`, when the configuration does not deny root yet.
+   - No rule, when the configuration holds a rule now.
+5. The module writes the configuration. It writes no key whose value is its default, unless the file
+   already holds the key. A rule that the page removed loses its keys. A key that the module does not
+   know stays.
+6. The module waits at most 5 seconds until it has read the new configuration, then it answers.
+
+A save ends every elevation, also the elevation of the user who saves. The page says so. If the
+account of the user cannot open the page without the elevation, the user must elevate again.
+
+The file `karaf/etc/org.jahia.community.sudo.cfg` stays the source of truth. A save goes through the
+ConfigurationAdmin of OSGi, and Felix FileInstall writes the file. The file keeps its first line and
+its comments. The page reads the configuration again each time it loads.
+
+If no file of `karaf/etc` holds the configuration, Karaf alone keeps a change from the page. Karaf
+can lose this change when the module is installed again. The page and the command `sudo:status` show
+a warning in this case.
+
+The page asks for a confirmation before the user leaves it with unsaved changes.
+
+## Permission adminSudo
+
+The permission `adminSudo` opens the settings page and the GraphQL fields `sudo.settings` and
+`sudo.saveSettings`. The file `src/main/import/permissions.xml` declares it at the top level, and
+the module attaches it to no role. Whoever saves the settings can add a rule for themselves, so
+this permission is as strong as root.
+
+These users have the permission:
+
+- The root account.
+- The members of the server group `administrators`. Jahia grants them every permission, so they are
+  already equal to root.
+- A user whose role holds the permission. An operator adds it to a role.
+
+A user with only the role `server-administrator` does not have the permission. A request that an
+elevation runs as root has it too.
+
+To open the page in the interface, a user also needs the permission `administrationAccess`. Jahia
+opens its administration only to the members of the group `privileged`. The server checks the
+permission `adminSudo` again at each read and each save.
+
+Anyone who can edit the roles, or the group `administrators`, can get this permission. Treat these
+rights as root.
+
+Jahia imports `permissions.xml` once for each version of a module. Change the version of the module
+when this file changes.
+
+## Notification of a change
+
+The key `notification.configChange` is `true` by default. When a change of the configuration is
+effective, the module sends one plain-text mail. It uses the mail service of Jahia:
+
+- The recipient is the administrator address of the mail settings of Jahia, and the sender is the
+  sender address of the same settings. From Jahia 8.2.4, the mail-service module applies its own
+  addresses.
+- The mail service of Jahia must be switched on.
+
+The module sends a mail in each of these cases:
+
+- A user saves a change on the settings page.
+- Someone changes the file. The module cannot know who, so the mail says that the author is unknown.
+- The module starts, and the configuration differs from the last settings that the module saw. The
+  change happened while the module was not running.
+
+The module keeps the last settings that it saw in `karaf/data/jahia-sudo/last-settings.properties`.
+The first start after the installation sends no mail.
+
+A change that does not alter a key that the module reads sends no mail.
+
+The mail has a fixed subject: `Jahia: the configuration of the Sudo module changed`. The body holds
+these facts:
+
+- The name of the server, and the node of the cluster when a cluster is on.
+- The time in UTC, and the origin: the settings page with the name of the user, or the file.
+- Each changed key, with its old value and its new value.
+- For a list, the entries that the change added and the entries that it removed, 50 at most for each.
+- A mark `[cut: N more characters]` on a value that is longer than 2000 characters, and a mark
+  `[and N more entries]` on a list that is longer than 50 entries.
+- A statement that the change ended every elevation.
+
+Changes that come close together share one mail. The module waits 3 seconds after the first change.
+When a change turns the notifications off, the module still sends one last mail, and the mail says
+so. After that, the module sends no mail.
+
+A failure never blocks a save. If the mail service is off, or a mail cannot leave, the module writes
+a warning in the audit log. The command `sudo:status` and the settings page show the state of the
+mail. The next change tries again.
+
+The mail is a notification, not a control. It does not stop a change. A person with access to the
+server can also switch off the mail service of Jahia, so a missing mail proves nothing.
+
+In a cluster, each node may send its own mail, and may record the change as coming from the file.
+This behaviour is not verified on a cluster.
+
 ## GraphQL API
 
-The API is under the field `sudo` of the query type and of the mutation type. The module has no user
-interface.
+The API is under the field `sudo` of the query type and of the mutation type. The navigation entry
+and the settings page use this API.
 
 Jahia gives its GraphQL API to privileged users only, unless a module opens a field. The module
 opens the field `sudo` for a request that comes from a page of the same Jahia server. Jahia reads
@@ -217,8 +404,8 @@ headers. A script must send the header `Origin` with the URL of the Jahia server
 `Permission denied`.
 
 The file `org.jahia.bundles.api.authorization-jahia-sudo.yml` holds this rule, under the name
-`jahia-sudo`. It only lets the request reach the module. The module then applies its own checks to
-each request. Jahia installs the file again at each start of the module, so a change in the copy of
+`jahia-sudo`. It only lets the request reach the module, for the elevation types and for the settings types.
+The module then applies its own checks to each request. Jahia installs the file again at each start of the module, so a change in the copy of
 the server is lost.
 
 Read the elevation of the current session:
@@ -275,14 +462,141 @@ The module looks for a rule before it checks a proof. A user that no rule names 
 `NOT_ALLOWED`, and the module never checks a proof for such a user. Such a user also does not learn
 which types of proof the server can check.
 
+### Targets
+
+List the accounts that the signed-in user may act as:
+
+```graphql
+query {
+  sudo {
+    targets { name durationSeconds proofs { type available } }
+  }
+}
+```
+
+Each target has a name and a duration in seconds. It also has the types of proof that the rules
+accept for it. The field `available` is `true` when the server can check that
+type now. The answer lists the targets in the order of the rules. It leaves out a target that
+`sudo.elevate` refuses whatever the proof: a missing account, a locked account, or the user itself.
+
+The answer is about the user of the HTTP session, so it stays the same during an elevation. The
+list is empty in each of these cases:
+
+- No rule names the user.
+- The user is root.
+- The request did not sign in through an HTTP session, or it is anonymous.
+- The module is switched off.
+- The account of the user is locked or deleted.
+
+The field `sudo.targets` checks no proof, counts no attempt and writes no audit line.
+
+### Settings
+
+The query `sudo.settings` and the mutation `sudo.saveSettings` need the permission
+[`adminSudo`](#permission-adminsudo). Without it, each answers the error `Access denied`. The error
+is the same in each case, and it holds no setting, no rule and no warning.
+
+```graphql
+query {
+  sudo {
+    settings {
+      revision fileBacked notificationStatus canSendNotifications
+      enabled durationSeconds maxAttempts attemptWindowSeconds factorMinAgeSeconds
+      rules { id users groups target proofs }
+      rootLogin allowedIps clientIpHeader clientIpPosition trustContainerAddress
+      notifyOnConfigChange
+      warnings { field code message }
+    }
+  }
+}
+```
+
+The fields of `settings` are the keys of the [configuration](#configuration). The field `rules`
+also lists a rule that the module skips. The field `fileBacked` is `false` when no file of
+`karaf/etc` holds the configuration. The field `notificationStatus` is `READY`,
+`MAIL_NOT_CONFIGURED` or `LAST_SEND_FAILED`.
+
+The mutation `sudo.saveSettings` takes the whole form: every field of `settings`, except the three
+read-only fields `revision`, `warnings` and `fileBacked`. It takes the revision that the caller read
+too. A rule that is not in the list is removed.
+
+```graphql
+mutation Save($settings: SudoSettingsForm!, $revision: String!) {
+  sudo {
+    saveSettings(settings: $settings, revision: $revision, confirmRootLoginDeny: false, confirmNoRule: false) {
+      success status revision applied
+      fieldErrors { field code message }
+      confirmations
+      warnings { field code message }
+    }
+  }
+}
+```
+
+The field `status` holds one of these values:
+
+| Status | Meaning |
+| -- | -- |
+| `SAVED` | The configuration holds the new values. |
+| `UNCHANGED` | The form holds the values of the configuration. The module wrote nothing. |
+| `INVALID` | A value would be ignored or replaced by the module. The module wrote nothing. See `fieldErrors`. |
+| `CONFIRMATION_REQUIRED` | A risky change needs a confirmation. The module wrote nothing. See `confirmations`. |
+| `CONFLICT` | The configuration changed after the caller read it. The module wrote nothing. |
+| `FAILED` | The module could not write the configuration. |
+
+The field `success` is `true` for `SAVED` and `UNCHANGED`. The field `applied` is `true` when the
+module read the new configuration before the answer. The field `confirmations` holds `ROOT_LOGIN_DENY`
+or `NO_RULE`. The arguments `confirmRootLoginDeny` and `confirmNoRule` confirm them.
+
+The field `warnings` of a save holds what the module tells about a value that it keeps. The code
+`DENY_IGNORED` is one of them: the module keeps `rootLogin = deny`, and ignores it while no rule has
+root as its target.
+
+Each entry of `fieldErrors` names a field and a code. For a rule, the field is
+`rules.<index>.<attribute>`. These codes exist:
+
+| Code | Meaning |
+| -- | -- |
+| `INVALID_BOOLEAN` | The value must be `true` or `false`. |
+| `OUT_OF_RANGE` | The number is not a number, or it is outside its range. |
+| `INVALID_RULE_KEY` | The key of a rule is not `users`, `groups`, `target` or `proofs`. |
+| `INVALID_RULE_ID` | The identifier of a rule holds characters that are not allowed, or it is too long. |
+| `DUPLICATE_RULE_ID` | Two rules have the same identifier. |
+| `INVALID_USER` | A user of a rule holds characters that are not allowed. |
+| `INVALID_GROUP` | A group of a rule is not written `name` or `name:siteKey`. |
+| `EVERYONE_GROUP` | A group of a rule holds every user, so the module ignores it. |
+| `NO_PRINCIPAL` | A rule names no valid user and no valid group. |
+| `INVALID_TARGET` | The target of a rule is not a user name. |
+| `INVALID_PROOF` | A proof of a rule holds characters that are not allowed. |
+| `NO_PROOF` | A rule accepts no valid proof. |
+| `INVALID_MODE` | The mode of the root login is neither `allow` nor `deny`. |
+| `INVALID_HEADER` | The name of the header of the address is not the name of a header. |
+| `UNREADABLE_HEADER` | The module cannot read this header (`Forwarded`). |
+| `POSITION_IGNORED` | A place is given while no header is named. |
+| `INVALID_POSITION` | The place is not `first`, `last` or a number in range. |
+| `TRUST_IGNORED` | A named header makes `rootLogin.trustContainerAddress` useless. |
+| `HEADER_READ_BY_CONTAINER` | The named header is the one that Tomcat reads and rewrites. |
+| `INVALID_ADDRESS` | An allowed address is not an address nor a CIDR block. |
+| `ADDRESS_TOO_WIDE` | An allowed block matches every address of its family. |
+| `PLACEHOLDER` | The value holds `${`. |
+| `FILE_PLACEHOLDER` | The file writes this key with a placeholder, and the form changes it. |
+| `VALUE_TOO_LONG` | The value holds more than 2000 characters. |
+
+The page checks a number in the browser too. It then shows the code `NOT_A_NUMBER`, which the
+server never sends.
+
 ## Karaf commands
 
 | Command | Effect |
 | -- | -- |
-| `sudo:status` | The command shows the settings, the rules and the configuration warnings of the node. |
+| `sudo:status` | The command shows the settings, the rules, the state of the mail and the configuration warnings of the node. |
 | `sudo:revoke-all` | The command ends every elevation that the node granted. |
 
 Both commands need the role `admin` of the Karaf console.
+
+The command `sudo:status` shows the state of the mail about a change on the line
+`Mail about a change of the configuration`. The line says `on` or `off`. It adds a warning in two cases. The mail service of Jahia is not set up, or the last
+mail could not be sent. If no file of `karaf/etc` holds the configuration, the command also shows a warning.
 
 ## Audit log
 
@@ -301,6 +615,12 @@ logger to a file of its own in `log4j2.xml` to keep the events apart from the se
 | `ROOT_LOGIN_REFUSED` | WARN | The module refuses root, because the direct login of root is denied. The event shows the address that the module compared, and the address that Tomcat gives. |
 | `WEBSOCKET_NOT_ELEVATED` | INFO | An elevated session opens a WebSocket. The event names the real user, the target account, the method, the URI and the address. |
 | `SESSION_INVALIDATED` | ERROR | The module ends an HTTP session that holds the target account of its own elevation. |
+| `SETTINGS_CHANGED` | INFO | The configuration changed. The event gives `via`, `user` and the names of the changed keys. |
+| `SETTINGS_SAVE_REFUSED` | WARN, or INFO for `CONFIRMATION_REQUIRED` | The settings API refuses a save. The event gives `reason`, `user` and `ip`. |
+| `SETTINGS_READ_REFUSED` | WARN | The settings API refuses a read, because the user has no permission `adminSudo`. |
+| `NOTIFICATION_SENT` | INFO | The module sent the mail about a change. The event names the changed keys. |
+| `NOTIFICATION_NOT_SENT` | WARN | The module did not send the mail about a change. The event gives the `reason` and the keys. |
+| `SETTINGS_SNAPSHOT_FAILED` | WARN | The module could not read or write the file of the last settings. The event gives the `operation` and the class of the error. |
 
 The event `ROOT_LOGIN_REFUSED` has a field `via`. It shows which check refused root:
 
@@ -312,6 +632,35 @@ The event `ROOT_LOGIN_REFUSED` has a field `via`. It shows which check refused r
 | `valve` | The valve refused root that another valve signed in. |
 | `filter` | The servlet filter refused a request that the core resolved as root, before any elevation. |
 | `request` | The servlet filter ended an HTTP session that held root at the end of a request. |
+
+The event `SETTINGS_CHANGED` has a field `via`:
+
+| Value | Meaning |
+| -- | -- |
+| `page` | A user saved the change on the settings page. The event names this user. |
+| `file` | The change did not come from the settings page. It is most often an edit of the file, and its author is unknown. |
+| `offline` | The module found the change when it started. The change happened while the module was not running. |
+
+The event `SETTINGS_SAVE_REFUSED` has one of these values in `reason`:
+
+| Value | Meaning |
+| -- | -- |
+| `FORBIDDEN` | The user has no permission `adminSudo`. |
+| `CONFLICT` | The configuration changed after the page read it. |
+| `INVALID` | A value would be ignored or replaced. The event names the fields, never their values. |
+| `CONFIRMATION_REQUIRED` | A risky change was not confirmed. The event names the confirmations. |
+| `FAILED` | The module could not write the configuration. |
+
+The event `NOTIFICATION_NOT_SENT` has one of these values in `reason`:
+
+| Value | Meaning |
+| -- | -- |
+| `MAIL_NOT_CONFIGURED` | The mail service of Jahia is off. |
+| `SEND_FAILED` | The mail did not leave. |
+| `STOPPED` | The module stopped while a mail waited. |
+
+The audit log names the changed keys, never their values. The mail holds the values. A list of names
+that does not fit in one value ends with `(+N more)`, so the log never cuts a list without saying so.
 
 During an elevated request, each line of the server log can also show the real user. The module
 sets the logging context key `sudo` to a value such as `alice as root`. Add `%X{sudo}` to the
@@ -449,11 +798,42 @@ warning. If Tomcat does not answer, the rules apply to `X-Forwarded-For`.
 
 The Karaf command `sudo:status` shows where the module reads the address.
 
+## Build
+
+`mvn clean install` builds the Java code and the front end:
+
+- Maven must run on Java 17 or later, because the `frontend-maven-plugin` needs it. The bytecode of
+  the module stays at Java 11.
+- The build downloads Node and Yarn, and the Yarn packages. It needs network access.
+- The plugin runs `yarn install --frozen-lockfile`, `yarn lint`, `yarn test` and
+  `yarn build:production`. Webpack builds the front end with Module Federation, and writes it to
+  `src/main/resources/javascript/apps`. Git ignores this folder.
+- `-DskipTests` skips the Java tests and the front-end tests.
+- Vitest writes its coverage report to `target/coverage/lcov.info`, and JaCoCo writes
+  `target/site/jacoco/jacoco.xml`. The properties `sonar.*` of `pom.xml` give both reports and the
+  source folders to SonarQube.
+
+The front end is in `src/javascript`:
+
+| Folder | Content |
+| -- | -- |
+| `SudoNav` | The entry of the navigation bar and its dialogs. |
+| `SudoSettings` | The settings page. |
+| `testing` | Mocks and data for the front-end tests. |
+
+The file `src/javascript/JahiaSudo.register.jsx` registers the entry as `nav-root-profile:2`, and
+the page as `administration-server-usersAndRoles:80`. The tests find the elements through the
+attribute `data-sel-role`. Each name starts with `jahia-sudo`, for example `jahia-sudo-nav-item`
+and `jahia-sudo-settings-save`.
+
 ## Tests
 
-The module has two sets of tests.
+The module has three sets of tests.
 
-The unit tests run with the build of the module: `mvn clean install`.
+The unit tests of Java and the unit tests of the front end run with the build of the module:
+`mvn clean install`. After a first build, the command `yarn test` runs the tests of the front end
+alone. The build installs Node and Yarn in the folder `node/`, so put `node` and
+`node/yarn/dist/bin` in your `PATH` to call `yarn` yourself.
 
 The end-to-end tests are in the folder `tests/`. They start a Jahia server in Docker, install the
 module and call it as a browser does. They need Docker, a Jahia licence and the jar of the module
@@ -480,9 +860,14 @@ is 0 only if every spec passed.
 | `04-locked-out.cy.ts` | Root cannot sign in from any address, and a user gets the access back through an elevation. The module does not trust an address that Tomcat read in `X-Forwarded-For`. The module asks Tomcat which header its valve reads. |
 | `05-system-tools.cy.ts` | The system tools follow the elevation on every request: during an elevation, after a drop, and for a session of root that is refused. |
 | `06-websocket.cy.ts` | The GraphQL WebSocket that opens during an elevation holds the real user, not the target account. |
+| `07-navigation-entry.cy.ts` | The entry of the navigation bar shows only to a user that a rule names. The user starts an elevation, sees it and ends it. A wrong proof keeps the dialog open. |
+| `08-settings-page.cy.ts` | The settings page shows the settings in use. A save writes the file of `karaf/etc`, applies the change, sends the mail and writes the audit line. The page adds and removes a rule. |
+| `09-settings-permission.cy.ts` | The permission `adminSudo` opens the page and the API. A server administrator without it, a visitor and a user with no role get a refusal, and the module audits it. A member of the group `administrators` has access. |
+| `10-settings-validation.cy.ts` | The page and the API refuse an invalid value or a placeholder, with the name of the field. The page asks to confirm `deny`. |
+| `11-settings-conflict.cy.ts` | A save with an old revision is refused, from the page and from the API. |
+| `12-settings-mail.cy.ts` | The mail names a change of the file with no author. It names the entries that a list gained or lost. The last mail comes when the notifications are turned off. |
 
-The suite has six specs and 42 tests. Each spec acts as a user who is not a privileged user, and as
-a visitor, not only as root.
+Each spec acts as a user who is not a privileged user, and as a visitor, not only as root.
 
 The spec `06-websocket.cy.ts` uses the Groovy fixture
 `tests/cypress/fixtures/groovy/webSocketUsers.groovy`. The script reads on the server which user
@@ -502,8 +887,32 @@ command `base64 --wrap=0 license.xml` gives this value. If the variable is empty
 the file `/tmp/license.xml`.
 
 Jahia answers on `http://localhost:8080`, on this machine only, and the variable `JAHIA_PORT`
-changes the port. The stack uses the password `root1234` for root, so do not use the stack for
+changes the port. The stack also starts Mailpit, a mail server that receives each mail of
+Jahia. The mail settings of Jahia point to it, and nothing leaves the stack. The stack uses the password `root1234` for root, so do not use the stack for
 another purpose than the tests.
+
+These variables of `tests/set-env.sh` control Mailpit:
+
+| Variable | Default | Meaning |
+| -- | -- | -- |
+| `MAILPIT_IMAGE` | `axllent/mailpit:v1.27` | The Docker image of Mailpit. |
+| `MAILPIT_UI_PORT` | `18025` | The port of this machine for the web interface and the API of Mailpit. |
+| `MAILPIT_SMTP_PORT` | `11025` | The port of this machine for the SMTP port of Mailpit. |
+| `CYPRESS_MAILPIT_URL` | `http://localhost:18025` | Where the specs read the mails when Cypress runs on this machine. In Docker, the Compose file sets it to the Mailpit container. |
+
+To run a second stack beside the first, give it its own Compose project and its own ports. Without
+its own project, `ci.startup.sh` replaces the containers of the first stack:
+
+```bash
+cd tests
+export COMPOSE_PROJECT_NAME=jahia-sudo-second JAHIA_PORT=8081 MAILPIT_UI_PORT=18026 MAILPIT_SMTP_PORT=11026
+bash ci.startup.sh
+```
+
+Use the same variables for `ci.postrun.sh` and for the command `docker compose down --volumes`.
+
+The image of the tests copies only the files that its `Dockerfile` names. When a new file in `tests/`
+must reach the image, add it to the `COPY` lines of the `Dockerfile`.
 
 The test stack differs from a real server in one point. The file
 `tests/assets/org.jahia.bundles.api.authorization-sudo-e2e.yml` lets each request read the name of
@@ -517,8 +926,10 @@ race that causes this. Run the stack again on a fresh stack: the suite then pass
 The end-to-end tests do not cover these cases:
 
 - the `totp` proof,
-- a cluster,
-- a reverse proxy in front of Jahia. The specs write the header of the proxy themselves.
+- a cluster, also for the mail about a change,
+- a reverse proxy in front of Jahia. The specs write the header of the proxy themselves,
+- Jahia 8.2.3.1 to 8.2.3.7,
+- a screen reader.
 
 ## Limits
 
@@ -528,7 +939,32 @@ The end-to-end tests do not cover these cases:
   node as soon as the node gets the change.
 - The provisioning API and the JCR commands API refuse a request that signed in through an HTTP
   session. An elevation does not apply to these two APIs.
-- The module has no user interface.
+- The entry of the navigation bar reloads the page at the start, at the end and at the expiry of an
+  elevation. A user loses what they did not save. During an elevation, the header of the page can
+  still show the real user, because Jahia builds it from the HTTP session.
+- The reload at the expiry comes from a timer in the browser. If the timer does not run, the page
+  stays as it was until the user reloads it, and it can then still look elevated. The server ends
+  the elevation on time in any case, because it checks the time at each request.
+- A save of the settings ends every elevation, also the elevation of the user who saves. If the
+  elevation gave the user the access to the page, the user must elevate again.
+- The settings page edits the file through the ConfigurationAdmin of OSGi. If no file of `karaf/etc`
+  holds the configuration, Karaf alone keeps the change, and it can lose the change when the module
+  is installed again.
+- The page cannot change a key that the file writes with a placeholder `${...}`. Change it in the
+  file.
+- The mail about a change is a notification, not a control. A failed mail never blocks a change. A
+  person who can edit the file, or who can switch off the mail service of Jahia, can avoid the mail.
+- The module sends its mail through the mail service of Jahia. If this service is off, the module
+  sends no mail, and it writes a warning in the audit log.
+- The module notices a change that it did not see, such as an edit made while the module was off, at
+  its next start only. It needs its file of the last settings in `karaf/data/jahia-sudo` for this.
+  If Karaf names no data folder, the module cannot tell about such a change.
+- In a cluster, each node can send its own mail and record the same change as a change of the file.
+  This is not verified on a cluster.
+- The permission `adminSudo` is as strong as root. Anyone who can edit the roles or the group
+  `administrators` can get it.
+- The accessibility of the interface was checked with automated tests and with measurements. It was
+  not checked with a screen reader.
 - During an elevation, a script that runs in a page of the Jahia server acts as the target account.
   A session of root has the same risk. Such a script can also read the state of an elevation and
   end the elevation. Keep an elevation short, and call `sudo.drop` when the work is done.
@@ -590,3 +1026,13 @@ The end-to-end tests do not cover these cases:
   separators from each value that it writes in the audit log.
 - A proof must show more than the HTTP session shows. The module refuses an authenticator that the
   user enrolled during the current HTTP session, or too recently.
+- The settings API checks the permission `adminSudo` before it reads the configuration. A refusal
+  reveals nothing: the answer is `Access denied`, with no setting, no rule and no warning.
+- A value that the module cannot use never gives more access. This includes a value with a
+  placeholder `${`: the module refuses it, and it never reads it as an empty target, which means root.
+- The settings page and the file use the same validation. The page refuses what the module would
+  ignore or replace.
+- A save needs the revision that the page read, so it never overwrites a change that the page did not
+  show. A risky change needs a confirmation.
+- The audit log and the mail never cut a value or a list without saying so. The audit log names the
+  keys that changed, and never holds a value or a proof.
