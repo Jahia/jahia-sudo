@@ -20,11 +20,14 @@ JAVA_HOME=/path/to/jdk-11 mvn clean install
 
 ## Status
 
-The version is `1.0.0-SNAPSHOT`. The module has unit tests only, and nobody ran it on a Jahia server
-yet. Do not install it on a production server before these steps are done:
+The version is `1.0.0-SNAPSHOT`. The module has unit tests, and end-to-end tests that run on one
+Jahia 8.2.3.0 server in Docker. See [Tests](#tests). Do not install it on a production server
+before these steps are done:
 
-- a test on a Jahia 8.2 server, on one node and in a cluster,
+- a test in a cluster,
+- a test behind a reverse proxy,
 - for the `totp` proof, a release of the MFA modules that provides the service `MfaStepUpVerifier`,
+- a test of the `totp` proof on a Jahia server,
 - a SonarQube analysis with a Quality Gate that passes,
 - a security audit,
 - the signature of the module,
@@ -71,6 +74,10 @@ session, and the HTTP session always holds the real user. A servlet filter chang
 each request after the session filter of the Jahia core. The same servlet filter restores the real
 user at the end of the request.
 
+Jahia chooses the API access of a request before this servlet filter, for the real user. The
+servlet filter makes Jahia choose it again for the target account. A user who is not a privileged
+user therefore gets the GraphQL API of the target account during an elevation.
+
 ## Configuration
 
 The configuration file is `karaf/etc/org.jahia.community.sudo.cfg`. Jahia applies a change of this
@@ -91,7 +98,7 @@ file at once, with no restart, and the change ends every elevation.
 | `rootLogin.allowedIps` | none | Root may still sign in directly from these addresses when `rootLogin` is `deny`. |
 | `rootLogin.clientIpHeader` | none | The name of the header in which a reverse proxy writes the address of the client. |
 | `rootLogin.clientIpPosition` | `last` | The place of the address in this header: `first`, `last`, or a number counted from the end. |
-| `rootLogin.trustContainerAddress` | `false` | The value `true` accepts an address that Tomcat read from a forwarding header. |
+| `rootLogin.trustContainerAddress` | `false` | The value `true` accepts the address that Tomcat gives for a request that its `RemoteIpValve` marked. |
 
 A value that the module cannot use never gives more access. A number that is out of range becomes
 its default, and a rule that is not valid is left out. The module writes one warning in the log for
@@ -178,6 +185,15 @@ the `totp` proof for users who have no password in Jahia.
 The API is under the field `sudo` of the query type and of the mutation type. The module has no user
 interface.
 
+Jahia gives its GraphQL API to privileged users only, unless a module opens a field. The module
+opens the field `sudo` for a request that comes from a page of the same Jahia server. Jahia reads
+the origin of a request in the header `Origin`, or in the header `Referer`. A browser sends these
+headers. A script must send the header `Origin` with the URL of the Jahia server, or Jahia answers
+`Permission denied`.
+
+The file `org.jahia.bundles.api.authorization-jahia-sudo.yml` holds this rule. It only lets the
+request reach the module. The module then applies its own checks to each request.
+
 Read the elevation of the current session:
 
 ```graphql
@@ -255,7 +271,7 @@ logger to a file of its own in `log4j2.xml` to keep the events apart from the se
 | `ENDED` | INFO | An elevation ends before the user asks for it. The event gives the reason. |
 | `DROPPED` | INFO | The user ends the elevation. |
 | `REVOKED_ALL` | WARN | An operator runs `sudo:revoke-all`. |
-| `ROOT_LOGIN_REFUSED` | WARN | The module refuses root, because the direct login of root is denied. |
+| `ROOT_LOGIN_REFUSED` | WARN | The module refuses root, because the direct login of root is denied. The event shows the address that the module compared, and the address that Tomcat gives. |
 | `SESSION_INVALIDATED` | ERROR | The module ends an HTTP session that holds the target account of its own elevation. |
 
 During an elevated request, each line of the server log can also show the real user. The module
@@ -309,8 +325,7 @@ example `127.0.0.1, ::1, 10.20.0.0/16`. The module never resolves a host name.
 
 By default, the module compares the address of the network peer with the allowed addresses. Behind
 a reverse proxy, the network peer is the proxy. The proxy writes the address of the client in a
-header of the request. `rootLogin.clientIpHeader` names this header, for example `X-Real-IP` or
-`X-Forwarded-For`.
+header of the request. `rootLogin.clientIpHeader` names this header, for example `X-Real-IP`.
 
 A client can write any header in its own request, so only a part that your proxy wrote is safe.
 `rootLogin.clientIpPosition` gives the place of the address in the header:
@@ -325,24 +340,40 @@ The module reads each line of the header, in the order of the request, and it re
 an address. If the header has fewer addresses than the place needs, the module allows no address.
 The module does not read the `Forwarded` header of RFC 7239, which has another format.
 
-A request without the header did not come through the proxy, so the module uses the address of the
-network peer. A client that reaches Jahia directly can also write the header itself. Name a header
-only if clients reach Jahia through the proxy only.
+When `rootLogin.clientIpHeader` names a header, this header is the only source of the address:
+
+- A request without the header has no known address, and the module refuses root for this request.
+  The network peer of such a request can be the proxy itself.
+- Each machine that reaches the port of Jahia directly can write the header itself. Let only your
+  proxies and the machines that you trust reach this port.
+- A script that calls Jahia directly as root must send the header, for example
+  `X-Real-IP: 127.0.0.1`.
+
+If the module cannot read `rootLogin.clientIpHeader` or `rootLogin.clientIpPosition`, the module
+allows no address until an operator fixes the value. The module writes a warning in the log, and
+the Karaf command `sudo:status` shows this warning.
 
 ### Tomcat and the X-Forwarded-For header
 
-The Docker image of Jahia starts Tomcat with a `RemoteIpValve`. This valve reads `X-Forwarded-For`
-before a module runs. The valve replaces the address of the network peer with an address from the
-header. The valve then removes from the header the addresses that it used. By default, the valve
-trusts each private address as a proxy. A client on a private network can therefore make the valve
-accept a forged address.
+The Docker image of Jahia starts Tomcat with a `RemoteIpValve`. The valve acts before a module, on
+each request whose network peer has a private address or the loopback address. If such a request
+has an `X-Forwarded-For` header, the valve replaces the address of the network peer with an address
+from the header. The valve then removes from the header the addresses that it used. A machine with
+a private address can therefore make the valve accept a forged address.
 
-When the valve replaced the address, the module does the following:
+The valve marks each of these requests in the same way, with or without the header. The valve
+keeps no copy of the address of the network peer. The module therefore cannot know whether the
+address of a marked request is still the address of the network peer. For a marked request, the
+module does the following:
 
-- The module allows no address, unless the operator sets `rootLogin.trustContainerAddress`.
+- The module knows no address and allows none, unless `rootLogin.trustContainerAddress` is `true`.
 - The module does not read `X-Forwarded-For` itself, because the header then holds only what the
   valve did not trust.
 - The module still reads another header that `rootLogin.clientIpHeader` names.
+
+With the default settings on this image, an allowed address therefore works only for a network
+peer that has a public address. The module refuses root from a private address and from the server
+itself. The audit event then shows `address=-`.
 
 Two configurations work with the valve:
 
@@ -351,14 +382,77 @@ Two configurations work with the valve:
    HAProxy is `http-request set-header X-Real-IP %[src]`, and the line for nginx is
    `proxy_set_header X-Real-IP $remote_addr;`. This configuration is the safer one.
 2. Set `rootLogin.trustContainerAddress = true`. The module then accepts the address that the valve
-   chose. This value is safe in two cases. In the first case, the attribute `internalProxies` of
-   the valve holds the addresses of your proxies only. In the second case, the proxy replaces the
-   `X-Forwarded-For` header of the client.
+   gives.
+
+Set `rootLogin.trustContainerAddress = true` only in one of these two cases:
+
+- The attribute `internalProxies` of the valve holds the addresses of your proxies only.
+- Only your proxies can reach the port of Tomcat, and each proxy replaces the `X-Forwarded-For`
+  header that the client sent.
+
+In each other case, a machine with a private address can choose the address that the module sees.
+
+`rootLogin.trustContainerAddress` applies when no header is named, and when the named header is
+`X-Forwarded-For`. When `rootLogin.clientIpHeader` names another header, the module ignores
+`rootLogin.trustContainerAddress` and writes a warning.
 
 The module expects that the valve reads `X-Forwarded-For`. If the attribute `remoteIpHeader` of the
 valve names another header, do not name this other header in `rootLogin.clientIpHeader`.
 
 The Karaf command `sudo:status` shows where the module reads the address.
+
+## Tests
+
+The module has two sets of tests.
+
+The unit tests run with the build of the module: `mvn clean install`.
+
+The end-to-end tests are in the folder `tests/`. They start a Jahia server in Docker, install the
+module and call it as a browser does. They need Docker, a Jahia licence and the jar of the module
+in `target/`.
+
+```bash
+mvn clean install
+cd tests
+bash ci.build.sh      # builds the image of the Cypress container, with the jar inside
+bash ci.startup.sh    # starts a new Jahia, installs the module, runs the specs
+bash ci.postrun.sh    # copies the reports and the log of Jahia into tests/results
+source ./set-env.sh && docker compose down --volumes
+```
+
+Run `ci.build.sh` again after each change of the module or of a file in `tests/`. Each run of
+`ci.startup.sh` replaces the Jahia container of the run before. The exit status of `ci.startup.sh`
+is 0 only if every spec passed.
+
+| Spec | What the spec checks |
+|---|---|
+| `01-deployment.cy.ts` | The module starts on Jahia, reads its configuration and adds its GraphQL fields. Jahia opens these fields to a page of the same server only. |
+| `02-elevation.cy.ts` | A user elevates with a password, and the elevation ends. The rules, the targets and the limit of attempts apply. |
+| `03-root-login.cy.ts` | The module refuses the direct login of root by address. The module reads the address of a client from the header that the operator named. |
+| `04-locked-out.cy.ts` | Root cannot sign in from any address, and a user gets the access back through an elevation. The module does not trust an address that Tomcat read in `X-Forwarded-For`. |
+
+Each spec acts as a user who is not a privileged user, and as a visitor, not only as root.
+
+The file `tests/set-env.sh` holds the settings of the test stack and their default values. The
+Jahia image is `jahia/jahia-ee:8.2.3.0`. To change a value, export the variable before you run the
+scripts, or write it in a file `tests/.env`. Git ignores this file.
+
+`ci.startup.sh` reads the licence from the variable `JAHIA_LICENSE`, in base64. If the variable is
+empty, the script reads the file `/tmp/license.xml`.
+
+Jahia answers on `http://localhost:8080`, on this machine only. The stack uses the password
+`root1234` for root. Do not use the stack for another purpose than the tests.
+
+The test stack differs from a real server in one point. The file
+`tests/assets/org.jahia.bundles.api.authorization-sudo-e2e.yml` lets each request read the name of
+its user. A spec uses this name to check which user Jahia sees for a request. Never install this
+file on another server.
+
+The end-to-end tests do not cover these cases:
+
+- the `totp` proof,
+- a cluster,
+- a reverse proxy in front of Jahia. The specs write the header of the proxy themselves.
 
 ## Limits
 
