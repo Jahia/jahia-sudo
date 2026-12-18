@@ -24,6 +24,7 @@ import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import javax.servlet.http.HttpSession;
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
@@ -599,5 +600,108 @@ public class SudoFilterTest {
         filter.doFilter(request, response, chain);
 
         verify(chain).doFilter(request, response);
+    }
+
+    /** The request carries one header line "Upgrade" for each given value. */
+    private void theRequestHasUpgradeHeaders(String... lines) {
+        when(request.getHeaders("Upgrade")).thenReturn(Collections.enumeration(Arrays.asList(lines)));
+    }
+
+    private void assertTheRequestRanAsAlice() throws Exception {
+        verify(chain).doFilter(request, response);
+        verify(sessionFactory, never()).setCurrentUser(any());
+        verify(permissionService, never()).initScopes(any());
+        verify(request, never()).setAttribute(eq(SudoConstants.REQUEST_ATTR_TARGET_USER), any());
+    }
+
+    private void assertTheRequestRanAsRoot() throws Exception {
+        InOrder order = inOrder(sessionFactory, chain);
+        order.verify(sessionFactory).setCurrentUser(root);
+        order.verify(chain).doFilter(request, response);
+    }
+
+    @Test
+    public void neverElevatesAWebSocketHandshake() throws Exception {
+        elevateAliceToRoot();
+        theRequestHasUpgradeHeaders("websocket");
+
+        filter.doFilter(request, response, chain);
+
+        assertTheRequestRanAsAlice();
+    }
+
+    @Test
+    public void readsTheUpgradeHeaderWithoutCaseAsAListOfTokensAndOnEveryLine() throws Exception {
+        String[][] headers = {{"WebSocket"}, {"h2c , WEBSOCKET"}, {"h2c", "websocket"}};
+        for (String[] lines : headers) {
+            setUp();
+            elevateAliceToRoot();
+            theRequestHasUpgradeHeaders(lines);
+
+            filter.doFilter(request, response, chain);
+
+            assertTheRequestRanAsAlice();
+        }
+    }
+
+    @Test
+    public void stillElevatesARequestThatUpgradesToAnotherProtocol() throws Exception {
+        elevateAliceToRoot();
+        theRequestHasUpgradeHeaders("h2c");
+
+        filter.doFilter(request, response, chain);
+
+        assertTheRequestRanAsRoot();
+    }
+
+    @Test
+    public void stillElevatesARequestWhoseUpgradeValueOnlyContainsTheWord() throws Exception {
+        elevateAliceToRoot();
+        theRequestHasUpgradeHeaders("websockets, x-websocket");
+
+        filter.doFilter(request, response, chain);
+
+        assertTheRequestRanAsRoot();
+    }
+
+    @Test
+    public void stillElevatesARequestWhenTheHeadersCannotBeRead() throws Exception {
+        elevateAliceToRoot();
+        when(request.getHeaders("Upgrade")).thenReturn(null);
+
+        filter.doFilter(request, response, chain);
+
+        assertTheRequestRanAsRoot();
+    }
+
+    @Test
+    public void aWebSocketHandshakeWithoutElevationRunsAsItIs() throws Exception {
+        theRequestHasUpgradeHeaders("websocket");
+
+        filter.doFilter(request, response, chain);
+
+        assertTheRequestRanAsAlice();
+    }
+
+    @Test
+    public void theRootRulesStillApplyToAWebSocketHandshake() throws Exception {
+        configure("rootLogin", "deny");
+        rootReachedTheFilter();
+        theRequestHasUpgradeHeaders("websocket");
+
+        filter.doFilter(request, response, chain);
+
+        verifyNoInteractions(chain);
+        verify(response).setStatus(HttpServletResponse.SC_FORBIDDEN);
+    }
+
+    @Test
+    public void aFailureToReadTheElevationOfAWebSocketHandshakeLetsItRunAsTheRealUser() throws Exception {
+        theRequestHasUpgradeHeaders("websocket");
+        when(elevationService.resolve(any(), any())).thenThrow(new IllegalStateException("boom"));
+
+        filter.doFilter(request, response, chain);
+
+        assertTheRequestRanAsAlice();
     }
 }

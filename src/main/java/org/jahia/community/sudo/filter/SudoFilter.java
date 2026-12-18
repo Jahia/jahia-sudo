@@ -31,6 +31,7 @@ import javax.servlet.http.HttpSession;
 import java.io.IOException;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.Optional;
 import java.util.Set;
@@ -58,6 +59,11 @@ import java.util.Set;
  * cannot undo what the rest of that one request did as root: see the README. A request that the
  * core already resolved to root, because a valve in front of the module valve signed root in, is
  * refused before it runs.
+ * <p>
+ * A request that asks to upgrade to a WebSocket is never elevated. The GraphQL endpoint of Jahia
+ * copies the current user into the socket when it opens and keeps that user for the life of the
+ * socket, so no later request, and no end of the elevation, could change it. The handshake runs as
+ * the real user, so the socket never holds the target account.
  */
 @Component(service = AbstractServletFilter.class, immediate = true)
 public class SudoFilter extends AbstractServletFilter {
@@ -70,6 +76,9 @@ public class SudoFilter extends AbstractServletFilter {
     private static final String VIA_REQUEST = "request";
     /** Root reached this filter: a valve in front of the module valve signed it in. */
     private static final String VIA_FILTER = "filter";
+    private static final String UPGRADE_HEADER = "Upgrade";
+    private static final String WEBSOCKET_TOKEN = "websocket";
+    private static final String TOKEN_SEPARATOR = ",";
 
     private ElevationService elevationService;
     private JCRSessionFactory sessionFactory;
@@ -144,7 +153,33 @@ public class SudoFilter extends AbstractServletFilter {
             chain.doFilter(request, servletResponse);
             return;
         }
+        if (isWebSocketUpgrade(request)) {
+            auditWebSocketNotElevated(request, sessionUser, elevation.get().getTargetUser());
+            chain.doFilter(request, servletResponse);
+            return;
+        }
         runAs(request, servletResponse, chain, sessionUser, elevation.get().getTargetUser());
+    }
+
+    /**
+     * The same test as Tomcat uses to upgrade a request: a token "websocket" in a line of the header
+     * "Upgrade", without regard to case.
+     */
+    private static boolean isWebSocketUpgrade(HttpServletRequest request) {
+        Enumeration<String> lines = request.getHeaders(UPGRADE_HEADER);
+        while (lines != null && lines.hasMoreElements()) {
+            for (String token : lines.nextElement().split(TOKEN_SEPARATOR)) {
+                if (WEBSOCKET_TOKEN.equalsIgnoreCase(token.trim())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void auditWebSocketNotElevated(HttpServletRequest request, JahiaUser realUser, JahiaUser targetUser) {
+        SudoAudit.info("sudo: WEBSOCKET_NOT_ELEVATED user={} target={} method={} uri={} ip={}", realUser.getUsername(),
+                targetUser.getUsername(), request.getMethod(), request.getRequestURI(), request.getRemoteAddr());
     }
 
     /**
