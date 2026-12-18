@@ -213,7 +213,9 @@ public class ElevationService {
             session.setAttribute(SudoConstants.SESSION_ATTR_ELEVATION, elevation.encode());
         } catch (IllegalStateException e) {
             LOGGER.debug("The session ended while the elevation was granted", e);
-            return refuse(attempt, ElevationError.NOT_SESSION_AUTHENTICATED);
+            // The account was found: the entry names it, and not what the caller typed.
+            Attempt forTheAccount = new Attempt(attempt.request, user, target.user.getUsername(), attempt.proof);
+            return refuse(forTheAccount, ElevationError.NOT_SESSION_AUTHENTICATED);
         }
         limiter.reset(user.getLocalPath());
         SudoAudit.info("sudo: GRANTED user={} path={} target={} rule={} proof={} seconds={} ip={}",

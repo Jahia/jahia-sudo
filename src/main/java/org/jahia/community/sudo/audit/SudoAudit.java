@@ -8,6 +8,10 @@ import org.slf4j.LoggerFactory;
  * The audit trail of the module: one logger with a fixed name, so that an operator can send it to
  * a file of its own. Every value of an entry is cleaned before it is written, so a caller cannot
  * forget to do it.
+ *
+ * <p>The values are cleaned before the logger is asked anything, and the logger is asked once for
+ * each entry. A question about its level first would run the filters of the logging configuration
+ * twice, and some filters would then drop an entry of the audit trail.
  */
 public final class SudoAudit {
 
@@ -26,9 +30,8 @@ public final class SudoAudit {
      * @param values the values; each one is cleaned first
      */
     public static void info(String format, Object... values) {
-        if (LOG.isInfoEnabled()) {
-            LOG.info(format, cleaned(values));
-        }
+        Object[] cleaned = cleaned(values);
+        LOG.info(format, cleaned);
     }
 
     /**
@@ -38,9 +41,8 @@ public final class SudoAudit {
      * @param values the values; each one is cleaned first
      */
     public static void warn(String format, Object... values) {
-        if (LOG.isWarnEnabled()) {
-            LOG.warn(format, cleaned(values));
-        }
+        Object[] cleaned = cleaned(values);
+        LOG.warn(format, cleaned);
     }
 
     /**
@@ -50,9 +52,8 @@ public final class SudoAudit {
      * @param values the values; each one is cleaned first
      */
     public static void error(String format, Object... values) {
-        if (LOG.isErrorEnabled()) {
-            LOG.error(format, cleaned(values));
-        }
+        Object[] cleaned = cleaned(values);
+        LOG.error(format, cleaned);
     }
 
     /**

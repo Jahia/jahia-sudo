@@ -1,6 +1,7 @@
 package org.jahia.community.sudo.elevation;
 
 import org.jahia.community.sudo.SudoConstants;
+import org.jahia.community.sudo.audit.AuditTrail;
 import org.jahia.community.sudo.proof.ProofVerifier;
 import org.jahia.services.content.decorator.JCRUserNode;
 import org.jahia.services.usermanager.JahiaGroupManagerService;
@@ -12,6 +13,7 @@ import org.junit.Test;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpSession;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -370,6 +372,48 @@ public class ElevationServiceTest {
 
         assertEquals(ElevationError.NOT_SESSION_AUTHENTICATED, result.getError());
         assertTrue(sessionAttributes.isEmpty());
+    }
+
+    @Test
+    public void namesTheAccountThatWasFoundWhenTheSessionEndsWhileTheElevationIsGranted() {
+        // The caller names no target, so the target is root. The account of root has another name.
+        when(rootUser.getUsername()).thenReturn("superadmin");
+        when(request.changeSessionId()).thenThrow(new IllegalStateException("no session"));
+        AuditTrail trail = AuditTrail.open();
+        try {
+            service.elevate(request, "password", "s3cret", null);
+
+            assertEquals(List.of("WARN sudo: REFUSED reason=NOT_SESSION_AUTHENTICATED user=alice path=" + ALICE_PATH
+                    + " target=superadmin proof=password ip=192.0.2.10"), trail.lines());
+        } finally {
+            trail.close();
+        }
+    }
+
+    @Test
+    public void cleansTheNameOfTheTargetInTheEntryOfARefusal() {
+        AuditTrail trail = AuditTrail.open();
+        try {
+            service.elevate(request, "password", "s3cret", "nobody\r\nsudo: GRANTED");
+
+            assertEquals(List.of("WARN sudo: REFUSED reason=NOT_ALLOWED user=alice path=" + ALICE_PATH
+                    + " target=nobody__sudo: GRANTED proof=password ip=192.0.2.10"), trail.lines());
+        } finally {
+            trail.close();
+        }
+    }
+
+    @Test
+    public void writesAnEntryForAnElevationThatIsGranted() {
+        AuditTrail trail = AuditTrail.open();
+        try {
+            service.elevate(request, "password", "s3cret", null);
+
+            assertEquals(List.of("INFO sudo: GRANTED user=alice path=" + ALICE_PATH
+                    + " target=root rule=admins proof=password seconds=900 ip=192.0.2.10"), trail.lines());
+        } finally {
+            trail.close();
+        }
     }
 
     @Test

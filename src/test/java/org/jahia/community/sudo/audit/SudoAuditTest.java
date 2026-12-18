@@ -1,17 +1,10 @@
 package org.jahia.community.sudo.audit;
 
 import org.apache.logging.log4j.Level;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.core.LogEvent;
-import org.apache.logging.log4j.core.Logger;
-import org.apache.logging.log4j.core.appender.AbstractAppender;
-import org.apache.logging.log4j.core.config.Configurator;
-import org.apache.logging.log4j.core.config.Property;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -20,24 +13,16 @@ import static org.junit.Assert.assertTrue;
 
 public class SudoAuditTest {
 
-    private static final String AUDIT_LOGGER = "org.jahia.community.sudo.audit";
-
-    private Entries entries;
+    private AuditTrail trail;
 
     @Before
     public void readTheAuditTrail() {
-        entries = new Entries();
-        entries.start();
-        Configurator.setLevel(AUDIT_LOGGER, Level.INFO);
-        auditLogger().addAppender(entries);
+        trail = AuditTrail.open();
     }
 
     @After
     public void leaveTheAuditTrail() {
-        auditLogger().removeAppender(entries);
-        entries.stop();
-        // No level of its own: the logger takes the level of its parent again.
-        Configurator.setLevel(AUDIT_LOGGER, (Level) null);
+        trail.close();
     }
 
     @Test
@@ -73,7 +58,7 @@ public class SudoAuditTest {
         SudoAudit.error("sudo: SESSION_INVALIDATED user={}", "carol");
 
         assertEquals(List.of("INFO sudo: GRANTED user=alice", "WARN sudo: REFUSED user=bob",
-                "ERROR sudo: SESSION_INVALIDATED user=carol"), entries.lines);
+                "ERROR sudo: SESSION_INVALIDATED user=carol"), trail.lines());
     }
 
     @Test
@@ -82,7 +67,8 @@ public class SudoAuditTest {
         SudoAudit.warn("sudo: REFUSED user={}", "bob");
         SudoAudit.error("sudo: SESSION_INVALIDATED user={}", "carol");
 
-        assertEquals(List.of(AUDIT_LOGGER, AUDIT_LOGGER, AUDIT_LOGGER), entries.loggerNames);
+        assertEquals(List.of(AuditTrail.LOGGER_NAME, AuditTrail.LOGGER_NAME, AuditTrail.LOGGER_NAME),
+                trail.loggerNames());
     }
 
     @Test
@@ -93,52 +79,31 @@ public class SudoAuditTest {
 
         assertEquals(List.of("INFO sudo: REQUEST user=al__ice uri=/cms_/render",
                 "WARN sudo: REFUSED user=bo_b target=- ip=203.0.113.7",
-                "ERROR sudo: SESSION_INVALIDATED user=carol_"), entries.lines);
+                "ERROR sudo: SESSION_INVALIDATED user=carol_"), trail.lines());
     }
 
     @Test
     public void writesAValueThatIsNotATextAsItsText() {
         SudoAudit.info("sudo: GRANTED seconds={} unit={}", 900, TimeUnit.SECONDS);
 
-        assertEquals(List.of("INFO sudo: GRANTED seconds=900 unit=SECONDS"), entries.lines);
+        assertEquals(List.of("INFO sudo: GRANTED seconds=900 unit=SECONDS"), trail.lines());
     }
 
     @Test
     public void writesAnEntryThatHasNoValue() {
         SudoAudit.warn("sudo: REVOKED_ALL every elevation granted by this node is ended");
 
-        assertEquals(List.of("WARN sudo: REVOKED_ALL every elevation granted by this node is ended"), entries.lines);
+        assertEquals(List.of("WARN sudo: REVOKED_ALL every elevation granted by this node is ended"), trail.lines());
     }
 
     @Test
     public void writesNothingAtALevelThatIsSwitchedOff() {
-        Configurator.setLevel(AUDIT_LOGGER, Level.OFF);
+        trail.setLevel(Level.OFF);
 
         SudoAudit.info("sudo: GRANTED user={}", "alice");
         SudoAudit.warn("sudo: REFUSED user={}", "bob");
         SudoAudit.error("sudo: SESSION_INVALIDATED user={}", "carol");
 
-        assertTrue(entries.lines.isEmpty());
-    }
-
-    private static Logger auditLogger() {
-        return (Logger) LogManager.getLogger(AUDIT_LOGGER);
-    }
-
-    /** Keeps what the audit logger writes. */
-    private static final class Entries extends AbstractAppender {
-
-        private final List<String> lines = new ArrayList<>();
-        private final List<String> loggerNames = new ArrayList<>();
-
-        private Entries() {
-            super("entries-of-the-test", null, null, true, Property.EMPTY_ARRAY);
-        }
-
-        @Override
-        public void append(LogEvent event) {
-            lines.add(event.getLevel() + " " + event.getMessage().getFormattedMessage());
-            loggerNames.add(event.getLoggerName());
-        }
+        assertTrue(trail.lines().isEmpty());
     }
 }
