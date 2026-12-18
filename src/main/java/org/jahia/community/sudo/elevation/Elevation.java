@@ -8,14 +8,15 @@ import java.util.regex.Pattern;
  * and until when. Immutable.
  * <p>
  * It is kept in the HTTP session as a plain string, not as an object of this class: a session that
- * is serialized or replicated must stay readable when this bundle is stopped or updated.
+ * is serialized or replicated must stay readable when this bundle is stopped or updated, and on
+ * every node of a cluster. A text of an earlier version is not read: its elevation ends.
  */
 public final class Elevation {
 
-    private static final String VERSION = "v1";
+    private static final String VERSION = "v2";
     private static final String SEPARATOR = "|";
     private static final Pattern SEPARATOR_PATTERN = Pattern.compile(Pattern.quote(SEPARATOR));
-    private static final int FIELD_COUNT = 8;
+    private static final int FIELD_COUNT = 9;
     private static final long MILLIS_PER_SECOND = 1000L;
 
     private final String realUserPath;
@@ -25,6 +26,7 @@ public final class Elevation {
     private final String ruleId;
     private final String proof;
     private final String generation;
+    private final long epoch;
 
     /**
      * @param realUserPath   JCR path of the user that is signed in
@@ -33,13 +35,11 @@ public final class Elevation {
      * @param expiresAt      time at which the elevation ends, in milliseconds
      * @param ruleId         identifier of the rule that allowed the elevation
      * @param proof          type of the proof that the user gave
-     * @param generation     generation of the elevation service at the time of the grant; a
-     *                       revocation changes the generation of the service, which ends every
-     *                       elevation granted before it
+     * @param stamp          what the elevation was granted under, and is checked against
      * @throws IllegalArgumentException if a value is missing or cannot be stored
      */
     public Elevation(String realUserPath, String targetUserPath, long grantedAt, long expiresAt, String ruleId,
-            String proof, String generation) {
+            String proof, Stamp stamp) {
         this.realUserPath = requirePath(realUserPath, "realUserPath");
         this.targetUserPath = requirePath(targetUserPath, "targetUserPath");
         if (expiresAt <= grantedAt) {
@@ -49,7 +49,31 @@ public final class Elevation {
         this.expiresAt = expiresAt;
         this.ruleId = requireField(ruleId, "ruleId");
         this.proof = requireField(proof, "proof");
-        this.generation = requireField(generation, "generation");
+        this.generation = requireField(stamp.generation, "generation");
+        this.epoch = stamp.epoch;
+    }
+
+    /**
+     * What an elevation was granted under. Immutable.
+     * <p>
+     * The generation is the revision of the settings that granted the elevation: every node of a
+     * cluster computes the same revision for the same settings, and a change of the settings ends
+     * every elevation granted before it. The epoch is the revocation epoch that the granting node
+     * knew: a revocation moves the epoch of every node forward, which ends every elevation granted
+     * before it.
+     */
+    public static final class Stamp {
+        private final String generation;
+        private final long epoch;
+
+        /** @throws IllegalArgumentException if the epoch is negative */
+        public Stamp(String generation, long epoch) {
+            if (epoch < 0) {
+                throw new IllegalArgumentException("The epoch of an elevation cannot be negative");
+            }
+            this.generation = generation;
+            this.epoch = epoch;
+        }
     }
 
     private static String requireField(String value, String name) {
@@ -71,7 +95,7 @@ public final class Elevation {
      */
     public String encode() {
         return String.join(SEPARATOR, VERSION, realUserPath, targetUserPath, Long.toString(grantedAt),
-                Long.toString(expiresAt), ruleId, proof, generation);
+                Long.toString(expiresAt), ruleId, proof, generation, Long.toString(epoch));
     }
 
     /**
@@ -90,7 +114,7 @@ public final class Elevation {
         }
         try {
             return Optional.of(new Elevation(fields[1], fields[2], Long.parseLong(fields[3]),
-                    Long.parseLong(fields[4]), fields[5], fields[6], fields[7]));
+                    Long.parseLong(fields[4]), fields[5], fields[6], new Stamp(fields[7], Long.parseLong(fields[8]))));
         } catch (IllegalArgumentException e) {
             // covers NumberFormatException: the text is not an elevation
             return Optional.empty();
@@ -135,5 +159,9 @@ public final class Elevation {
 
     public String getGeneration() {
         return generation;
+    }
+
+    public long getEpoch() {
+        return epoch;
     }
 }

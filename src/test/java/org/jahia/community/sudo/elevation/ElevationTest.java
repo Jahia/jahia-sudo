@@ -11,7 +11,8 @@ import static org.junit.Assert.assertTrue;
 public class ElevationTest {
 
     private static Elevation sample() {
-        return new Elevation("/users/ab/alice", "/users/root", 1_000L, 901_000L, "admins", "password", "gen-1");
+        return new Elevation("/users/ab/alice", "/users/root", 1_000L, 901_000L, "admins", "password",
+                new Elevation.Stamp("gen-1", 42L));
     }
 
     @Test
@@ -27,6 +28,7 @@ public class ElevationTest {
         assertEquals("admins", elevation.getRuleId());
         assertEquals("password", elevation.getProof());
         assertEquals("gen-1", elevation.getGeneration());
+        assertEquals(42L, elevation.getEpoch());
     }
 
     @Test
@@ -59,45 +61,63 @@ public class ElevationTest {
         assertFalse(Elevation.decode(null).isPresent());
         assertFalse(Elevation.decode("").isPresent());
         assertFalse(Elevation.decode("garbage").isPresent());
-        assertFalse(Elevation.decode("v1|/users/a|/users/root|1|2|r|password").isPresent());
-        assertFalse(Elevation.decode("v9|/users/a|/users/root|1|2|r|password|g").isPresent());
+        assertFalse(Elevation.decode("v2|/users/a|/users/root|1|2|r|password|g").isPresent());
+        assertFalse(Elevation.decode("v9|/users/a|/users/root|1|2|r|password|g|0").isPresent());
+    }
+
+    @Test
+    public void rejectsTheFormOfAnEarlierVersionSoThatItsElevationEnds() {
+        // Version 1 had no revocation epoch: its record cannot be checked against the epoch of the cluster.
+        assertFalse(Elevation.decode("v1|/users/a|/users/root|1|2|r|password|g").isPresent());
+    }
+
+    @Test
+    public void rejectsAnEpochThatIsNotANumberOrIsNegative() {
+        assertFalse(Elevation.decode("v2|/users/a|/users/root|1|2|r|password|g|x").isPresent());
+        assertFalse(Elevation.decode("v2|/users/a|/users/root|1|2|r|password|g|-1").isPresent());
+        assertFalse(Elevation.decode("v2|/users/a|/users/root|1|2|r|password|g|").isPresent());
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void refusesANegativeEpoch() {
+        new Elevation("/users/a", "/users/root", 1L, 2L, "r", "password", new Elevation.Stamp("g", -1L));
     }
 
     @Test
     public void rejectsNumbersThatDoNotParseOrAreInconsistent() {
-        assertFalse(Elevation.decode("v1|/users/a|/users/root|x|2|r|password|g").isPresent());
-        assertFalse(Elevation.decode("v1|/users/a|/users/root|5|y|r|password|g").isPresent());
-        assertFalse("expiry before grant", Elevation.decode("v1|/users/a|/users/root|5|4|r|password|g").isPresent());
+        assertFalse(Elevation.decode("v2|/users/a|/users/root|x|2|r|password|g|0").isPresent());
+        assertFalse(Elevation.decode("v2|/users/a|/users/root|5|y|r|password|g|0").isPresent());
+        assertFalse("expiry before grant", Elevation.decode("v2|/users/a|/users/root|5|4|r|password|g|0").isPresent());
     }
 
     @Test
     public void rejectsPathsThatAreNotAbsolute() {
-        assertFalse(Elevation.decode("v1|users/a|/users/root|1|2|r|password|g").isPresent());
-        assertFalse(Elevation.decode("v1|/users/a|root|1|2|r|password|g").isPresent());
+        assertFalse(Elevation.decode("v2|users/a|/users/root|1|2|r|password|g|0").isPresent());
+        assertFalse(Elevation.decode("v2|/users/a|root|1|2|r|password|g|0").isPresent());
     }
 
     @Test(expected = IllegalArgumentException.class)
     public void refusesAFieldThatContainsTheSeparator() {
-        new Elevation("/users/a|b", "/users/root", 1L, 2L, "r", "password", "g");
+        new Elevation("/users/a|b", "/users/root", 1L, 2L, "r", "password", new Elevation.Stamp("g", 0L));
     }
 
     @Test(expected = IllegalArgumentException.class)
     public void refusesAnExpiryThatIsNotAfterTheGrant() {
-        new Elevation("/users/a", "/users/root", 5L, 5L, "r", "password", "g");
+        new Elevation("/users/a", "/users/root", 5L, 5L, "r", "password", new Elevation.Stamp("g", 0L));
     }
 
     @Test
     public void acceptsAWellFormedRecord() {
-        assertTrue(Elevation.decode("v1|/users/a|/users/root|1|2|r|password|g").isPresent());
+        assertTrue(Elevation.decode("v2|/users/a|/users/root|1|2|r|password|g|0").isPresent());
     }
 
     @Test(expected = IllegalArgumentException.class)
     public void refusesAMissingGeneration() {
-        new Elevation("/users/a", "/users/root", 1L, 2L, "r", "password", "");
+        new Elevation("/users/a", "/users/root", 1L, 2L, "r", "password", new Elevation.Stamp("", 0L));
     }
 
     @Test(expected = IllegalArgumentException.class)
     public void refusesAMissingField() {
-        new Elevation("/users/a", null, 1L, 2L, "r", "password", "g");
+        new Elevation("/users/a", null, 1L, 2L, "r", "password", new Elevation.Stamp("g", 0L));
     }
 }

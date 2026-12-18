@@ -13,7 +13,8 @@ import java.util.function.LongSupplier;
  * <p>
  * It only ever refuses an elevation. It never touches the account itself, so it cannot lock anybody
  * out of Jahia, root included. The window starts at the first attempt and is not extended by later
- * ones. The counters live on one cluster node and disappear when the module restarts.
+ * ones. The counters live in the memory of the node and disappear when the module restarts. In a
+ * cluster, each node also counts the failed proofs that the other nodes tell it about.
  * <p>
  * Keys are the paths of authenticated users, so the map cannot grow past the number of accounts
  * that tried a proof within one window.
@@ -22,6 +23,8 @@ public final class AttemptLimiter {
 
     /** Size from which expired entries are removed when an attempt is counted. */
     static final int PURGE_THRESHOLD = 1000;
+    /** Keys from which a failure that another node tells about is not counted for a new key. */
+    static final int MAX_KEYS = 10_000;
 
     private final LongSupplier clock;
     private final ConcurrentHashMap<String, Window> windows = new ConcurrentHashMap<>();
@@ -73,6 +76,35 @@ public final class AttemptLimiter {
             return window.attempts >= maxAttempts ? window.refused() : new Window(window.startedAt, window.attempts + 1);
         });
         return !taken.refusedLast;
+    }
+
+    /**
+     * Counts a failed proof that another node of the cluster checked, in the current window of the
+     * key. Unlike {@link #tryAcquire}, it is never refused: it only brings the limit closer. The
+     * count stops at the limit, so that it cannot grow without end, and a new key is not added when
+     * the node already tracks {@value #MAX_KEYS} keys, so that messages cannot fill the memory.
+     *
+     * @param key          the path of the user whose proof failed
+     * @param maxAttempts  the limit of this node
+     * @param windowMillis the window of this node
+     */
+    public void recordFailure(String key, int maxAttempts, long windowMillis) {
+        if (key == null) {
+            return;
+        }
+        long now = clock.getAsLong();
+        if (windows.size() >= PURGE_THRESHOLD) {
+            windows.values().removeIf(window -> window.isOver(now, windowMillis));
+        }
+        if (windows.size() >= MAX_KEYS && !windows.containsKey(key)) {
+            return;
+        }
+        windows.compute(key, (k, window) -> {
+            if (window == null || window.isOver(now, windowMillis)) {
+                return new Window(now, 1);
+            }
+            return new Window(window.startedAt, Math.min(window.attempts + 1, Math.max(maxAttempts, 1)));
+        });
     }
 
     /**

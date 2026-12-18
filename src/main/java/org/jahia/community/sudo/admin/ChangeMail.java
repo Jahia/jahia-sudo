@@ -48,7 +48,7 @@ final class ChangeMail {
                 line(text, "");
                 line(text, "Change " + (i + 1) + " of " + changes.size() + ":");
             }
-            change(text, changes.get(i));
+            change(text, changes.get(i), server.getClusterNodeId() != null);
         }
         line(text, "");
         line(text, changes.size() > 1 ? "These changes ended every elevation." : "This change ended every elevation.");
@@ -60,9 +60,9 @@ final class ChangeMail {
         return text.toString();
     }
 
-    private static void change(StringBuilder text, ConfigChange change) {
+    private static void change(StringBuilder text, ConfigChange change, boolean isCluster) {
         line(text, "Time: " + Instant.ofEpochMilli(change.getTime()) + " (UTC)");
-        line(text, "Origin: " + origin(change));
+        line(text, "Origin: " + origin(change, isCluster));
         line(text, "");
         line(text, "Changed keys (old value -> new value):");
         for (KeyChange keyChange : change.getChanges()) {
@@ -106,14 +106,26 @@ final class ChangeMail {
         return !last.isNotifyAfter() && changes.stream().anyMatch(ConfigChange::isLastNotification);
     }
 
-    private static String origin(ConfigChange change) {
-        if (change.getOrigin() == ConfigChange.Origin.PAGE) {
-            return "page of the administration, saved by " + strip(change.getUser());
+    /**
+     * In a cluster, a change of the file of another node reaches this node as a change of its own
+     * file: the module cannot tell the two apart, and the mail says so.
+     */
+    private static String origin(ConfigChange change, boolean isCluster) {
+        switch (change.getOrigin()) {
+            case PAGE:
+                return "page of the administration, saved by " + strip(change.getUser());
+            case CLUSTER:
+                return "page of the administration on the cluster node " + strip(change.getNode()) + ", saved by "
+                        + strip(change.getUser()) + " (as that node announced)";
+            case OFFLINE:
+                return isCluster
+                        ? "changed while the module was not running on this node: the file of this node or a change"
+                                + " of another node of the cluster, author unknown"
+                        : "file, changed while the module was not running, author unknown";
+            default:
+                return isCluster ? "file of this node or of another node of the cluster, author unknown"
+                        : "file, author unknown";
         }
-        if (change.getOrigin() == ConfigChange.Origin.OFFLINE) {
-            return "file, changed while the module was not running, author unknown";
-        }
-        return "file, author unknown";
     }
 
     /** A value of the configuration: a value that is cut says so, and by how much. */

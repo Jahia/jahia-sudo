@@ -1,0 +1,486 @@
+package org.jahia.community.sudo.elevation;
+
+import org.jahia.community.sudo.SudoConstants;
+import org.jahia.community.sudo.audit.AuditTrail;
+import org.jahia.community.sudo.cluster.ClusterMessage;
+import org.jahia.community.sudo.cluster.EpochReason;
+import org.jahia.community.sudo.cluster.FakeTopic;
+import org.jahia.community.sudo.cluster.SudoCluster;
+import org.jahia.community.sudo.config.KarafDataFile;
+import org.jahia.community.sudo.proof.ProofVerifier;
+import org.jahia.services.content.decorator.JCRUserNode;
+import org.jahia.services.usermanager.JahiaGroupManagerService;
+import org.jahia.services.usermanager.JahiaUser;
+import org.jahia.services.usermanager.JahiaUserManagerService;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpSession;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Map;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * Two nodes of a cluster that share the HTTP session of alice, a user who is neither root nor a
+ * member of the group administrators, as distributed-sessions shares it.
+ */
+public class ElevationClusterTest {
+
+    private static final String ALICE_PATH = "/users/ab/alice";
+    private static final String ROOT_PATH = "/users/root";
+    private static final String ATTR = SudoConstants.SESSION_ATTR_ELEVATION;
+
+    @Rule
+    public TemporaryFolder folder = new TemporaryFolder();
+
+    private long now;
+    private FakeTopic topic;
+    private AuditTrail audit;
+    private JahiaUserManagerService userManager;
+    private ProofVerifier passwordVerifier;
+    private HttpServletRequest request;
+    private Map<String, Object> sessionAttributes;
+    private JahiaUser alice;
+    private JCRUserNode aliceNode;
+    private Path storeOfA;
+    private ElevationService nodeA;
+    private ElevationService nodeB;
+    private final Map<String, SudoCluster> clusters = new HashMap<>();
+
+    @Before
+    public void setUp() throws IOException {
+        now = 1_000_000L;
+        topic = new FakeTopic();
+        userManager = mock(JahiaUserManagerService.class);
+        passwordVerifier = mock(ProofVerifier.class);
+        when(passwordVerifier.getType()).thenReturn("password");
+        alice = user("alice", ALICE_PATH, false);
+        aliceNode = mock(JCRUserNode.class);
+        when(aliceNode.getPath()).thenReturn(ALICE_PATH);
+        when(userManager.lookupUserByPath(ALICE_PATH)).thenReturn(aliceNode);
+        JahiaUser root = user("root", ROOT_PATH, true);
+        JCRUserNode rootNode = mock(JCRUserNode.class);
+        when(rootNode.getPath()).thenReturn(ROOT_PATH);
+        when(rootNode.getJahiaUser()).thenReturn(root);
+        when(userManager.getRootUserName()).thenReturn("root");
+        when(userManager.lookupRootUser()).thenReturn(rootNode);
+        when(userManager.lookupUserByPath(ROOT_PATH)).thenReturn(rootNode);
+        when(passwordVerifier.verify(eq(aliceNode), eq("s3cret"), anyLong())).thenReturn(true);
+
+        sessionAttributes = new HashMap<>();
+        HttpSession session = mock(HttpSession.class);
+        when(session.getAttribute(anyString())).thenAnswer(i -> sessionAttributes.get(i.<String>getArgument(0)));
+        doAnswer(i -> sessionAttributes.put(i.getArgument(0), i.getArgument(1)))
+                .when(session).setAttribute(anyString(), any());
+        doAnswer(i -> sessionAttributes.remove(i.<String>getArgument(0))).when(session).removeAttribute(anyString());
+        when(session.getCreationTime()).thenReturn(400_000L);
+        request = mock(HttpServletRequest.class);
+        when(request.getSession(false)).thenReturn(session);
+        when(request.getRemoteAddr()).thenReturn("192.0.2.10");
+        when(request.getAttribute(SudoConstants.REQUEST_ATTR_SESSION_USER)).thenReturn(alice);
+
+        storeOfA = folder.newFolder("node-a").toPath().resolve(RevocationStore.FILE_NAME);
+        nodeA = start("node-a", true, storeOfA, settings());
+        nodeB = start("node-b", false, folder.newFolder("node-b").toPath().resolve(RevocationStore.FILE_NAME),
+                settings());
+        audit = AuditTrail.open();
+    }
+
+    @After
+    public void tearDown() {
+        audit.close();
+    }
+
+    private static JahiaUser user(String name, String path, boolean root) {
+        JahiaUser user = mock(JahiaUser.class);
+        when(user.getUsername()).thenReturn(name);
+        when(user.getName()).thenReturn(name);
+        when(user.getLocalPath()).thenReturn(path);
+        when(user.isRoot()).thenReturn(root);
+        return user;
+    }
+
+    private static Map<String, Object> settings(String... extra) {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("rule.admins.users", "alice");
+        properties.put("elevation.maxAttempts", "3");
+        for (int i = 0; i < extra.length; i += 2) {
+            properties.put(extra[i], extra[i + 1]);
+        }
+        return properties;
+    }
+
+    /** Starts the module on a node, as OSGi does, with its file of the revocation state. */
+    private ElevationService start(String nodeId, boolean processing, Path store, Map<String, Object> properties) {
+        ElevationService service = new ElevationService();
+        service.setClock(() -> now);
+        service.setUserManager(userManager);
+        service.setGroupManager(mock(JahiaGroupManagerService.class));
+        service.addVerifier(passwordVerifier);
+        SudoCluster cluster = topic.node(nodeId, processing);
+        clusters.put(nodeId, cluster);
+        service.setCluster(cluster);
+        service.setRevocationStore(new RevocationStore(new KarafDataFile(store)));
+        service.activate(properties);
+        return service;
+    }
+
+    private boolean isElevatedOn(ElevationService node) {
+        return node.resolve(request, alice).isPresent();
+    }
+
+    // ---------------------------------------------------------------- the elevation follows the session
+
+    @Test
+    public void anElevationGrantedOnOneNodeIsHonouredOnTheOther() {
+        assertTrue(nodeA.elevate(request, "password", "s3cret", null).isSuccess());
+
+        assertTrue(isElevatedOn(nodeB));
+        assertEquals(ROOT_PATH, nodeB.resolve(request, alice).orElseThrow().getElevation().getTargetUserPath());
+        assertTrue("and still on the node that granted it", isElevatedOn(nodeA));
+    }
+
+    @Test
+    public void theElevationExpiresOnEveryNode() {
+        nodeA.elevate(request, "password", "s3cret", null);
+
+        now += 900_000L;
+
+        assertFalse(isElevatedOn(nodeB));
+        assertFalse(isElevatedOn(nodeA));
+    }
+
+    @Test
+    public void aDropOnOneNodeEndsTheElevationOnTheOther() {
+        nodeA.elevate(request, "password", "s3cret", null);
+
+        nodeB.drop(request);
+
+        assertFalse(isElevatedOn(nodeA));
+    }
+
+    // ---------------------------------------------------------------- revocation
+
+    @Test
+    public void aRevocationOnOneNodeEndsTheElevationsInUseOnTheOther() {
+        nodeA.elevate(request, "password", "s3cret", null);
+
+        nodeB.revokeAll();
+
+        assertFalse(isElevatedOn(nodeA));
+        assertTrue(audit.lines().contains("WARN sudo: REVOKED_ALL via=command node=node-b every elevation is ended;"
+                + " the other nodes are told"));
+        assertTrue(audit.lines().contains(
+                "WARN sudo: REVOKED_ALL via=cluster node=node-b every elevation granted before is ended"));
+    }
+
+    @Test
+    public void anElevationGrantedAfterARevocationIsHonouredOnEveryNode() {
+        nodeB.revokeAll();
+        now += 1L;
+
+        nodeA.elevate(request, "password", "s3cret", null);
+
+        assertTrue(isElevatedOn(nodeB));
+    }
+
+    @Test
+    public void theRevocationWinsOverAGrantOfANodeThatHadNotHeardOfItYet() {
+        topic.hold();
+        nodeB.revokeAll();
+        nodeA.elevate(request, "password", "s3cret", null);
+        assertTrue("node A does not know the revocation yet", isElevatedOn(nodeA));
+
+        topic.deliverHeld();
+
+        assertFalse(isElevatedOn(nodeA));
+    }
+
+    @Test
+    public void theEpochsOfTheNodesMeetWhateverTheirClocks() {
+        // Node B revokes with a clock one minute ahead: the epoch is a number that every node takes, not a
+        // time that each node compares with its own clock.
+        long[] clockOfB = {now + 60_000L};
+        nodeB.setClock(() -> clockOfB[0]);
+        nodeB.revokeAll();
+
+        nodeA.elevate(request, "password", "s3cret", null);
+
+        assertTrue(isElevatedOn(nodeB));
+        assertTrue(isElevatedOn(nodeA));
+    }
+
+    // ---------------------------------------------------------------- settings
+
+    @Test
+    public void aChangeOfTheSettingsEndsEveryElevationOnEveryNode() {
+        nodeA.elevate(request, "password", "s3cret", null);
+
+        nodeA.configure(settings("elevation.durationSeconds", "600"));
+        nodeB.configure(settings("elevation.durationSeconds", "600"));
+
+        assertFalse(isElevatedOn(nodeB));
+        assertFalse(isElevatedOn(nodeA));
+        assertTrue(nodeA.elevate(request, "password", "s3cret", null).isSuccess());
+        assertTrue("an elevation under the new settings is honoured everywhere", isElevatedOn(nodeB));
+    }
+
+    @Test
+    public void settingsThatComeBackDoNotBringBackAnElevationOfBefore() {
+        nodeA.elevate(request, "password", "s3cret", null);
+        Object granted = sessionAttributes.get(ATTR);
+
+        nodeA.configure(settings("elevation.durationSeconds", "600"));
+        nodeB.configure(settings("elevation.durationSeconds", "600"));
+        nodeA.configure(settings());
+        nodeB.configure(settings());
+        sessionAttributes.put(ATTR, granted);
+
+        assertFalse(isElevatedOn(nodeB));
+        assertFalse(isElevatedOn(nodeA));
+    }
+
+    @Test
+    public void aNodeThatDidNotReadTheNewSettingsYetEndsAnElevationThatTheyGranted() {
+        // Fail closed: node B cannot check an elevation under settings that it does not know.
+        nodeA.configure(settings("elevation.durationSeconds", "600"));
+        nodeA.elevate(request, "password", "s3cret", null);
+
+        assertFalse(isElevatedOn(nodeB));
+    }
+
+    // ---------------------------------------------------------------- restarts
+
+    @Test
+    public void aRestartOfANodeKeepsTheElevationsOfTheSessions() {
+        nodeA.elevate(request, "password", "s3cret", null);
+
+        nodeA.deactivate();
+        ElevationService restarted = start("node-a", true, storeOfA, settings());
+
+        assertTrue(isElevatedOn(restarted));
+        assertTrue(isElevatedOn(nodeB));
+    }
+
+    @Test
+    public void aRestartAfterAChangeOfTheSettingsEndsEveryElevationOnEveryNode() {
+        nodeA.elevate(request, "password", "s3cret", null);
+        nodeA.deactivate();
+
+        // The file of node A changed while the module was stopped there.
+        ElevationService restarted = start("node-a", true, storeOfA, settings("elevation.durationSeconds", "600"));
+        nodeB.configure(settings("elevation.durationSeconds", "600"));
+
+        assertFalse(isElevatedOn(restarted));
+        assertFalse(isElevatedOn(nodeB));
+    }
+
+    @Test
+    public void aNodeThatWasStoppedDuringARevocationLearnsItWhenItStarts() {
+        nodeA.elevate(request, "password", "s3cret", null);
+        nodeA.deactivate();
+
+        nodeB.revokeAll();
+        ElevationService restarted = start("node-a", true, storeOfA, settings());
+
+        assertFalse(isElevatedOn(restarted));
+    }
+
+    @Test
+    public void aNodeKeepsTheRevocationsThatItKnewAcrossARestart() {
+        nodeA.elevate(request, "password", "s3cret", null);
+        Object granted = sessionAttributes.get(ATTR);
+        nodeA.revokeAll();
+        nodeA.deactivate();
+
+        ElevationService alone = new ElevationService();
+        alone.setClock(() -> now);
+        alone.setUserManager(userManager);
+        alone.setGroupManager(mock(JahiaGroupManagerService.class));
+        alone.addVerifier(passwordVerifier);
+        alone.setRevocationStore(new RevocationStore(new KarafDataFile(storeOfA)));
+        alone.activate(settings());
+        sessionAttributes.put(ATTR, granted);
+
+        assertFalse("no other node tells it, its own file does", isElevatedOn(alone));
+    }
+
+    @Test
+    public void aStateThatCannotBeReadEndsEveryElevationAtTheStart() throws IOException {
+        nodeA.elevate(request, "password", "s3cret", null);
+        nodeA.deactivate();
+        Files.write(storeOfA, "epoch=not-a-number\n".getBytes(StandardCharsets.UTF_8));
+        now += 1L;
+
+        ElevationService restarted = start("node-a", true, storeOfA, settings());
+
+        assertFalse(isElevatedOn(restarted));
+        assertTrue(audit.lines().contains("WARN sudo: REVOCATION_STATE_FAILED operation=read reason=IOException"));
+    }
+
+    @Test
+    public void withoutADataFolderARestartEndsEveryElevation() {
+        nodeA.elevate(request, "password", "s3cret", null);
+        nodeA.deactivate();
+        now += 1L;
+
+        ElevationService restarted = start("node-a", true, null, settings());
+
+        assertFalse(isElevatedOn(restarted));
+    }
+
+    // ---------------------------------------------------------------- failed proofs
+
+    @Test
+    public void failedProofsSpreadOverTheNodesReachTheLimitOnce() {
+        assertEquals(ElevationError.PROOF_FAILED, nodeA.elevate(request, "password", "wrong", null).getError());
+        assertEquals(ElevationError.PROOF_FAILED, nodeB.elevate(request, "password", "wrong", null).getError());
+        assertEquals(ElevationError.PROOF_FAILED, nodeA.elevate(request, "password", "wrong", null).getError());
+
+        assertEquals(ElevationError.THROTTLED, nodeB.elevate(request, "password", "s3cret", null).getError());
+        assertEquals(ElevationError.THROTTLED, nodeA.elevate(request, "password", "s3cret", null).getError());
+        assertTrue(audit.lines().contains("INFO sudo: PROOF_FAILURE_COUNTED via=cluster node=node-a path=" + ALICE_PATH));
+    }
+
+    @Test
+    public void aFailureOfAnotherNodeNeverTouchesTheAccount() throws Exception {
+        for (int i = 0; i < 5; i++) {
+            nodeA.elevate(request, "password", "wrong", null);
+        }
+
+        verify(aliceNode, never()).setProperty(anyString(), anyBoolean());
+        verify(aliceNode, never()).setProperty(anyString(), anyString());
+    }
+
+    @Test
+    public void eachFailedProofSendsOneSmallMessage() {
+        int before = topic.sent().size();
+
+        nodeA.elevate(request, "password", "wrong", null);
+
+        assertEquals(before + 1, topic.sent().size());
+        assertEquals("sudo1;kind=failure;node=node-a;user=%2Fusers%2Fab%2Falice",
+                topic.sent().get(topic.sent().size() - 1));
+    }
+
+    // ---------------------------------------------------------------- messages are input
+
+    @Test
+    public void noMessageCanStartAnElevation() {
+        topic.deliver(ClusterMessage.epoch("node-x", now - 1L, EpochReason.SYNC).encode());
+        topic.deliver(ClusterMessage.sync("node-x").encode());
+        topic.deliver(ClusterMessage.failure("node-x", ALICE_PATH).encode());
+        topic.deliver("sudo1;kind=grant;node=node-x;user=%2Fusers%2Fab%2Falice;target=root");
+
+        assertTrue(sessionAttributes.isEmpty());
+        assertFalse(isElevatedOn(nodeA));
+    }
+
+    @Test
+    public void noMessageCanExtendAnElevation() {
+        nodeA.elevate(request, "password", "s3cret", null);
+        long expiresAt = nodeA.resolve(request, alice).orElseThrow().getElevation().getExpiresAt();
+
+        topic.deliver(ClusterMessage.epoch("node-x", 1L, EpochReason.REVOKE).encode());
+        now = expiresAt;
+
+        assertFalse(isElevatedOn(nodeA));
+    }
+
+    @Test
+    public void anEpochFarInTheFutureIsRefused() {
+        nodeA.elevate(request, "password", "s3cret", null);
+
+        topic.deliver(ClusterMessage.epoch("node-x", now + Revocation.MAX_FUTURE_MILLIS + 1L, EpochReason.REVOKE)
+                .encode());
+
+        assertTrue(isElevatedOn(nodeA));
+        assertTrue(audit.lines().contains("WARN sudo: CLUSTER_MESSAGE_IGNORED reason=EPOCH_IN_THE_FUTURE count=1"));
+    }
+
+    @Test
+    public void aNodeThatStartsGetsTheEpochOfTheOthersOnce() {
+        nodeB.revokeAll();
+        int before = topic.sent().size();
+
+        topic.deliver(ClusterMessage.sync("node-c").encode());
+        topic.deliver(ClusterMessage.sync("node-c").encode());
+
+        assertEquals("each node answers at most once in ten seconds", before + 2, topic.sent().size());
+        assertTrue(String.valueOf(topic.sent().get(before)).contains("reason=sync"));
+    }
+
+    @Test
+    public void aSingleServerSendsNothing() {
+        SudoCluster single = new SudoCluster();
+        single.setRole(FakeTopic.role(null, true));
+        ElevationService alone = new ElevationService();
+        alone.setClock(() -> now);
+        alone.setUserManager(userManager);
+        alone.setGroupManager(mock(JahiaGroupManagerService.class));
+        alone.addVerifier(passwordVerifier);
+        alone.setCluster(single);
+        alone.activate(settings());
+        int before = topic.sent().size();
+
+        alone.elevate(request, "password", "wrong", null);
+        alone.revokeAll();
+
+        assertEquals(before, topic.sent().size());
+        assertTrue(audit.lines().contains("WARN sudo: REVOKED_ALL every elevation is ended"));
+    }
+
+    @Test
+    public void aRevocationSaysThatItReachedEveryNode() {
+        assertEquals(RevocationReach.EVERY_NODE, nodeA.revokeAll());
+    }
+
+    @Test
+    public void aRevocationThatCannotBeToldSaysSoAndStillEndsTheElevationsOfItsNode() {
+        nodeA.elevate(request, "password", "s3cret", null);
+        topic.failSends();
+
+        assertEquals(RevocationReach.THIS_NODE_ONLY, nodeA.revokeAll());
+
+        assertFalse(isElevatedOn(nodeA));
+        assertTrue(audit.lines().contains("WARN sudo: REVOKED_ALL via=command node=node-a every elevation of this node"
+                + " is ended; the other nodes were not told"));
+    }
+
+    @Test
+    public void aNodeThatComesBackTellsTheEpochThatTheOthersMissed() {
+        nodeA.elevate(request, "password", "s3cret", null);
+        topic.hold();
+        nodeB.revokeAll();
+        // Node B was cut off: its message is lost.
+        topic.dropHeld();
+        assertTrue("node A did not hear of the revocation", isElevatedOn(nodeA));
+
+        SudoCluster clusterOfB = clusters.get("node-b");
+        clusterOfB.unbindTopic(topic);
+        clusterOfB.bindTopic(topic);
+
+        assertFalse(isElevatedOn(nodeA));
+    }
+}

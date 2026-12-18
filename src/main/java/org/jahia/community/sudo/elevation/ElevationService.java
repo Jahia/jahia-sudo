@@ -1,7 +1,10 @@
 package org.jahia.community.sudo.elevation;
 
 import org.jahia.community.sudo.SudoConstants;
+import org.jahia.community.sudo.admin.ConfigProperties;
 import org.jahia.community.sudo.audit.SudoAudit;
+import org.jahia.community.sudo.cluster.EpochReason;
+import org.jahia.community.sudo.cluster.SudoCluster;
 import org.jahia.community.sudo.config.FilePlaceholders;
 import org.jahia.community.sudo.config.SudoSettings;
 import org.jahia.community.sudo.policy.GroupMembership;
@@ -15,6 +18,7 @@ import org.jahia.services.usermanager.JahiaUser;
 import org.jahia.services.usermanager.JahiaUserManagerService;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
+import org.osgi.service.component.annotations.Deactivate;
 import org.osgi.service.component.annotations.Modified;
 import org.osgi.service.component.annotations.Reference;
 import org.osgi.service.component.annotations.ReferenceCardinality;
@@ -31,7 +35,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
-import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
@@ -40,8 +43,10 @@ import java.util.function.LongSupplier;
  * Grants, checks and ends elevations.
  * <p>
  * An elevation lives in the HTTP session only, as one string attribute. Nothing is written to the
- * JCR, so nothing is replicated across a cluster: the session of the user holds the user, and each
- * request is run as the target account for its own duration by the servlet filter.
+ * JCR: the session of the user holds the user, and each request is run as the target account for
+ * its own duration by the servlet filter. When the sessions are replicated in a cluster, an
+ * elevation is valid on every node: it carries the revision of the settings that granted it, which
+ * every node computes alike, and the revocation epoch of its node, which the nodes share.
  * <p>
  * Every doubt ends an elevation: a record that cannot be read, a user that left the group of its
  * rule, a target that is gone. Ending an elevation never ends the session of the user.
@@ -61,9 +66,12 @@ public class ElevationService {
     private final GroupMembership membership = this::isMemberOfGroup;
 
     private final AtomicReference<LongSupplier> clock = new AtomicReference<>(System::currentTimeMillis);
-    /** The settings and the generation change together, so they are read together. */
-    private final AtomicReference<State> state =
-            new AtomicReference<>(new State(SudoSettings.disabled(), newGeneration()));
+    /** The settings and their revision change together, so they are read together. */
+    private final AtomicReference<State> state = new AtomicReference<>(
+            new State(SudoSettings.disabled(), ConfigProperties.revision(Collections.emptyMap())));
+    private final Revocation revocation = new Revocation(this::now, RevocationStore.inKarafData());
+    private final AtomicReference<ClusterElevations> cluster = new AtomicReference<>();
+    private final AtomicReference<Runnable> subscription = new AtomicReference<>();
     private final AtomicReference<JahiaUserManagerService> userManager = new AtomicReference<>();
     private final AtomicReference<JahiaGroupManagerService> groupManager = new AtomicReference<>();
 
@@ -88,25 +96,81 @@ public class ElevationService {
         verifiers.remove(verifier);
     }
 
+    /** The messages between the nodes of a cluster; it sends nothing on a single server. */
+    @Reference
+    public void setCluster(SudoCluster sudoCluster) {
+        cluster.set(new ClusterElevations(sudoCluster, revocation, limiter, this::getSettings));
+    }
+
     /** Replaces the clock; for tests. */
     public void setClock(LongSupplier clock) {
         this.clock.set(clock);
     }
 
+    /** Replaces where the revocation state is kept; for tests. */
+    void setRevocationStore(RevocationStore store) {
+        revocation.setStore(store);
+    }
+
     /**
-     * Reads the configuration. A change of the configuration ends every elevation: the policy that
-     * granted them may not allow them any more.
+     * Reads the configuration when the module starts. The elevations of the sessions survive a
+     * restart of the module or of the node, unless they were revoked, or unless the settings changed
+     * meanwhile: then every elevation granted before is ended.
      *
      * @param properties properties of the OSGi configuration
      */
     @Activate
+    public synchronized void activate(Map<String, Object> properties) {
+        Optional<String> before = revocation.load();
+        String revision = apply(properties);
+        if (before.isPresent() && !before.get().equals(revision)) {
+            endEveryElevation(revision, "the settings changed while the module was stopped");
+        } else {
+            revocation.remember(revision);
+        }
+        ClusterElevations messages = cluster.get();
+        if (messages != null) {
+            subscription.set(messages.subscribeTo());
+        }
+    }
+
+    @Deactivate
+    public void deactivate() {
+        Runnable stop = subscription.getAndSet(null);
+        if (stop != null) {
+            stop.run();
+        }
+    }
+
+    /**
+     * Reads a new configuration. A new configuration ends every elevation, on every node of a
+     * cluster: the policy that granted them may not allow them any more.
+     *
+     * @param properties properties of the OSGi configuration
+     */
     @Modified
     public synchronized void configure(Map<String, Object> properties) {
+        endEveryElevation(apply(properties), "the configuration changed");
+    }
+
+    private void endEveryElevation(String revision, String reason) {
+        long epoch = revocation.advance(revision);
+        LOGGER.info("Every earlier elevation is ended: {}", reason);
+        ClusterElevations messages = cluster.get();
+        if (messages != null) {
+            messages.announceEpoch(epoch, EpochReason.SETTINGS);
+        }
+    }
+
+    /** @return the revision of the settings that the module reads now */
+    private String apply(Map<String, Object> properties) {
         // An empty value is refused; one that the file writes as a placeholder is read as the placeholder.
-        SudoSettings read = SudoSettings.fromProperties(FilePlaceholders.read(properties).values());
-        state.set(new State(read, newGeneration()));
+        Map<String, String> values = FilePlaceholders.read(properties).values();
+        SudoSettings read = SudoSettings.fromProperties(values);
+        String revision = ConfigProperties.revision(values);
+        state.set(new State(read, revision));
         read.getWarnings().forEach(warning -> LOGGER.warn("Sudo configuration: {}", warning));
-        LOGGER.info("Sudo is {} with {} rule(s); an elevation lasts {} s; every earlier elevation is ended",
+        LOGGER.info("Sudo is {} with {} rule(s); an elevation lasts {} s",
                 read.isEnabled() ? "enabled" : "disabled", read.getRules().size(), read.getDurationSeconds());
         if (read.getRootLogin().isDenied()) {
             LOGGER.info("The direct login of root is denied, except from {} allowed address(es);"
@@ -116,6 +180,7 @@ public class ElevationService {
             LOGGER.info("Sudo has no rule: nobody can elevate. Add rule.<id>.users or rule.<id>.groups to {}.cfg",
                     SudoConstants.CONFIG_PID);
         }
+        return revision;
     }
 
     public SudoSettings getSettings() {
@@ -143,8 +208,9 @@ public class ElevationService {
      */
     public ElevationResult elevate(HttpServletRequest request, String proofType, String proofValue, String target) {
         // Read once, before the proof is checked: a revocation or a new configuration that comes
-        // meanwhile must win, so the elevation carries the generation of the rules that granted it.
+        // meanwhile must win, so the elevation carries the revision and the epoch of the grant.
         State granting = state.get();
+        long epoch = revocation.current();
         SudoSettings current = granting.settings;
         JahiaUser user = sessionUser(request);
         Attempt attempt = new Attempt(request, user, nameOfTheTarget(target), typeOfTheProof(proofType));
@@ -196,22 +262,27 @@ public class ElevationService {
             return refuse(attempt, ElevationError.THROTTLED);
         }
         if (!isProofValid(verifier, realNode, proofValue, enrolledBefore.getAsLong())) {
+            ClusterElevations messages = cluster.get();
+            if (messages != null) {
+                messages.announceFailure(realPath);
+            }
             return refuse(attempt, ElevationError.PROOF_FAILED);
         }
-        return grant(attempt, session, targetAccount.get(), rule.get(), granting);
+        return grant(attempt, session, targetAccount.get(), rule.get(), new Grant(granting, epoch));
     }
 
     private ElevationResult grant(Attempt attempt, HttpSession session, Target target, PolicyRule rule,
-            State granting) {
+            Grant granting) {
         JahiaUser user = attempt.user;
-        SudoSettings current = granting.settings;
+        SudoSettings current = granting.state.settings;
         long grantedAt = now();
         long expiresAt = grantedAt + current.getDurationSeconds() * MILLIS_PER_SECOND;
         Elevation elevation = new Elevation(user.getLocalPath(), target.path, grantedAt, expiresAt, rule.getId(),
-                attempt.proof, granting.generation);
+                attempt.proof, new Elevation.Stamp(granting.state.revision, granting.epoch));
         try {
             // New privileges, new session identifier: an identifier that leaked before the
-            // elevation gives no access to the elevated session.
+            // elevation gives no access to the elevated session. The attribute is set as a whole
+            // value, never changed in place, so that a replicated session carries it.
             attempt.request.changeSessionId();
             session.setAttribute(SudoConstants.SESSION_ATTR_ELEVATION, elevation.encode());
         } catch (IllegalStateException e) {
@@ -289,7 +360,7 @@ public class ElevationService {
         if (sessionUser.isRoot()) {
             return end(session, sessionUser, elevation, "root needs no elevation");
         }
-        if (!valid.generation.equals(elevation.getGeneration())) {
+        if (!valid.revision.equals(elevation.getGeneration()) || elevation.getEpoch() < revocation.current()) {
             return end(session, sessionUser, elevation, "revoked");
         }
         if (elevation.isExpiredAt(now())) {
@@ -416,12 +487,26 @@ public class ElevationService {
     }
 
     /**
-     * Ends every elevation that this cluster node granted. Each record is removed from its session
-     * at the next request of that session.
+     * Ends every elevation, on every node of a cluster: the other nodes get the new epoch of this
+     * node. Each record is removed from its session at the next request of that session.
+     *
+     * @return which elevations the revocation reached
      */
-    public synchronized void revokeAll() {
-        state.set(new State(state.get().settings, newGeneration()));
-        SudoAudit.warn("sudo: REVOKED_ALL every elevation granted by this node is ended");
+    public synchronized RevocationReach revokeAll() {
+        long epoch = revocation.advance(state.get().revision);
+        ClusterElevations messages = cluster.get();
+        if (messages == null || !messages.isClusterOn()) {
+            SudoAudit.warn("sudo: REVOKED_ALL every elevation is ended");
+            return RevocationReach.THIS_SERVER;
+        }
+        if (messages.announceEpoch(epoch, EpochReason.REVOKE)) {
+            SudoAudit.warn("sudo: REVOKED_ALL via=command node={} every elevation is ended; the other nodes are told",
+                    messages.nodeId());
+            return RevocationReach.EVERY_NODE;
+        }
+        SudoAudit.warn("sudo: REVOKED_ALL via=command node={} every elevation of this node is ended; the other nodes"
+                + " were not told", messages.nodeId());
+        return RevocationReach.THIS_NODE_ONLY;
     }
 
     // ------------------------------------------------------------ helpers
@@ -433,11 +518,22 @@ public class ElevationService {
     /** What an elevation is granted under, and checked against. Immutable. */
     private static final class State {
         private final SudoSettings settings;
-        private final String generation;
+        private final String revision;
 
-        private State(SudoSettings settings, String generation) {
+        private State(SudoSettings settings, String revision) {
             this.settings = settings;
-            this.generation = generation;
+            this.revision = revision;
+        }
+    }
+
+    /** The settings and the revocation epoch that a grant read before the proof. Immutable. */
+    private static final class Grant {
+        private final State state;
+        private final long epoch;
+
+        private Grant(State state, long epoch) {
+            this.state = state;
+            this.epoch = epoch;
         }
     }
 
@@ -465,10 +561,6 @@ public class ElevationService {
             this.path = path;
             this.user = user;
         }
-    }
-
-    private static String newGeneration() {
-        return UUID.randomUUID().toString();
     }
 
     /** @return the type of the proof; the password when the caller names none */

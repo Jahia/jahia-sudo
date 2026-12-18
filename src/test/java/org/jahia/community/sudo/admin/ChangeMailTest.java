@@ -150,4 +150,38 @@ public class ChangeMailTest {
         assertTrue(body, body.contains("Origin: file, changed while the module was not running, author unknown\n"));
         assertFalse(body, body.contains("ignored"));
     }
+
+    @Test
+    public void aChangeOfTheClusterNamesItsAuthorAndItsNode() {
+        ConfigChange change = ConfigChange.of(Map.of("enabled", "true"), Map.of("enabled", "false"),
+                ConfigChange.Origin.CLUSTER, "jane", "node-b", TIME);
+
+        String body = ChangeMail.body(change, new ServerIdentity("host", "node-p"));
+
+        assertTrue(body, body.contains("Origin: page of the administration on the cluster node node-b, saved by jane (as that node announced)\n"));
+    }
+
+    @Test
+    public void inAClusterAChangeOfTheFileSaysThatItsNodeIsUnknown() {
+        ServerIdentity node = new ServerIdentity("host", "node-p");
+
+        String file = ChangeMail.body(change(Map.of(), Map.of("enabled", "false"), ConfigChange.Origin.FILE, null), node);
+        String offline = ChangeMail.body(change(Map.of(), Map.of("enabled", "false"), ConfigChange.Origin.OFFLINE, null),
+                node);
+
+        assertTrue(file, file.contains("Origin: file of this node or of another node of the cluster, author unknown\n"));
+        assertTrue(offline, offline.contains("Origin: changed while the module was not running on this node: the file"
+                + " of this node or a change of another node of the cluster, author unknown\n"));
+    }
+
+    @Test
+    public void theNodeOfAChangeCannotForgeALineOfTheMail() {
+        ConfigChange change = ConfigChange.of(Map.of(), Map.of("enabled", "false"), ConfigChange.Origin.CLUSTER,
+                "jane\nOrigin: forged", "node-b\r\nTime: forged", TIME);
+
+        String body = ChangeMail.body(change, SERVER);
+
+        assertFalse(body, body.contains("\nOrigin: forged"));
+        assertFalse(body, body.contains("\nTime: forged"));
+    }
 }

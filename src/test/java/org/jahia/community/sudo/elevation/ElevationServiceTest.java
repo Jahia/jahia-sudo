@@ -647,7 +647,8 @@ public class ElevationServiceTest {
 
     @Test
     public void stepsAsideForARootSession() {
-        sessionAttributes.put(ATTR, new Elevation(ROOT_PATH, ROOT_PATH, now, now + 1000L, "r", "password", "g").encode());
+        sessionAttributes.put(ATTR, new Elevation(ROOT_PATH, ROOT_PATH, now, now + 1000L, "r", "password",
+                new Elevation.Stamp("g", 0L)).encode());
 
         assertFalse(service.resolve(request, rootUser).isPresent());
         verify(session, never()).invalidate();

@@ -129,7 +129,8 @@ public class SudoAuthValveTest {
     }
 
     private void elevateAliceToRoot() {
-        Elevation elevation = new Elevation("/users/alice", "/users/root", 1L, 2L, "admins", "password", "g");
+        Elevation elevation = new Elevation("/users/alice", "/users/root", 1L, 2L, "admins", "password",
+                new Elevation.Stamp("g", 0L));
         when(elevationService.resolve(request, alice)).thenReturn(Optional.of(new ActiveElevation(elevation, root)));
     }
 

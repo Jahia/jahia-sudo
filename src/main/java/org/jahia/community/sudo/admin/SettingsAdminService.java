@@ -2,6 +2,7 @@ package org.jahia.community.sudo.admin;
 
 import org.jahia.community.sudo.SudoConstants;
 import org.jahia.community.sudo.audit.SudoAudit;
+import org.jahia.community.sudo.cluster.SudoCluster;
 import org.jahia.community.sudo.config.FilePlaceholders;
 import org.jahia.community.sudo.config.SudoSettings;
 import org.osgi.service.cm.ConfigurationAdmin;
@@ -32,7 +33,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * <p>
  * The configuration stays the source of truth: a save goes through the ConfigurationAdmin, which
  * writes the file of karaf/etc, and the module reads it back as for any other change. A change of
- * the file, or of the page, writes one audit line and sends one mail.
+ * the file, or of the page, writes one audit line on each node and sends one mail. In a cluster,
+ * only the processing node sends the mail; a single server is its own processing node.
  */
 @Component(service = SettingsAdminService.class, immediate = true, configurationPid = SudoConstants.CONFIG_PID)
 public class SettingsAdminService {
@@ -48,10 +50,25 @@ public class SettingsAdminService {
     private final AtomicReference<ChangeNotifier> notifier = new AtomicReference<>();
     private final AtomicReference<ScheduledExecutorService> mailExecutor = new AtomicReference<>();
     private final AtomicReference<SettingsSnapshot> snapshot = new AtomicReference<>();
+    private final AtomicReference<SudoCluster> cluster = new AtomicReference<>();
+    private final AtomicReference<MailScheduler> scheduler = new AtomicReference<>();
+    private final AtomicReference<ClusterChanges> origins = new AtomicReference<>();
+    private final AtomicReference<Runnable> subscription = new AtomicReference<>();
 
     @Reference
     public void setConfigurationAdmin(ConfigurationAdmin configurationAdmin) {
         store.set(new ConfigAdminSettingsStore(configurationAdmin));
+    }
+
+    /** The messages between the nodes of a cluster; it sends nothing on a single server. */
+    @Reference
+    public void setCluster(SudoCluster sudoCluster) {
+        cluster.set(sudoCluster);
+    }
+
+    /** Replaces what runs the end of the wait of a change; for tests. Call it before {@link #activate}. */
+    void setScheduler(MailScheduler changeScheduler) {
+        scheduler.set(changeScheduler);
     }
 
     /** Replaces the store; for tests. */
@@ -87,12 +104,19 @@ public class SettingsAdminService {
             return thread;
         });
         mailExecutor.set(executor);
+        scheduler.compareAndSet(null, (task, delayMillis) -> executor.schedule(task, delayMillis, TimeUnit.MILLISECONDS));
         notifier.compareAndSet(null, new ChangeNotifier(new JahiaMailGateway(), ServerIdentity.ofThisServer(),
-                (task, delayMillis) -> executor.schedule(task, delayMillis, TimeUnit.MILLISECONDS)));
+                scheduler.get()));
         snapshot.compareAndSet(null, SettingsSnapshot.inKarafData());
+        ClusterChanges changes = new ClusterChanges(tracker, cluster.get(), scheduler.get(), this::report);
+        origins.set(changes);
         Map<String, String> values = FilePlaceholders.read(properties).values();
         tracker.start(values);
         compareWithSnapshot(values);
+        SudoCluster messages = cluster.get();
+        if (messages != null) {
+            subscription.set(messages.subscribe(changes));
+        }
     }
 
     private void compareWithSnapshot(Map<String, String> values) {
@@ -126,17 +150,34 @@ public class SettingsAdminService {
             return;
         }
         keepSnapshot(ConfigProperties.known(values));
-        report(change);
+        ClusterChanges changes = origins.get();
+        if (changes == null) {
+            report(change);
+        } else {
+            changes.route(ConfigProperties.revision(values), change);
+        }
     }
 
+    /** Audits a change whose origin is known, on each node, and mails it from the processing node only. */
     private void report(ConfigChange change) {
         if (change.isEmpty()) {
             return;
         }
-        SudoAudit.info("sudo: SETTINGS_CHANGED via={} user={} keys={}", change.getOrigin().label(),
-                change.getUser(), SudoAudit.list(change.getKeys()));
+        SudoCluster messages = cluster.get();
+        boolean isCluster = messages != null && messages.isActive();
+        if (change.getOrigin() == ConfigChange.Origin.CLUSTER) {
+            SudoAudit.info("sudo: SETTINGS_CHANGED via=cluster user={} node={} keys={}", change.getUser(),
+                    change.getNode(), SudoAudit.list(change.getKeys()));
+        } else if (isCluster && change.getOrigin() != ConfigChange.Origin.PAGE) {
+            // The module cannot tell a change of the file of this node from one that the cluster brought.
+            SudoAudit.info("sudo: SETTINGS_CHANGED via={} user={} keys={} file=\"this node or another node of the cluster\"",
+                    change.getOrigin().label(), change.getUser(), SudoAudit.list(change.getKeys()));
+        } else {
+            SudoAudit.info("sudo: SETTINGS_CHANGED via={} user={} keys={}", change.getOrigin().label(),
+                    change.getUser(), SudoAudit.list(change.getKeys()));
+        }
         ChangeNotifier current = notifier.get();
-        if (current != null) {
+        if (current != null && (messages == null || messages.isProcessingServer())) {
             current.notify(change);
         }
     }
@@ -162,6 +203,14 @@ public class SettingsAdminService {
 
     @Deactivate
     public void deactivate() {
+        Runnable stop = subscription.getAndSet(null);
+        if (stop != null) {
+            stop.run();
+        }
+        ClusterChanges changes = origins.getAndSet(null);
+        if (changes != null) {
+            changes.stop();
+        }
         ScheduledExecutorService executor = mailExecutor.getAndSet(null);
         if (executor != null) {
             executor.shutdown();
@@ -217,7 +266,7 @@ public class SettingsAdminService {
             if (written.equals(revision)) {
                 return SaveOutcome.unchanged(revision);
             }
-            tracker.expect(written, user);
+            announceSave(written, user);
             try {
                 requireStore().write(merged);
             } catch (IOException | RuntimeException e) {
@@ -226,6 +275,16 @@ public class SettingsAdminService {
             }
         }
         return SaveOutcome.saved(written, validation, awaitApplied(written));
+    }
+
+    /** Tells this node, and the other nodes of a cluster, who saves the revision. */
+    private void announceSave(String revision, String user) {
+        ClusterChanges changes = origins.get();
+        if (changes == null) {
+            tracker.expect(revision, user);
+        } else {
+            changes.announceSave(revision, user);
+        }
     }
 
     /** @return the refusal of an invalid form or of an unconfirmed risky change; null when the save may go on */

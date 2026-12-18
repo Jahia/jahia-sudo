@@ -121,7 +121,8 @@ public class SudoFilterTest {
     }
 
     private void elevateAliceToRoot() {
-        Elevation elevation = new Elevation("/users/alice", "/users/root", 1L, 2L, "admins", "password", "g");
+        Elevation elevation = new Elevation("/users/alice", "/users/root", 1L, 2L, "admins", "password",
+                new Elevation.Stamp("g", 0L));
         when(elevationService.resolve(request, alice)).thenReturn(Optional.of(new ActiveElevation(elevation, root)));
     }
 
@@ -419,7 +420,8 @@ public class SudoFilterTest {
     public void stripsLineBreaksFromNamesBeforeTheyReachTheLogs() throws Exception {
         JahiaUser odd = user("ali\r\nce", "/users/alice");
         when(sessionFactory.getCurrentUser()).thenReturn(odd);
-        Elevation elevation = new Elevation("/users/alice", "/users/root", 1L, 2L, "admins", "password", "g");
+        Elevation elevation = new Elevation("/users/alice", "/users/root", 1L, 2L, "admins", "password",
+                new Elevation.Stamp("g", 0L));
         when(elevationService.resolve(request, odd)).thenReturn(Optional.of(new ActiveElevation(elevation, root)));
         final String[] seen = new String[1];
         doAnswer(i -> {

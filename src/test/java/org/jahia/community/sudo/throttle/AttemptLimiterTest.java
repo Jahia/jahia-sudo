@@ -164,4 +164,33 @@ public class AttemptLimiterTest {
         assertFalse(limiter.isBlocked(null, MAX, WINDOW));
         assertEquals(0, limiter.size());
     }
+
+    @Test
+    public void aFailureThatAnotherNodeCountedAddsToTheLimit() {
+        limiter.recordFailure("alice", 3, WINDOW);
+        limiter.recordFailure("alice", 3, WINDOW);
+
+        assertTrue(limiter.tryAcquire("alice", 3, WINDOW));
+        assertTrue(limiter.isBlocked("alice", 3, WINDOW));
+    }
+
+    @Test
+    public void aFailureOfAnotherNodeIsNeverRefusedAndStopsAtTheLimit() {
+        for (int i = 0; i < 50; i++) {
+            limiter.recordFailure("alice", 3, WINDOW);
+        }
+
+        assertTrue(limiter.isBlocked("alice", 3, WINDOW));
+        now += WINDOW;
+        assertFalse("the window ends as for a local failure", limiter.isBlocked("alice", 3, WINDOW));
+    }
+
+    @Test
+    public void theFailuresOfOtherNodesCannotFillTheMemory() {
+        for (int i = 0; i < AttemptLimiter.MAX_KEYS + 10; i++) {
+            limiter.recordFailure("/users/u" + i, 3, WINDOW);
+        }
+
+        assertEquals(AttemptLimiter.MAX_KEYS, limiter.size());
+    }
 }

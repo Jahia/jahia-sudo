@@ -18,10 +18,13 @@ public final class ConfigChange {
 
     /** Where a change came from. */
     public enum Origin {
-        /** The page of the administration: the user is known. */
+        /** The page of the administration on this node: the user is known. */
         PAGE,
+        /** The page of the administration on another node of the cluster: the user and the node are known. */
+        CLUSTER,
         /** Anything else, such as an edit of the file: the author is unknown. */
         FILE,
+        /** A change made while the module was not running on this node: the author is unknown. */
         OFFLINE;
 
         /** @return the name that the audit and the mail use */
@@ -33,15 +36,17 @@ public final class ConfigChange {
     private final List<KeyChange> changes;
     private final Origin origin;
     private final String user;
+    private final String node;
     private final long time;
     private final boolean notifyBefore;
     private final boolean notifyAfter;
 
-    private ConfigChange(List<KeyChange> changes, Origin origin, String user, long time, boolean notifyBefore,
-            boolean notifyAfter) {
+    private ConfigChange(List<KeyChange> changes, Origin origin, String user, String node, long time,
+            boolean notifyBefore, boolean notifyAfter) {
         this.changes = Collections.unmodifiableList(new ArrayList<>(changes));
         this.origin = origin;
         this.user = user;
+        this.node = node;
         this.time = time;
         this.notifyBefore = notifyBefore;
         this.notifyAfter = notifyAfter;
@@ -75,9 +80,29 @@ public final class ConfigChange {
      */
     static ConfigChange of(Map<String, String> before, Map<String, String> after, Origin origin, String user,
             long time) {
-        return new ConfigChange(diff(before, after), origin, origin == Origin.PAGE ? user : null, time,
+        return of(before, after, origin, user, null, time);
+    }
+
+    /**
+     * @param node the node of the cluster where the page saved the change, for a change of the
+     *             cluster; null otherwise
+     * @see #of(Map, Map, Origin, String, long)
+     */
+    static ConfigChange of(Map<String, String> before, Map<String, String> after, Origin origin, String user,
+            String node, long time) {
+        boolean hasAuthor = origin == Origin.PAGE || origin == Origin.CLUSTER;
+        return new ConfigChange(diff(before, after), origin, hasAuthor ? user : null,
+                origin == Origin.CLUSTER ? node : null, time,
                 SudoSettings.fromProperties(before).isNotifyOnConfigChange(),
                 SudoSettings.fromProperties(after).isNotifyOnConfigChange());
+    }
+
+    /**
+     * @return the same change, saved from the page of another node of the cluster by the user; the
+     *         node announced it after the change arrived
+     */
+    ConfigChange fromCluster(String author, String origin) {
+        return new ConfigChange(changes, Origin.CLUSTER, author, origin, time, notifyBefore, notifyAfter);
     }
 
     public boolean isEmpty() {
@@ -102,6 +127,11 @@ public final class ConfigChange {
     /** @return the real user who saved the page; null for a change of the file */
     public String getUser() {
         return user;
+    }
+
+    /** @return the node of the cluster where the page saved the change; null when it is not a change of the cluster */
+    public String getNode() {
+        return node;
     }
 
     public long getTime() {

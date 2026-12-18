@@ -10,9 +10,10 @@ import java.util.function.LongSupplier;
  * Follows the configuration that the module reads, and tells where each change came from.
  * <p>
  * The page announces the revision that its save writes. When the module then reads a configuration
- * with this revision, the change came from the page, and from the user who saved it. Any other
- * change came from somewhere else, most often an edit of the file, and its author is unknown.
- * Thread-safe.
+ * with this revision, the change came from the page, and from the user who saved it. In a cluster,
+ * the page of another node announces its save in a message: the change then came from that node.
+ * Any other change came from somewhere else, most often an edit of the file, and its author is
+ * unknown. Thread-safe.
  */
 final class ConfigChangeTracker {
 
@@ -48,10 +49,8 @@ final class ConfigChangeTracker {
         String revision = ConfigProperties.revision(properties);
         pending.values().removeIf(save -> now > save.deadline);
         Pending save = pending.remove(revision);
-        boolean isFromThePage = save != null;
-        String user = isFromThePage ? save.user : null;
-        ConfigChange change = ConfigChange.of(current, properties,
-                isFromThePage ? ConfigChange.Origin.PAGE : ConfigChange.Origin.FILE, user, now);
+        ConfigChange change = save == null ? ConfigChange.of(current, properties, ConfigChange.Origin.FILE, null, now)
+                : ConfigChange.of(current, properties, save.origin(), save.user, save.node, now);
         current = Collections.unmodifiableMap(new TreeMap<>(properties));
         currentRevision = revision;
         notifyAll();
@@ -60,8 +59,21 @@ final class ConfigChangeTracker {
 
     /** Announces the revision that a save of the page writes, and who saves it. */
     synchronized void expect(String revision, String user) {
+        expect(revision, user, null);
+    }
+
+    /**
+     * Announces the revision that a save of the page of another node writes.
+     *
+     * @param node the node of the cluster where the user saves
+     */
+    synchronized void expectFromCluster(String revision, String user, String node) {
+        expect(revision, user, node);
+    }
+
+    private void expect(String revision, String user, String node) {
         pending.remove(revision);
-        pending.put(revision, new Pending(user, clock.getAsLong() + PENDING_PATIENCE_MILLIS));
+        pending.put(revision, new Pending(user, node, clock.getAsLong() + PENDING_PATIENCE_MILLIS));
         while (pending.size() > MAX_PENDING) {
             pending.remove(pending.keySet().iterator().next());
         }
@@ -92,11 +104,18 @@ final class ConfigChangeTracker {
     /** A save of the page that the module did not read yet. Immutable. */
     private static final class Pending {
         private final String user;
+        /** The node of the cluster where the page saved; null for this node. */
+        private final String node;
         private final long deadline;
 
-        private Pending(String user, long deadline) {
+        private Pending(String user, String node, long deadline) {
             this.user = user;
+            this.node = node;
             this.deadline = deadline;
+        }
+
+        private ConfigChange.Origin origin() {
+            return node == null ? ConfigChange.Origin.PAGE : ConfigChange.Origin.CLUSTER;
         }
     }
 }

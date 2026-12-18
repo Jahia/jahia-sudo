@@ -4,6 +4,7 @@ import org.jahia.community.sudo.admin.NotificationStatus;
 import org.jahia.community.sudo.admin.SettingsAdminService;
 import org.jahia.community.sudo.config.SudoSettings;
 import org.jahia.community.sudo.elevation.ElevationService;
+import org.jahia.community.sudo.elevation.RevocationReach;
 import org.junit.Before;
 import org.junit.Test;
 
@@ -11,6 +12,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -131,13 +133,39 @@ public class SudoCommandsTest {
     }
 
     @Test
-    public void revokeAllEndsEveryElevationOfTheNode() {
-        RevokeAllCommand command = new RevokeAllCommand();
-        command.setElevationService(service);
+    public void revokeAllEndsEveryElevationOfTheCluster() {
+        when(service.revokeAll()).thenReturn(RevocationReach.EVERY_NODE);
 
-        String output = String.valueOf(command.execute());
+        String output = revokeAll();
 
         verify(service).revokeAll();
-        assertTrue(output, output.contains("each node"));
+        assertTrue(output, output.contains("Every elevation is ended"));
+        assertTrue(output, output.contains("The other nodes of the cluster end theirs"));
+        assertTrue(output, output.contains("learns it when it starts"));
+    }
+
+    @Test
+    public void revokeAllSaysWhenTheOtherNodesWereNotTold() {
+        when(service.revokeAll()).thenReturn(RevocationReach.THIS_NODE_ONLY);
+
+        String output = revokeAll();
+
+        assertTrue(output, output.contains("Every elevation of this node is ended"));
+        assertTrue(output, output.contains("run the command on each node"));
+    }
+
+    @Test
+    public void revokeAllOnASingleServerSpeaksOfNoNode() {
+        when(service.revokeAll()).thenReturn(RevocationReach.THIS_SERVER);
+
+        String output = revokeAll();
+
+        assertEquals("Every elevation is ended.", output);
+    }
+
+    private String revokeAll() {
+        RevokeAllCommand command = new RevokeAllCommand();
+        command.setElevationService(service);
+        return String.valueOf(command.execute());
     }
 }

@@ -154,4 +154,41 @@ public class ConfigChangeTrackerTest {
         assertTrue(on.isToNotify());
         assertFalse(on.isLastNotification());
     }
+
+    @Test
+    public void aSaveThatAnotherNodeAnnouncedIsAChangeOfTheClusterWithItsAuthorAndItsNode() {
+        Map<String, String> saved = of("enabled", "false", "elevation.durationSeconds", "900");
+        tracker.expectFromCluster(ConfigProperties.revision(saved), "jane", "node-b");
+
+        ConfigChange change = tracker.update(saved);
+
+        assertEquals(ConfigChange.Origin.CLUSTER, change.getOrigin());
+        assertEquals("jane", change.getUser());
+        assertEquals("node-b", change.getNode());
+    }
+
+    @Test
+    public void aSaveOfThisNodeHasNoNode() {
+        Map<String, String> saved = of("enabled", "false", "elevation.durationSeconds", "900");
+        tracker.expect(ConfigProperties.revision(saved), "jane");
+
+        ConfigChange change = tracker.update(saved);
+
+        assertEquals(ConfigChange.Origin.PAGE, change.getOrigin());
+        assertNull(change.getNode());
+    }
+
+    @Test
+    public void aChangeThatWaitedForItsAnnouncementTakesTheAuthorAndTheNode() {
+        ConfigChange file = tracker.update(of("enabled", "false", "elevation.durationSeconds", "900"));
+
+        ConfigChange attributed = file.fromCluster("jane", "node-b");
+
+        assertEquals(ConfigChange.Origin.FILE, file.getOrigin());
+        assertEquals(ConfigChange.Origin.CLUSTER, attributed.getOrigin());
+        assertEquals("jane", attributed.getUser());
+        assertEquals("node-b", attributed.getNode());
+        assertEquals(file.getKeys(), attributed.getKeys());
+        assertEquals(file.getTime(), attributed.getTime());
+    }
 }
