@@ -191,8 +191,10 @@ the origin of a request in the header `Origin`, or in the header `Referer`. A br
 headers. A script must send the header `Origin` with the URL of the Jahia server, or Jahia answers
 `Permission denied`.
 
-The file `org.jahia.bundles.api.authorization-jahia-sudo.yml` holds this rule. It only lets the
-request reach the module. The module then applies its own checks to each request.
+The file `org.jahia.bundles.api.authorization-jahia-sudo.yml` holds this rule, under the name
+`jahia-sudo`. It only lets the request reach the module. The module then applies its own checks to
+each request. Jahia installs the file again at each start of the module, so a change in the copy of
+the server is lost.
 
 Read the elevation of the current session:
 
@@ -393,11 +395,13 @@ Set `rootLogin.trustContainerAddress = true` only in one of these two cases:
 In each other case, a machine with a private address can choose the address that the module sees.
 
 `rootLogin.trustContainerAddress` applies when no header is named, and when the named header is
-`X-Forwarded-For`. When `rootLogin.clientIpHeader` names another header, the module ignores
-`rootLogin.trustContainerAddress` and writes a warning.
+the header that the valve reads. When `rootLogin.clientIpHeader` names another header, the module
+ignores `rootLogin.trustContainerAddress` and writes a warning.
 
-The module expects that the valve reads `X-Forwarded-For`. If the attribute `remoteIpHeader` of the
-valve names another header, do not name this other header in `rootLogin.clientIpHeader`.
+The valve reads `X-Forwarded-For` unless its attribute `remoteIpHeader` names another header. The
+module asks Tomcat which header each `RemoteIpValve` reads, and the rules of this section apply to
+that header. If `rootLogin.clientIpHeader` names a header that the valve reads, the module writes a
+warning. If Tomcat does not answer, the rules apply to `X-Forwarded-For`.
 
 The Karaf command `sudo:status` shows where the module reads the address.
 
@@ -429,7 +433,7 @@ is 0 only if every spec passed.
 | `01-deployment.cy.ts` | The module starts on Jahia, reads its configuration and adds its GraphQL fields. Jahia opens these fields to a page of the same server only. |
 | `02-elevation.cy.ts` | A user elevates with a password, and the elevation ends. The rules, the targets and the limit of attempts apply. |
 | `03-root-login.cy.ts` | The module refuses the direct login of root by address. The module reads the address of a client from the header that the operator named. |
-| `04-locked-out.cy.ts` | Root cannot sign in from any address, and a user gets the access back through an elevation. The module does not trust an address that Tomcat read in `X-Forwarded-For`. |
+| `04-locked-out.cy.ts` | Root cannot sign in from any address, and a user gets the access back through an elevation. The module does not trust an address that Tomcat read in `X-Forwarded-For`. The module asks Tomcat which header its valve reads. |
 
 Each spec acts as a user who is not a privileged user, and as a visitor, not only as root.
 
@@ -440,8 +444,9 @@ scripts, or write it in a file `tests/.env`. Git ignores this file.
 `ci.startup.sh` reads the licence from the variable `JAHIA_LICENSE`, in base64. If the variable is
 empty, the script reads the file `/tmp/license.xml`.
 
-Jahia answers on `http://localhost:8080`, on this machine only. The stack uses the password
-`root1234` for root. Do not use the stack for another purpose than the tests.
+Jahia answers on `http://localhost:8080`, on this machine only, and the variable `JAHIA_PORT`
+changes the port. The stack uses the password `root1234` for root, so do not use the stack for
+another purpose than the tests.
 
 The test stack differs from a real server in one point. The file
 `tests/assets/org.jahia.bundles.api.authorization-sudo-e2e.yml` lets each request read the name of
@@ -463,6 +468,9 @@ The end-to-end tests do not cover these cases:
 - The provisioning API and the JCR commands API refuse a request that signed in through an HTTP
   session. An elevation does not apply to these two APIs.
 - The module has no user interface.
+- During an elevation, a script that runs in a page of the Jahia server acts as the target account.
+  A session of root has the same risk. Such a script can also read the state of an elevation and
+  end the elevation. Keep an elevation short, and call `sudo.drop` when the work is done.
 - `rootLogin = deny` covers HTTP requests. It does not cover the Karaf SSH console.
 - Code that runs inside a request can sign a user in without the authentication pipeline, for
   example a login mutation of another module. When `rootLogin` is `deny` and such code signs root in,
