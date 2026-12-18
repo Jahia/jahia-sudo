@@ -63,19 +63,24 @@ public final class IpAllowList {
             if (entry.isEmpty()) {
                 continue;
             }
-            Optional<Block> block = readBlock(entry);
-            if (block.isEmpty()) {
-                warnings.add("Allowed address '" + SudoAudit.clean(entry)
-                        + "' ignored: write an IPv4 or IPv6 address, or a CIDR block such as 10.0.0.0/8");
-                continue;
-            }
-            if (block.get().prefixBits == 0) {
-                warnings.add("Allowed address '" + SudoAudit.clean(entry) + "' matches every address of its family");
-            }
-            blocks.add(block.get());
-            entries.add(entry);
+            readEntry(entry, warnings).ifPresent(block -> {
+                blocks.add(block);
+                entries.add(entry);
+            });
         }
         return new IpAllowList(blocks, entries);
+    }
+
+    /** Reads one entry, and tells the operator when it is left out or when it is too wide. */
+    private static Optional<Block> readEntry(String entry, List<String> warnings) {
+        Optional<Block> block = readBlock(entry);
+        if (block.isEmpty()) {
+            warnings.add("Allowed address '" + SudoAudit.clean(entry)
+                    + "' ignored: write an IPv4 or IPv6 address, or a CIDR block such as 10.0.0.0/8");
+        } else if (block.get().prefixBits == 0) {
+            warnings.add("Allowed address '" + SudoAudit.clean(entry) + "' matches every address of its family");
+        }
+        return block;
     }
 
     public boolean isEmpty() {

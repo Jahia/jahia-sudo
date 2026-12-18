@@ -5,6 +5,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
@@ -19,6 +20,7 @@ import javax.servlet.http.HttpServletRequest;
 
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.MockedStatic;
 
 public class ClientAddressSourceTest {
 
@@ -407,15 +409,31 @@ public class ClientAddressSourceTest {
     public void takesTheUsualHeaderForTheOneOfTheContainerWhenJmxIsNotThere() {
         // The bundle imports the JMX packages as optional ones. Without them, the class that
         // asks the container cannot load.
-        Set<String> headers = ClientAddressSource.headersOfTheContainer(() -> {
-            throw new NoClassDefFoundError("javax/management/MBeanServer");
-        });
+        try (MockedStatic<ContainerHeaders> container = mockStatic(ContainerHeaders.class)) {
+            container.when(ContainerHeaders::read).thenThrow(new NoClassDefFoundError("javax/management/MBeanServer"));
 
-        assertTrue(headers.isEmpty());
+            assertTrue(ClientAddressSource.headersOfTheContainer().isEmpty());
+        }
     }
 
     @Test
     public void givesTheAnswerOfTheContainerWhenThereIsOne() {
-        assertEquals(Set.of("x-real-ip"), ClientAddressSource.headersOfTheContainer(() -> Set.of("x-real-ip")));
+        try (MockedStatic<ContainerHeaders> container = mockStatic(ContainerHeaders.class)) {
+            container.when(ContainerHeaders::read).thenReturn(Set.of("x-real-ip"));
+
+            assertEquals(Set.of("x-real-ip"), ClientAddressSource.headersOfTheContainer());
+        }
+    }
+
+    @Test
+    public void readsTheSourceWithTheAnswerOfTheContainer() {
+        try (MockedStatic<ContainerHeaders> container = mockStatic(ContainerHeaders.class)) {
+            container.when(ContainerHeaders::read).thenReturn(Set.of("x-real-ip"));
+
+            ClientAddressSource.read(Map.of("rootLogin.clientIpHeader", "X-Real-IP"), warnings);
+        }
+
+        assertEquals(1, warnings.size());
+        assertTrue(warnings.get(0), warnings.get(0).contains("which the servlet container reads"));
     }
 }

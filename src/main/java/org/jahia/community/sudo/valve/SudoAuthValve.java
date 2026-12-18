@@ -169,13 +169,23 @@ public class SudoAuthValve extends BaseAuthValve {
         return true;
     }
 
+    /** A valve is the one that its identifier names, as for every valve of the core. */
+    @Override
+    public boolean equals(Object obj) {
+        return super.equals(obj);
+    }
+
+    @Override
+    public int hashCode() {
+        return super.hashCode();
+    }
+
     private static void auditRefusal(String via, HttpServletRequest request, RootLoginSettings rootLogin) {
         // "address" is what the allow-list was asked about, and "remote" what the container gives:
         // they differ behind a proxy, and "address=-" means that the module knows no address.
-        SudoAudit.LOG.warn("sudo: ROOT_LOGIN_REFUSED via={} address={} remote={} method={} uri={}", via,
-                SudoAudit.clean(rootLogin.getClientAddressSource().resolve(request)),
-                SudoAudit.clean(request.getRemoteAddr()),
-                SudoAudit.clean(request.getMethod()), SudoAudit.clean(request.getRequestURI()));
+        SudoAudit.warn("sudo: ROOT_LOGIN_REFUSED via={} address={} remote={} method={} uri={}", via,
+                rootLogin.getClientAddressSource().resolve(request), request.getRemoteAddr(),
+                request.getMethod(), request.getRequestURI());
     }
 
     /**
@@ -201,9 +211,8 @@ public class SudoAuthValve extends BaseAuthValve {
         }
         elevationService.resolve(request, user).ifPresent(active -> {
             authContext.getSessionFactory().setCurrentUser(active.getTargetUser());
-            SudoAudit.LOG.info("sudo: ACCESS_CHECK user={} target={} method={} uri={}",
-                    SudoAudit.clean(user.getUsername()), SudoAudit.clean(active.getTargetUser().getUsername()),
-                    SudoAudit.clean(request.getMethod()), SudoAudit.clean(request.getRequestURI()));
+            SudoAudit.info("sudo: ACCESS_CHECK user={} target={} method={} uri={}", user.getUsername(),
+                    active.getTargetUser().getUsername(), request.getMethod(), request.getRequestURI());
         });
     }
 }

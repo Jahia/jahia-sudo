@@ -157,9 +157,8 @@ public class SudoFilter extends AbstractServletFilter {
         String targetName = SudoAudit.clean(targetUser.getUsername());
         request.setAttribute(SudoConstants.REQUEST_ATTR_REAL_USER, realName);
         request.setAttribute(SudoConstants.REQUEST_ATTR_TARGET_USER, targetName);
-        SudoAudit.LOG.info("sudo: REQUEST user={} target={} method={} uri={} ip={}", realName, targetName,
-                SudoAudit.clean(request.getMethod()), SudoAudit.clean(request.getRequestURI()),
-                SudoAudit.clean(request.getRemoteAddr()));
+        SudoAudit.info("sudo: REQUEST user={} target={} method={} uri={} ip={}", realName, targetName,
+                request.getMethod(), request.getRequestURI(), request.getRemoteAddr());
         Collection<ScopeDefinition> scopesOfRealUser = copyOfCurrentScopes();
         try {
             sessionFactory.setCurrentUser(targetUser);
@@ -228,10 +227,9 @@ public class SudoFilter extends AbstractServletFilter {
         try {
             RootLoginSettings rootLogin = elevationService.getSettings().getRootLogin();
             if (RootLoginGate.isBlocked(rootLogin, request) && RootLoginGate.endRootSession(request)) {
-                SudoAudit.LOG.warn("sudo: ROOT_LOGIN_REFUSED via=request address={} remote={} method={} uri={}",
-                        SudoAudit.clean(rootLogin.getClientAddressSource().resolve(request)),
-                        SudoAudit.clean(request.getRemoteAddr()),
-                        SudoAudit.clean(request.getMethod()), SudoAudit.clean(request.getRequestURI()));
+                SudoAudit.warn("sudo: ROOT_LOGIN_REFUSED via=request address={} remote={} method={} uri={}",
+                        rootLogin.getClientAddressSource().resolve(request), request.getRemoteAddr(),
+                        request.getMethod(), request.getRequestURI());
             }
         } catch (RuntimeException e) {
             LOGGER.error("Cannot check the session for a direct login of root", e);
@@ -253,8 +251,8 @@ public class SudoFilter extends AbstractServletFilter {
             String storedPath = ((JahiaUser) stored).getLocalPath();
             if (storedPath != null && storedPath.equals(targetUser.getLocalPath())
                     && !storedPath.equals(realUser.getLocalPath())) {
-                SudoAudit.LOG.error("sudo: SESSION_INVALIDATED an elevated request of {} stored {} in the session",
-                        SudoAudit.clean(realUser.getLocalPath()), SudoAudit.clean(storedPath));
+                SudoAudit.error("sudo: SESSION_INVALIDATED an elevated request of {} stored {} in the session",
+                        realUser.getLocalPath(), storedPath);
                 session.invalidate();
             }
         } catch (IllegalStateException e) {

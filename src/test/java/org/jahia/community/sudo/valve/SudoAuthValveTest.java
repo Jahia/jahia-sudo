@@ -24,6 +24,8 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.notNull;
@@ -467,5 +469,25 @@ public class SudoAuthValveTest {
 
         verify(valveContext).invokeNext(authContext);
         verify(sessionFactory).setCurrentUser(null);
+    }
+
+    @Test
+    public void isTheSameValveAsAnotherOneWithItsIdentifier() {
+        SudoAuthValve other = new SudoAuthValve();
+        other.setElevationService(mock(ElevationService.class));
+        valve.setId(SudoAuthValve.VALVE_ID);
+        other.setId(SudoAuthValve.VALVE_ID);
+
+        assertEquals(valve, other);
+        assertEquals(valve.hashCode(), other.hashCode());
+    }
+
+    @Test
+    public void isNotTheSameValveAsOneWithAnotherIdentifier() {
+        SudoAuthValve other = new SudoAuthValve();
+        valve.setId(SudoAuthValve.VALVE_ID);
+        other.setId("anotherValve");
+
+        assertNotEquals(valve, other);
     }
 }

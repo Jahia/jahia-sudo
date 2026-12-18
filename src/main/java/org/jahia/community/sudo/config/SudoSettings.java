@@ -4,6 +4,7 @@ import org.jahia.community.sudo.SudoConstants;
 import org.jahia.community.sudo.policy.PolicyRule;
 import org.jahia.community.sudo.policy.SudoPolicy;
 import org.jahia.community.sudo.rootlogin.RootLoginSettings;
+import org.jahia.services.usermanager.JahiaGroupManagerService;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -58,24 +59,19 @@ public final class SudoSettings {
     private static final Pattern TARGET = Pattern.compile("[^|/\\s\\p{Cntrl}]{1,255}");
     private static final Pattern PROOF = Pattern.compile("[a-z0-9_-]{1,32}");
     /** Groups that hold every user: a rule that names one would let anybody elevate. */
-    private static final Set<String> EVERYONE_GROUPS = Set.of("guest", "users", "site-users");
+    private static final Set<String> EVERYONE_GROUPS = Set.of(JahiaGroupManagerService.GUEST_GROUPNAME,
+            JahiaGroupManagerService.USERS_GROUPNAME, JahiaGroupManagerService.SITE_USERS_GROUPNAME);
 
     private final boolean enabled;
-    private final int durationSeconds;
-    private final int maxAttempts;
-    private final int attemptWindowSeconds;
-    private final int factorMinAgeSeconds;
+    private final Limits limits;
     private final List<PolicyRule> rules;
     private final RootLoginSettings rootLogin;
     private final List<String> warnings;
 
-    private SudoSettings(boolean enabled, int durationSeconds, int maxAttempts, int attemptWindowSeconds,
-            int factorMinAgeSeconds, List<PolicyRule> rules, RootLoginSettings rootLogin, List<String> warnings) {
+    private SudoSettings(boolean enabled, Limits limits, List<PolicyRule> rules, RootLoginSettings rootLogin,
+            List<String> warnings) {
         this.enabled = enabled;
-        this.durationSeconds = durationSeconds;
-        this.maxAttempts = maxAttempts;
-        this.attemptWindowSeconds = attemptWindowSeconds;
-        this.factorMinAgeSeconds = factorMinAgeSeconds;
+        this.limits = limits;
         this.rules = Collections.unmodifiableList(new ArrayList<>(rules));
         this.rootLogin = rootLogin;
         this.warnings = Collections.unmodifiableList(new ArrayList<>(warnings));
@@ -85,9 +81,10 @@ public final class SudoSettings {
      * @return settings that allow nothing; the state of the module before it reads its configuration
      */
     public static SudoSettings disabled() {
-        return new SudoSettings(false, DEFAULT_DURATION_SECONDS, DEFAULT_MAX_ATTEMPTS,
-                DEFAULT_ATTEMPT_WINDOW_SECONDS, DEFAULT_FACTOR_MIN_AGE_SECONDS, Collections.emptyList(),
-                RootLoginSettings.open(), Collections.emptyList());
+        Limits defaults = new Limits(DEFAULT_DURATION_SECONDS, DEFAULT_MAX_ATTEMPTS, DEFAULT_ATTEMPT_WINDOW_SECONDS,
+                DEFAULT_FACTOR_MIN_AGE_SECONDS);
+        return new SudoSettings(false, defaults, Collections.emptyList(), RootLoginSettings.open(),
+                Collections.emptyList());
     }
 
     /**
@@ -116,7 +113,8 @@ public final class SudoSettings {
         // Root may only be refused a direct login while an elevation can still lead to it.
         boolean rootReachable = enabled && SudoPolicy.grantsTarget(rules, SudoConstants.ROOT_TARGET);
         RootLoginSettings rootLogin = RootLoginSettings.read(values, rootReachable, warnings);
-        return new SudoSettings(enabled, duration, maxAttempts, window, factorMinAge, rules, rootLogin, warnings);
+        Limits limits = new Limits(duration, maxAttempts, window, factorMinAge);
+        return new SudoSettings(enabled, limits, rules, rootLogin, warnings);
     }
 
     private static boolean readEnabled(String value, List<String> warnings) {
@@ -243,17 +241,17 @@ public final class SudoSettings {
 
     /** @return how long an elevation lasts, in seconds; it is not extended by activity */
     public int getDurationSeconds() {
-        return durationSeconds;
+        return limits.durationSeconds;
     }
 
     /** @return how many failed proofs a user may give within the attempt window */
     public int getMaxAttempts() {
-        return maxAttempts;
+        return limits.maxAttempts;
     }
 
     /** @return length of the attempt window, in seconds */
     public int getAttemptWindowSeconds() {
-        return attemptWindowSeconds;
+        return limits.attemptWindowSeconds;
     }
 
     /**
@@ -261,7 +259,7 @@ public final class SudoSettings {
      *         authenticator, for example) for the proof to count
      */
     public int getFactorMinAgeSeconds() {
-        return factorMinAgeSeconds;
+        return limits.factorMinAgeSeconds;
     }
 
     /** @return the rules, ordered by identifier; cannot be modified */
@@ -277,5 +275,20 @@ public final class SudoSettings {
     /** @return what the operator should fix in the configuration; cannot be modified */
     public List<String> getWarnings() {
         return warnings;
+    }
+
+    /** The durations and the counts of the configuration. Immutable. */
+    private static final class Limits {
+        private final int durationSeconds;
+        private final int maxAttempts;
+        private final int attemptWindowSeconds;
+        private final int factorMinAgeSeconds;
+
+        private Limits(int durationSeconds, int maxAttempts, int attemptWindowSeconds, int factorMinAgeSeconds) {
+            this.durationSeconds = durationSeconds;
+            this.maxAttempts = maxAttempts;
+            this.attemptWindowSeconds = attemptWindowSeconds;
+            this.factorMinAgeSeconds = factorMinAgeSeconds;
+        }
     }
 }

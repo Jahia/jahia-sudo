@@ -7,7 +7,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 import javax.servlet.http.HttpServletRequest;
@@ -53,6 +52,9 @@ public final class ClientAddressSource {
     static final String KEY_HEADER = "rootLogin.clientIpHeader";
     static final String KEY_POSITION = "rootLogin.clientIpPosition";
     static final String KEY_TRUST_CONTAINER = "rootLogin.trustContainerAddress";
+
+    /** Start of each warning about the header that the configuration names. */
+    private static final String HEADER_NAMED = "'" + KEY_HEADER + "' names the header ";
 
     /**
      * Set by the RemoteIpValve of Tomcat on each request whose peer it takes for a proxy, whether
@@ -113,18 +115,18 @@ public final class ClientAddressSource {
      * @param warnings receives what the operator should fix
      */
     public static ClientAddressSource read(Map<String, String> values, List<String> warnings) {
-        // A lambda, and not a method reference: the class that asks the container must load
-        // inside the method that handles a failure to load it.
-        return read(values, warnings, headersOfTheContainer(() -> ContainerHeaders.read()));
+        return read(values, warnings, headersOfTheContainer());
     }
 
     /**
      * The bundle imports the JMX packages as optional ones. Without them, the container gives no
-     * answer, and the module keeps the usual header for the one of the container.
+     * answer, and the module keeps the usual header for the one of the container. The class that
+     * asks the container is named here only, so that it loads inside the block that handles a
+     * failure to load it.
      */
-    static Set<String> headersOfTheContainer(Supplier<Set<String>> container) {
+    static Set<String> headersOfTheContainer() {
         try {
-            return container.get();
+            return ContainerHeaders.read();
         } catch (LinkageError e) {
             LOGGER.warn("Cannot ask the servlet container which header holds the address of a client,"
                     + " because JMX is not available: {}", e.toString());
@@ -160,11 +162,11 @@ public final class ClientAddressSource {
                 ? USUAL_HEADER_OF_THE_CONTAINER.equals(lowerCase(header))
                 : isNamedByTheContainer;
         if (trustContainerAddress && !isHeaderOfTheContainer) {
-            warnings.add("'" + KEY_TRUST_CONTAINER + "' is ignored: '" + KEY_HEADER + "' names the header "
-                    + header + ", which is then the only source of the address");
+            warnings.add("'" + KEY_TRUST_CONTAINER + "' is ignored: " + HEADER_NAMED + header
+                    + ", which is then the only source of the address");
         }
         if (isNamedByTheContainer && !trustContainerAddress) {
-            warnings.add("'" + KEY_HEADER + "' names the header " + header + ", which the servlet container reads"
+            warnings.add(HEADER_NAMED + header + ", which the servlet container reads"
                     + " before the module and leaves with the part that it did not trust: the module knows no"
                     + " address for a request that the container marked. Name a header that the container does"
                     + " not read, or see '" + KEY_TRUST_CONTAINER + "'");
@@ -183,7 +185,7 @@ public final class ClientAddressSource {
             return false;
         }
         if (HEADER_FORWARDED.equalsIgnoreCase(header)) {
-            warnings.add("'" + KEY_HEADER + "' names the header " + HEADER_FORWARDED + ", which the module cannot"
+            warnings.add(HEADER_NAMED + HEADER_FORWARDED + ", which the module cannot"
                     + " read: no address is known, so no address is allowed. Name a header that holds addresses only");
             return false;
         }

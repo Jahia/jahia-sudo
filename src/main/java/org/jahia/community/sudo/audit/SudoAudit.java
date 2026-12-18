@@ -6,17 +6,53 @@ import org.slf4j.LoggerFactory;
 
 /**
  * The audit trail of the module: one logger with a fixed name, so that an operator can send it to
- * a file of its own.
+ * a file of its own. Every value of an entry is cleaned before it is written, so a caller cannot
+ * forget to do it.
  */
 public final class SudoAudit {
 
-    /** Logger of the audit trail. */
-    public static final Logger LOG = LoggerFactory.getLogger(SudoConstants.AUDIT_LOGGER);
+    private static final Logger LOG = LoggerFactory.getLogger(SudoConstants.AUDIT_LOGGER);
 
     private static final int MAX_LENGTH = 200;
 
     private SudoAudit() {
         // static helpers only
+    }
+
+    /**
+     * Writes an entry about something that is expected, such as an elevation that is granted.
+     *
+     * @param format the entry, with one <code>{}</code> for each value
+     * @param values the values; each one is cleaned first
+     */
+    public static void info(String format, Object... values) {
+        if (LOG.isInfoEnabled()) {
+            LOG.info(format, cleaned(values));
+        }
+    }
+
+    /**
+     * Writes an entry about something that an operator should look at, such as a refusal.
+     *
+     * @param format the entry, with one <code>{}</code> for each value
+     * @param values the values; each one is cleaned first
+     */
+    public static void warn(String format, Object... values) {
+        if (LOG.isWarnEnabled()) {
+            LOG.warn(format, cleaned(values));
+        }
+    }
+
+    /**
+     * Writes an entry about something that must not happen, such as a session that the module ends.
+     *
+     * @param format the entry, with one <code>{}</code> for each value
+     * @param values the values; each one is cleaned first
+     */
+    public static void error(String format, Object... values) {
+        if (LOG.isErrorEnabled()) {
+            LOG.error(format, cleaned(values));
+        }
     }
 
     /**
@@ -37,6 +73,15 @@ public final class SudoAudit {
             cleaned.append(breaksALogLine(c) ? '_' : c);
         }
         return cleaned.toString();
+    }
+
+    /** The text of each value, cleaned: a number or a constant is written as its text. */
+    private static Object[] cleaned(Object[] values) {
+        Object[] cleaned = new Object[values.length];
+        for (int i = 0; i < values.length; i++) {
+            cleaned[i] = clean(values[i] == null ? null : values[i].toString());
+        }
+        return cleaned;
     }
 
     /** Control characters, and the two Unicode separators that some log viewers start a new line on. */

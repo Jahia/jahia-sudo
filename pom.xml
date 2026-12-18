@@ -124,6 +124,13 @@
             <version>2.23.1</version>
             <scope>test</scope>
         </dependency>
+        <!-- The test of the audit trail reads what the audit logger writes. -->
+        <dependency>
+            <groupId>org.apache.logging.log4j</groupId>
+            <artifactId>log4j-core</artifactId>
+            <version>2.23.1</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
