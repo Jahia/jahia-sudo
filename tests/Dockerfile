@@ -25,7 +25,9 @@ RUN CI=true yarn install --immutable \
     && /home/jahians/node_modules/.bin/cypress install
 
 COPY --chmod=644 cypress.config.ts tsconfig.json reporter-config.json set-env.sh provisioning-manifest-build.yml /home/jahians/
-COPY --chmod=755 env.run.sh /home/jahians/
+# The cluster stack (docker-compose.cluster.yml) runs env.run.cluster.sh with its own manifest.
+COPY --chmod=644 provisioning-manifest-cluster.yml /home/jahians/
+COPY --chmod=755 env.run.sh env.run.cluster.sh /home/jahians/
 COPY --chmod=755 cypress /home/jahians/cypress
 COPY --chmod=755 assets /home/jahians/assets
 COPY --chmod=755 artifacts /home/jahians/artifacts
