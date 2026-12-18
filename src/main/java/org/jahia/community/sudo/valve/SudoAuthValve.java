@@ -21,6 +21,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
+import java.io.IOException;
 
 /**
  * First valve of the authentication pipeline. Being first, it runs after all the others have
@@ -28,7 +30,9 @@ import javax.servlet.http.HttpServletRequest;
  * <p>
  * It applies an elevation to the runs of the pipeline that are not the one of the core session
  * filter. In the core that is the filter that protects the system tools: it runs the pipeline
- * itself, before the session filter, and never stores the user in the HTTP session. The run of the
+ * itself, before the session filter. Up to Jahia 8.2.3.7 it keeps its login in the HTTP session and
+ * skips the pipeline on the next requests; the {@code ShiroSessionFilter} of this module removes
+ * that login around each request, so this valve is asked on every guarded request. The run of the
  * session filter is left alone on purpose: that filter stores the user it gets in the session, so
  * the servlet filter of this module switches the identity after it.
  * <p>
@@ -47,6 +51,8 @@ public class SudoAuthValve extends BaseAuthValve {
     private static final int FIRST = 0;
     private static final String VIA_SESSION = "session";
     private static final String VIA_VALVE = "valve";
+    /** The login page of the core, which its access check of the system tools also sends to. */
+    private static final String LOGIN_PAGE = "/cms/login";
 
     private Pipeline authPipeline;
     private ElevationService elevationService;
@@ -102,7 +108,7 @@ public class SudoAuthValve extends BaseAuthValve {
         }
         RootLoginSettings rootLogin = settings.getRootLogin();
         boolean rootRefused = request != null && RootLoginGate.isBlocked(rootLogin, request);
-        if (rootRefused && refusesRootCredentials(request, rootLogin)) {
+        if (rootRefused && refusesRootCredentials(authContext, rootLogin)) {
             // The other valves do not run: nothing checks the password.
             return;
         }
@@ -121,7 +127,8 @@ public class SudoAuthValve extends BaseAuthValve {
      * Refuses a request that brings the name of root and a password, before the password is checked.
      * The request goes on with no user, and the login servlet answers as for a wrong password.
      */
-    private boolean refusesRootCredentials(HttpServletRequest request, RootLoginSettings rootLogin) {
+    private boolean refusesRootCredentials(AuthValveContext authContext, RootLoginSettings rootLogin) {
+        HttpServletRequest request = authContext.getRequest();
         String via;
         try {
             via = RootLoginGate.rootCredentialsIn(request, userManager.getRootUserName());
@@ -137,7 +144,7 @@ public class SudoAuthValve extends BaseAuthValve {
             if (RootLoginGate.VIA_FORM.equals(via)) {
                 request.setAttribute(LoginEngineAuthValveImpl.VALVE_RESULT, LoginEngineAuthValveImpl.UNKNOWN_USER);
             }
-            RootLoginGate.endRootSession(request);
+            endRootSession(authContext);
             auditRefusal(via, request, rootLogin);
         } catch (RuntimeException e) {
             LOGGER.error("The login of root is refused, but what follows the refusal failed", e);
@@ -158,7 +165,7 @@ public class SudoAuthValve extends BaseAuthValve {
         authContext.getSessionFactory().setCurrentUser(null);
         HttpServletRequest request = authContext.getRequest();
         try {
-            RootLoginGate.endRootSession(request);
+            endRootSession(authContext);
             if (LoginEngineAuthValveImpl.OK.equals(request.getAttribute(LoginEngineAuthValveImpl.VALVE_RESULT))) {
                 request.setAttribute(LoginEngineAuthValveImpl.VALVE_RESULT, LoginEngineAuthValveImpl.UNKNOWN_USER);
             }
@@ -178,6 +185,31 @@ public class SudoAuthValve extends BaseAuthValve {
     @Override
     public int hashCode() {
         return super.hashCode();
+    }
+
+    /**
+     * Ends the session of the request if it holds root. In the access check of the system tools,
+     * the Shiro filter of the core would then keep the refused request in the session that just
+     * ended, and fail the request with an error. The valve answers with the login page instead: an
+     * answer that is sent ends that check, and the page is not shown.
+     */
+    private static void endRootSession(AuthValveContext authContext) {
+        HttpServletRequest request = authContext.getRequest();
+        if (RootLoginGate.endRootSession(request) && runsBeforeTheSessionFilter(request)) {
+            sendToTheLoginPage(request, authContext.getResponse());
+        }
+    }
+
+    private static void sendToTheLoginPage(HttpServletRequest request, HttpServletResponse response) {
+        if (response == null || response.isCommitted()) {
+            return;
+        }
+        try {
+            response.sendRedirect(request.getContextPath() + LOGIN_PAGE);
+        } catch (IOException e) {
+            // Root stays refused: only the answer is lost.
+            LOGGER.warn("Cannot send the refused request to the login page", e);
+        }
     }
 
     private static void auditRefusal(String via, HttpServletRequest request, RootLoginSettings rootLogin) {

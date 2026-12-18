@@ -17,7 +17,9 @@ import org.junit.Test;
 import org.mockito.InOrder;
 
 import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
 import javax.servlet.http.HttpSession;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.HashMap;
@@ -27,12 +29,15 @@ import java.util.Optional;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.notNull;
 import static org.mockito.ArgumentMatchers.same;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -107,6 +112,12 @@ public class SudoAuthValveTest {
         when(session.getAttribute(Constants.SESSION_USER)).thenReturn(user);
         when(request.getSession(false)).thenReturn(session);
         return session;
+    }
+
+    private HttpServletResponse responseOfTheRequest() {
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        when(authContext.getResponse()).thenReturn(response);
+        return response;
     }
 
     private static JahiaUser user(String name) {
@@ -382,6 +393,96 @@ public class SudoAuthValveTest {
 
         verify(sessionFactory).setCurrentUser(null);
         verify(session).invalidate();
+    }
+
+    @Test
+    public void answersTheAccessCheckOfTheSystemToolsWithTheLoginPageWhenItEndsARootSession() throws Exception {
+        // The Shiro filter would store the refused request in the ended session, and fail.
+        configure("rootLogin", "deny");
+        runsBeforeTheSessionFilter();
+        when(sessionFactory.getCurrentUser()).thenReturn(root);
+        HttpSession session = sessionOf(root);
+        HttpServletResponse response = responseOfTheRequest();
+        when(request.getContextPath()).thenReturn("/ctx");
+
+        valve.invoke(authContext, valveContext);
+
+        InOrder order = inOrder(session, response);
+        order.verify(session).invalidate();
+        order.verify(response).sendRedirect("/ctx/cms/login");
+        verify(sessionFactory, times(2)).setCurrentUser(null); // the clean start, then the refusal
+    }
+
+    @Test
+    public void answersARefusedRootLoginOfTheAccessCheckWithTheLoginPageWhenItEndsARootSession() throws Exception {
+        configure("rootLogin", "deny");
+        runsBeforeTheSessionFilter();
+        postLoginForm("root");
+        sessionOf(root);
+        HttpServletResponse response = responseOfTheRequest();
+        when(request.getContextPath()).thenReturn("");
+
+        valve.invoke(authContext, valveContext);
+
+        verify(response).sendRedirect("/cms/login");
+    }
+
+    @Test
+    public void letsTheSessionFilterAnswerWhenItEndsARootSession() throws Exception {
+        configure("rootLogin", "deny");
+        when(sessionFactory.getCurrentUser()).thenReturn(root);
+        HttpSession session = sessionOf(root);
+        HttpServletResponse response = responseOfTheRequest();
+
+        valve.invoke(authContext, valveContext);
+
+        verify(session).invalidate();
+        verify(response, never()).sendRedirect(anyString());
+    }
+
+    @Test
+    public void letsTheAccessCheckAnswerWhenNoSessionWasEnded() throws Exception {
+        configure("rootLogin", "deny");
+        runsBeforeTheSessionFilter();
+        when(authContext.isAuthRetrievedFromSession()).thenReturn(false);
+        when(sessionFactory.getCurrentUser()).thenReturn(root);
+        sessionOf(alice);
+        HttpServletResponse response = responseOfTheRequest();
+
+        valve.invoke(authContext, valveContext);
+
+        verify(sessionFactory, times(2)).setCurrentUser(null); // the clean start, then the refusal
+        verify(response, never()).sendRedirect(anyString());
+    }
+
+    @Test
+    public void leavesACommittedResponseAlone() throws Exception {
+        configure("rootLogin", "deny");
+        runsBeforeTheSessionFilter();
+        when(sessionFactory.getCurrentUser()).thenReturn(root);
+        sessionOf(root);
+        HttpServletResponse response = responseOfTheRequest();
+        when(response.isCommitted()).thenReturn(true);
+
+        valve.invoke(authContext, valveContext);
+
+        verify(response, never()).sendRedirect(anyString());
+        verify(sessionFactory, times(2)).setCurrentUser(null); // the clean start, then the refusal
+    }
+
+    @Test
+    public void refusesRootEvenWhenTheLoginPageCannotBeSent() throws Exception {
+        configure("rootLogin", "deny");
+        runsBeforeTheSessionFilter();
+        when(sessionFactory.getCurrentUser()).thenReturn(root);
+        sessionOf(root);
+        HttpServletResponse response = responseOfTheRequest();
+        doThrow(new IOException("gone")).when(response).sendRedirect(anyString());
+
+        valve.invoke(authContext, valveContext);
+
+        verify(sessionFactory, times(2)).setCurrentUser(null); // the clean start, then the refusal
+        verify(elevationService, never()).resolve(any(), any());
     }
 
     @Test
