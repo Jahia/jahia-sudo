@@ -1,0 +1,76 @@
+{
+  "nav": {
+    "label": "Elevation",
+    "subtitle": "Not active",
+    "name": "Elevation: not active. Open to start an elevation.",
+    "elevated": {
+      "label": "Acting as {{target}}",
+      "remaining": "{{count}} min left",
+      "remaining_one": "{{count}} min left",
+      "remaining_other": "{{count}} min left",
+      "remaining_plural": "{{count}} min left",
+      "title": "Acting as {{target}}, {{count}} minute left",
+      "title_one": "Acting as {{target}}, {{count}} minute left",
+      "title_other": "Acting as {{target}}, {{count}} minutes left",
+      "title_plural": "Acting as {{target}}, {{count}} minutes left",
+      "name": "Acting as {{target}}, {{count}} min left. Elevation active: open to end it.",
+      "name_one": "Acting as {{target}}, {{count}} min left. Elevation active: open to end it.",
+      "name_other": "Acting as {{target}}, {{count}} min left. Elevation active: open to end it.",
+      "name_plural": "Acting as {{target}}, {{count}} min left. Elevation active: open to end it.",
+      "endingSoon": "Your elevation ends in less than a minute. The page will then reload: save your work now."
+    }
+  },
+  "elevate": {
+    "title": "Start an elevation",
+    "intro": "You will act as {{target}} for {{count}} minute.",
+    "intro_one": "You will act as {{target}} for {{count}} minute.",
+    "intro_other": "You will act as {{target}} for {{count}} minutes.",
+    "intro_plural": "You will act as {{target}} for {{count}} minutes.",
+    "reload": "When the elevation starts, the page reloads.",
+    "target": "Account to act as",
+    "proofType": "How you prove your identity",
+    "proof": {
+      "password": {
+        "choice": "My password",
+        "label": "Your password",
+        "hint": "Type your own password, not the password of {{target}}."
+      },
+      "totp": {
+        "choice": "A code from my authenticator app",
+        "label": "Code from your authenticator app",
+        "hint": "Type the code that your authenticator app shows now."
+      },
+      "other": {
+        "choice": "Proof: {{type}}",
+        "label": "Proof: {{type}}",
+        "hint": "Type the proof of your own identity."
+      }
+    },
+    "submit": "Start the elevation",
+    "submitting": "Checking…"
+  },
+  "elevated": {
+    "title": "Elevation active",
+    "who": "You signed in as {{realUser}}. You act as {{target}}.",
+    "remaining": "Time left: {{count}} minute.",
+    "remaining_one": "Time left: {{count}} minute.",
+    "remaining_other": "Time left: {{count}} minutes.",
+    "remaining_plural": "Time left: {{count}} minutes.",
+    "reload": "When you end the elevation, or when the time is over, the page reloads.",
+    "drop": "End the elevation",
+    "dropping": "Ending…",
+    "close": "Close"
+  },
+  "cancel": "Cancel",
+  "errors": {
+    "PROOF_FAILED": "The proof is not correct. Try again.",
+    "THROTTLED": "Too many attempts. Wait a few minutes, then try again.",
+    "NOT_ALLOWED": "No rule lets you act as this account with this proof.",
+    "PROOF_UNAVAILABLE": "The server cannot check this type of proof now.",
+    "TARGET_UNAVAILABLE": "This account does not exist or is locked.",
+    "DISABLED": "Elevation is switched off on this server.",
+    "ALREADY_ROOT": "You are already the root account.",
+    "NOT_SESSION_AUTHENTICATED": "Your session cannot start an elevation. Sign in again, then try again.",
+    "generic": "The server did not answer. Try again."
+  }
+}

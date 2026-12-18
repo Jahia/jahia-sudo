@@ -1,0 +1,76 @@
+{
+  "nav": {
+    "label": "Élévation",
+    "subtitle": "Inactive",
+    "name": "Élévation : inactive. Ouvrir pour démarrer une élévation.",
+    "elevated": {
+      "label": "En tant que {{target}}",
+      "remaining": "Reste {{count}} min",
+      "remaining_one": "Reste {{count}} min",
+      "remaining_other": "Reste {{count}} min",
+      "remaining_plural": "Reste {{count}} min",
+      "title": "En tant que {{target}}, reste {{count}} minute",
+      "title_one": "En tant que {{target}}, reste {{count}} minute",
+      "title_other": "En tant que {{target}}, reste {{count}} minutes",
+      "title_plural": "En tant que {{target}}, reste {{count}} minutes",
+      "name": "En tant que {{target}}, reste {{count}} min. Élévation active : ouvrir pour la terminer.",
+      "name_one": "En tant que {{target}}, reste {{count}} min. Élévation active : ouvrir pour la terminer.",
+      "name_other": "En tant que {{target}}, reste {{count}} min. Élévation active : ouvrir pour la terminer.",
+      "name_plural": "En tant que {{target}}, reste {{count}} min. Élévation active : ouvrir pour la terminer.",
+      "endingSoon": "Votre élévation se termine dans moins d'une minute. La page se rechargera alors : enregistrez votre travail maintenant."
+    }
+  },
+  "elevate": {
+    "title": "Démarrer une élévation",
+    "intro": "Vous agirez en tant que {{target}} pendant {{count}} minute.",
+    "intro_one": "Vous agirez en tant que {{target}} pendant {{count}} minute.",
+    "intro_other": "Vous agirez en tant que {{target}} pendant {{count}} minutes.",
+    "intro_plural": "Vous agirez en tant que {{target}} pendant {{count}} minutes.",
+    "reload": "Quand l'élévation démarre, la page se recharge.",
+    "target": "Compte à utiliser",
+    "proofType": "Comment vous prouvez votre identité",
+    "proof": {
+      "password": {
+        "choice": "Mon mot de passe",
+        "label": "Votre mot de passe",
+        "hint": "Saisissez votre propre mot de passe, pas celui de {{target}}."
+      },
+      "totp": {
+        "choice": "Un code de mon application d'authentification",
+        "label": "Code de votre application d'authentification",
+        "hint": "Saisissez le code que votre application d'authentification affiche maintenant."
+      },
+      "other": {
+        "choice": "Preuve : {{type}}",
+        "label": "Preuve : {{type}}",
+        "hint": "Saisissez la preuve de votre propre identité."
+      }
+    },
+    "submit": "Démarrer l'élévation",
+    "submitting": "Vérification…"
+  },
+  "elevated": {
+    "title": "Élévation active",
+    "who": "Vous êtes connecté en tant que {{realUser}}. Vous agissez en tant que {{target}}.",
+    "remaining": "Temps restant : {{count}} minute.",
+    "remaining_one": "Temps restant : {{count}} minute.",
+    "remaining_other": "Temps restant : {{count}} minutes.",
+    "remaining_plural": "Temps restant : {{count}} minutes.",
+    "reload": "Quand vous terminez l'élévation, ou quand le temps est écoulé, la page se recharge.",
+    "drop": "Terminer l'élévation",
+    "dropping": "Fin en cours…",
+    "close": "Fermer"
+  },
+  "cancel": "Annuler",
+  "errors": {
+    "PROOF_FAILED": "La preuve n'est pas correcte. Réessayez.",
+    "THROTTLED": "Trop de tentatives. Attendez quelques minutes, puis réessayez.",
+    "NOT_ALLOWED": "Aucune règle ne vous permet d'agir en tant que ce compte avec cette preuve.",
+    "PROOF_UNAVAILABLE": "Le serveur ne peut pas vérifier ce type de preuve pour le moment.",
+    "TARGET_UNAVAILABLE": "Ce compte n'existe pas ou il est verrouillé.",
+    "DISABLED": "L'élévation est désactivée sur ce serveur.",
+    "ALREADY_ROOT": "Vous êtes déjà le compte root.",
+    "NOT_SESSION_AUTHENTICATED": "Votre session ne peut pas démarrer d'élévation. Reconnectez-vous, puis réessayez.",
+    "generic": "Le serveur n'a pas répondu. Réessayez."
+  }
+}

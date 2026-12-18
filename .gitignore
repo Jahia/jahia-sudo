@@ -6,3 +6,9 @@ target/
 .project
 .classpath
 .DS_Store
+
+# Front end: the build output, and what the frontend-maven-plugin and yarn download
+node_modules/
+node/
+src/main/resources/javascript/apps
+yarn-error.log

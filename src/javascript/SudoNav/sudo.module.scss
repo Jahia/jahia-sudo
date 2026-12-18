@@ -1,0 +1,89 @@
+// The size of a target that WCAG 2.5.5 (AAA) asks for.
+$target-size: 44px;
+
+// The entry of the navigation bar. The class is doubled so that these rules win over the rules
+// of Moonstone for its own class, whatever the order in which the style sheets load.
+.navItem.navItem {
+    &:focus-visible {
+        outline: 3px solid var(--color-accent_light, #63d1ff);
+        outline-offset: 2px;
+    }
+
+    // The subtitle of Moonstone is 60% white on the dark bar, below 7:1: full white is above 15:1.
+    :global(.moonstone-subtitle) {
+        color: var(--color-light, #fff);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        transition: none;
+    }
+}
+
+// The elevated state shows in the text and the icon. This bar on the left adds a shape, never
+// the only sign of the state.
+.elevated.elevated {
+    box-shadow: inset 4px 0 0 var(--color-light, #fff);
+}
+
+.paragraph {
+    display: block;
+    margin: 0 0 var(--spacing-medium, 16px);
+}
+
+.field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-nano, 4px);
+    margin: 0 0 var(--spacing-medium, 16px);
+    border: 0;
+    padding: 0;
+}
+
+.label {
+    font-weight: 600;
+}
+
+.select {
+    min-height: $target-size;
+    font: inherit;
+}
+
+// Each choice is a target of 44 by 44 pixels at least, with its label.
+.choice {
+    display: flex;
+    min-height: $target-size;
+    gap: var(--spacing-small, 8px);
+    align-items: center;
+}
+
+// Dark red on white: 8.4:1. The text of the message says that it is an error.
+.error {
+    display: block;
+    margin: var(--spacing-small, 8px) 0 0;
+    color: #a00000;
+    font-weight: 600;
+}
+
+// Moonstone lays out the footer in reverse order; the buttons follow the order of the keyboard.
+.footer.footer {
+    flex-direction: row;
+    justify-content: flex-end;
+    gap: var(--spacing-small, 8px);
+
+    button {
+        min-height: $target-size;
+    }
+}
+
+// Read by a screen reader, not shown.
+.visuallyHidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+}
