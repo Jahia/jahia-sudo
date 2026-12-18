@@ -163,7 +163,7 @@ describe('Sudo for Jahia - the checks of the page of the settings', () => {
             });
         readSudoFile().then(file => expect(file.values['rule.deployers.target']).to.eq('sudo-e2e-deploy-account'));
 
-        // Felix FileInstall resolves an unknown variable to an empty value, which would mean root.
+        // Felix FileInstall resolves an unknown variable to an empty value, which the module refuses.
         // The backslash keeps the Groovy script that edits the file from reading the placeholder.
         editSudoFile('rule.deployers.target', '\\' + placeholder('nothing'));
         sudoState().then(state => expect(state, 'the module skips the rule').to.contain('RULES=0'));
@@ -173,5 +173,32 @@ describe('Sudo for Jahia - the checks of the page of the settings', () => {
                 'rule.deployers.target PLACEHOLDER'
             );
         });
+    });
+
+    it('skips a rule whose target the file leaves empty, instead of reading it as root', () => {
+        // Felix FileInstall writes this line for a placeholder whose variable is not set.
+        editSudoFile('rule.deployers.target', '');
+        sudoState().then(state => expect(state, 'the module skips the rule').to.contain('RULES=0'));
+        cy.login(EDITOR, USER_PASSWORD);
+        readSettings().then(settings => {
+            expect(settings.warnings.map(warning => `${warning.field} ${warning.code}`)).to.contain(
+                'rule.deployers.target INVALID_TARGET'
+            );
+        });
+    });
+
+    it('removes the key of a field that a save leaves empty, since the module refuses an empty value', () => {
+        configureSudo({...RULES, 'rootLogin.allowedIps': '10.0.0.1'}).then(output =>
+            expect(output).to.contain('WARNINGS=0')
+        );
+        cy.login(EDITOR, USER_PASSWORD);
+        readSettings()
+            .then(settings => saveSettings({...toInput(settings), allowedIps: []}, settings.revision))
+            .then(result => expect(result.status).to.eq('SAVED'));
+        readSudoFile().then(file => {
+            expect(file.values).not.to.have.property('rootLogin.allowedIps');
+            expect(file.values['rule.deployers.target']).to.eq('sudo-e2e-deploy-account');
+        });
+        readSettings().then(settings => expect(settings.warnings).to.deep.eq([]));
     });
 });
