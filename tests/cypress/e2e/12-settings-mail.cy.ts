@@ -35,6 +35,18 @@ describe('Sudo for Jahia - the mail about a change of the settings', () => {
         });
     });
 
+    it('names each entry that a list gained or lost', () => {
+        now().then(since => {
+            editSudoFile('rule.readers.users', 'sudo-e2e-other, sudo-e2e-newcomer');
+
+            waitForMail(since, [
+                '- rule.readers.users: sudo-e2e-reader -> sudo-e2e-other, sudo-e2e-newcomer',
+                '  added: sudo-e2e-other, sudo-e2e-newcomer',
+                '  removed: sudo-e2e-reader'
+            ]);
+        });
+    });
+
     it('sends one last mail when the notifications are turned off, then none', () => {
         cy.login();
         now().as('since');

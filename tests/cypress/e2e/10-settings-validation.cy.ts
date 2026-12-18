@@ -1,7 +1,8 @@
 import {createUser, deleteUser, grantRoles} from '@jahia/cypress';
-import {configureSudo, resetSudo, USER_PASSWORD, withRootHelpers} from './utils/sudo';
+import {configureSudo, resetSudo, sudoState, USER_PASSWORD, withRootHelpers} from './utils/sudo';
 import {
     auditLines,
+    editSudoFile,
     readSettings,
     readSudoFile,
     saveSettings,
@@ -28,6 +29,9 @@ const RULES: Record<string, string> = {
     'rule.deployers.users': 'sudo-e2e-deployer',
     'rule.deployers.target': 'sudo-e2e-deploy-account'
 };
+
+/** @returns the placeholder ${name} that Felix FileInstall resolves when it reads the file */
+const placeholder = (name: string): string => ['$', '{', name, '}'].join('');
 
 const sel = (role: string): string => `[data-sel-role="${role}"]`;
 
@@ -140,5 +144,34 @@ describe('Sudo for Jahia - the checks of the page of the settings', () => {
                 );
             })
         );
+    });
+
+    it('refuses a placeholder through the API, and never reads a placeholder of the file as root', () => {
+        cy.login(EDITOR, USER_PASSWORD);
+        readSettings()
+            .then(settings => {
+                const rules = settings.rules.map(rule => ({...rule, target: placeholder('nothing')}));
+                const allowedIps = [placeholder('env:IPS')];
+                return saveSettings({...toInput(settings), rules, allowedIps}, settings.revision);
+            })
+            .then(result => {
+                expect(result.status).to.eq('INVALID');
+                expect(result.fieldErrors.map(error => `${error.field} ${error.code}`)).to.deep.eq([
+                    'rootLogin.allowedIps PLACEHOLDER',
+                    'rules.0.target PLACEHOLDER'
+                ]);
+            });
+        readSudoFile().then(file => expect(file.values['rule.deployers.target']).to.eq('sudo-e2e-deploy-account'));
+
+        // Felix FileInstall resolves an unknown variable to an empty value, which would mean root.
+        // The backslash keeps the Groovy script that edits the file from reading the placeholder.
+        editSudoFile('rule.deployers.target', '\\' + placeholder('nothing'));
+        sudoState().then(state => expect(state, 'the module skips the rule').to.contain('RULES=0'));
+        readSettings().then(settings => {
+            expect(settings.rules[0].target).to.eq(placeholder('nothing'));
+            expect(settings.warnings.map(warning => `${warning.field} ${warning.code}`)).to.contain(
+                'rule.deployers.target PLACEHOLDER'
+            );
+        });
     });
 });

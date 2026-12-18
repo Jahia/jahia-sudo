@@ -1,5 +1,5 @@
 import {createUser, deleteUser, grantRoles} from '@jahia/cypress';
-import {configureSudo, resetSudo, USER_PASSWORD, withRootHelpers} from './utils/sudo';
+import {configureSudo, resetSudo, runGroovy, USER_PASSWORD, withRootHelpers} from './utils/sudo';
 import {
     auditLines,
     expectRefused,
@@ -15,15 +15,31 @@ import {
 
 /** A server administrator: the role server-administrator on the root node, and nothing more. */
 const SERVER_ADMIN = 'sudo-e2e-server-admin';
+/**
+ * A member of the server group administrators, with no role: Jahia grants such a member every
+ * permission before it looks at the roles, so this user holds the permission of the page, as root.
+ */
+const ADMIN_MEMBER = 'sudo-e2e-admin-member';
+const ADMINISTRATORS = 'administrators';
 /** A user whose role holds the permission of the page, and the access to the administration. */
 const EDITOR = 'sudo-e2e-settings-editor';
 /** A user with no role. */
 const PLAIN = 'sudo-e2e-plain';
-const USERS = [SERVER_ADMIN, EDITOR, PLAIN];
+const USERS = [SERVER_ADMIN, EDITOR, PLAIN, ADMIN_MEMBER];
 const EDITOR_ROLE = 'sudo-e2e-settings-editor';
 const ADMINISTRATION = '/jahia/administration';
 const PATIENCE = {timeout: 30000};
 const RULES: Record<string, string> = {enabled: 'true', rootLogin: 'allow', 'rule.readers.users': 'sudo-e2e-reader'};
+
+/** Adds the user to a global group, or removes it, and checks the membership that results. */
+const membership = (action: 'add' | 'remove', user: string, group: string): void => {
+    runGroovy('groovy/groupMembership.groovy', {MEMBER_ACTION: action, MEMBER_USER: user, MEMBER_GROUP: group}).then(
+        output => {
+            expect(output, `result of the ${action} of ${user} in ${group}`).to.contain(`DONE=${action}`);
+            expect(output, `membership of ${user} in ${group}`).to.contain(`MEMBER=${action === 'add'}`);
+        }
+    );
+};
 
 /** The entry of the page in the navigation of the server administration. */
 const sudoEntry = (): string => '[role="treeitem"]';
@@ -65,6 +81,7 @@ describe('Sudo for Jahia - the permission of the page of the settings', () => {
             grantRoles('/', ['server-administrator'], SERVER_ADMIN, 'USER');
             grantRoles('/', [EDITOR_ROLE], EDITOR, 'USER');
         });
+        membership('add', ADMIN_MEMBER, ADMINISTRATORS);
     });
 
     beforeEach(() => {
@@ -75,6 +92,7 @@ describe('Sudo for Jahia - the permission of the page of the settings', () => {
     after(() => {
         cy.clearCookies();
         resetSudo();
+        membership('remove', ADMIN_MEMBER, ADMINISTRATORS);
         withRootHelpers(() => USERS.forEach(user => deleteUser(user)));
         serverRole('remove', EDITOR_ROLE);
     });
@@ -117,6 +135,22 @@ describe('Sudo for Jahia - the permission of the page of the settings', () => {
         readSudoFile().then(file => expect(file.values['elevation.maxAttempts']).to.eq('5'));
         auditLines(`SETTINGS_CHANGED via=page user=${EDITOR}`).then(lines =>
             expect(lines.count, 'audit lines of the save of the editor').to.be.greaterThan(0)
+        );
+    });
+
+    it('lets a member of the group administrators, with no role, read the settings and save them', () => {
+        // Jahia opens its administration only to a member of the group privileged, which this user is
+        // not: the settings API answers all the same, since the permission of the module is held.
+        cy.login(ADMIN_MEMBER, USER_PASSWORD);
+        readSettings().then(settings => {
+            expect(settings.rules.map(rule => rule.id)).to.deep.eq(['readers']);
+            saveSettings({...toInput(settings), maxAttempts: 4}, settings.revision).then(result => {
+                expect(result.status, 'status of the save of the member of administrators').to.eq('SAVED');
+            });
+        });
+        readSudoFile().then(file => expect(file.values['elevation.maxAttempts']).to.eq('4'));
+        auditLines(`SETTINGS_CHANGED via=page user=${ADMIN_MEMBER}`).then(lines =>
+            expect(lines.count, 'audit lines of the save of the member of administrators').to.be.greaterThan(0)
         );
     });
 
