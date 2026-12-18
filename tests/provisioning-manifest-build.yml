@@ -1,0 +1,7 @@
+# What Jahia needs before the tests. The module is not listed here: env.run.sh installs the
+# jar that ci.build.sh copied from ../target into ./artifacts.
+# env.run.sh sends each file of ./assets with this manifest.
+- karafCommand: "log:log 'jahia-sudo: the test environment is ready for the module'"
+# For the test stack only: lets each request read the name of its user, so a spec can check
+# who Jahia sees for a visitor and for a user who is not privileged.
+- installConfiguration: "org.jahia.bundles.api.authorization-sudo-e2e.yml"

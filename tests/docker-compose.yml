@@ -1,0 +1,32 @@
+name: jahia-sudo-tests
+services:
+    jahia:
+        image: '${JAHIA_IMAGE}'
+        # Jahia answers on this machine only: the stack uses a known password.
+        ports:
+            - '127.0.0.1:${JAHIA_PORT:-8080}:8080'
+        environment:
+            - SUPER_USER_PASSWORD=${SUPER_USER_PASSWORD}
+            - JAHIA_LICENSE=${JAHIA_LICENSE}
+            - JAVA_OPTS=-Xmx4g
+        extra_hosts:
+            - jahia:127.0.0.1
+        networks:
+            - stack
+    cypress:
+        image: '${TESTS_IMAGE}'
+        # Room for the shared memory of the browser, without the IPC namespace of this machine.
+        shm_size: 1gb
+        depends_on:
+            - jahia
+        environment:
+            - MANIFEST=${MANIFEST}
+            - MODULE_ID=${MODULE_ID}
+            - SUPER_USER_PASSWORD=${SUPER_USER_PASSWORD}
+            - JAHIA_URL=http://jahia:8080
+            - NEXUS_USERNAME=${NEXUS_USERNAME}
+            - NEXUS_PASSWORD=${NEXUS_PASSWORD}
+        networks:
+            - stack
+networks:
+    stack:

@@ -1,0 +1,157 @@
+package org.jahia.community.sudo.graphql;
+
+import graphql.GraphQLContext;
+import graphql.annotations.annotationTypes.GraphQLField;
+import graphql.annotations.annotationTypes.GraphQLName;
+import graphql.annotations.annotationTypes.GraphQLTypeExtension;
+import graphql.schema.DataFetchingEnvironment;
+import org.jahia.community.sudo.elevation.ElevationError;
+import org.jahia.community.sudo.elevation.ElevationResult;
+import org.jahia.community.sudo.elevation.ElevationService;
+import org.jahia.community.sudo.elevation.ElevationStatus;
+import org.jahia.modules.graphql.provider.dxm.DXGraphQLExtensionsProvider;
+import org.jahia.modules.graphql.provider.dxm.DXGraphQLProvider;
+import org.jahia.modules.graphql.provider.dxm.DataFetchingException;
+import org.jahia.modules.graphql.provider.dxm.util.ContextUtil;
+import org.jahia.osgi.BundleUtils;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.mockito.MockedStatic;
+
+import javax.servlet.http.HttpServletRequest;
+import java.lang.reflect.Method;
+import java.util.Arrays;
+import java.util.List;
+import java.util.stream.Collectors;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+public class SudoGraphQLTest {
+
+    private static final long EXPIRES_AT = 1_800_000_000_000L;
+
+    private MockedStatic<BundleUtils> bundleUtils;
+    private MockedStatic<ContextUtil> contextUtil;
+    private ElevationService service;
+    private HttpServletRequest request;
+    private DataFetchingEnvironment environment;
+
+    @Before
+    public void setUp() {
+        service = mock(ElevationService.class);
+        request = mock(HttpServletRequest.class);
+        environment = mock(DataFetchingEnvironment.class);
+        GraphQLContext context = GraphQLContext.newContext().build();
+        when(environment.getGraphQlContext()).thenReturn(context);
+        bundleUtils = mockStatic(BundleUtils.class);
+        contextUtil = mockStatic(ContextUtil.class);
+        bundleUtils.when(() -> BundleUtils.getOsgiService(ElevationService.class, null)).thenReturn(service);
+        contextUtil.when(() -> ContextUtil.getHttpServletRequest(context)).thenReturn(request);
+    }
+
+    @After
+    public void tearDown() {
+        bundleUtils.close();
+        contextUtil.close();
+    }
+
+    @Test
+    public void theModuleAddsOneEntryPointToEachRootType() throws Exception {
+        // One field named "sudo" on each root type; every operation is nested under it.
+        assertEquals(DXGraphQLProvider.Query.class,
+                SudoQueryExtension.class.getAnnotation(GraphQLTypeExtension.class).value());
+        assertEquals(DXGraphQLProvider.Mutation.class,
+                SudoMutationExtension.class.getAnnotation(GraphQLTypeExtension.class).value());
+        for (Class<?> extension : new Class<?>[]{SudoQueryExtension.class, SudoMutationExtension.class}) {
+            List<Method> fields = Arrays.stream(extension.getDeclaredMethods())
+                    .filter(method -> method.isAnnotationPresent(GraphQLField.class)).collect(Collectors.toList());
+            assertEquals(extension.getSimpleName(), 1, fields.size());
+            assertEquals("sudo", fields.get(0).getAnnotation(GraphQLName.class).value());
+        }
+        assertEquals(SudoQuery.class, SudoQueryExtension.sudo().getClass());
+        assertEquals(SudoMutation.class, SudoMutationExtension.sudo().getClass());
+        assertTrue(new SudoGraphQLProvider() instanceof DXGraphQLExtensionsProvider);
+    }
+
+    @Test
+    public void statusReportsAnElevatedSession() {
+        when(service.status(request)).thenReturn(ElevationStatus.elevated("alice", "root", EXPIRES_AT, 840L));
+
+        SudoStatus status = new SudoQuery().status(environment);
+
+        assertTrue(status.isElevated());
+        assertEquals("alice", status.getRealUser());
+        assertEquals("root", status.getTargetUser());
+        assertEquals("2027-01-15T08:00:00Z", status.getExpiresAt());
+        assertEquals(840, status.getRemainingSeconds());
+    }
+
+    @Test
+    public void statusReportsASessionThatIsNotElevated() {
+        when(service.status(request)).thenReturn(ElevationStatus.notElevated("alice"));
+
+        SudoStatus status = new SudoQuery().status(environment);
+
+        assertFalse(status.isElevated());
+        assertEquals("alice", status.getRealUser());
+        assertNull(status.getTargetUser());
+        assertNull(status.getExpiresAt());
+        assertEquals(0, status.getRemainingSeconds());
+    }
+
+    @Test
+    public void elevatePassesTheArgumentsToTheServiceAndReturnsItsAnswer() {
+        when(service.elevate(request, "password", "s3cret", "root")).thenReturn(
+                ElevationResult.success(ElevationStatus.elevated("alice", "root", EXPIRES_AT, 900L)));
+
+        SudoResult result = new SudoMutation().elevate("s3cret", "password", "root", environment);
+
+        assertTrue(result.isSuccess());
+        assertNull(result.getError());
+        assertTrue(result.getStatus().isElevated());
+    }
+
+    @Test
+    public void elevateReturnsTheReasonOfARefusalAsItsName() {
+        when(service.elevate(request, null, "wrong", null)).thenReturn(
+                ElevationResult.refused(ElevationError.PROOF_FAILED, ElevationStatus.notElevated("alice")));
+
+        SudoResult result = new SudoMutation().elevate("wrong", null, null, environment);
+
+        assertFalse(result.isSuccess());
+        assertEquals("PROOF_FAILED", result.getError());
+        assertFalse(result.getStatus().isElevated());
+    }
+
+    @Test
+    public void dropEndsTheElevation() {
+        when(service.drop(request)).thenReturn(ElevationResult.success(ElevationStatus.notElevated("alice")));
+
+        SudoResult result = new SudoMutation().drop(environment);
+
+        assertTrue(result.isSuccess());
+        verify(service).drop(request);
+    }
+
+    @Test(expected = DataFetchingException.class)
+    public void failsCleanlyWhenTheServiceIsNotAvailable() {
+        bundleUtils.when(() -> BundleUtils.getOsgiService(ElevationService.class, null)).thenReturn(null);
+
+        new SudoQuery().status(environment);
+    }
+
+    @Test(expected = DataFetchingException.class)
+    public void failsCleanlyOutsideAnHttpRequest() {
+        contextUtil.when(() -> ContextUtil.getHttpServletRequest(environment.getGraphQlContext())).thenReturn(null);
+
+        new SudoMutation().drop(environment);
+    }
+}

@@ -1,0 +1,521 @@
+package org.jahia.community.sudo.elevation;
+
+import org.jahia.community.sudo.SudoConstants;
+import org.jahia.community.sudo.audit.SudoAudit;
+import org.jahia.community.sudo.config.SudoSettings;
+import org.jahia.community.sudo.policy.GroupMembership;
+import org.jahia.community.sudo.policy.PolicyRule;
+import org.jahia.community.sudo.policy.SudoPolicy;
+import org.jahia.community.sudo.proof.ProofVerifier;
+import org.jahia.community.sudo.throttle.AttemptLimiter;
+import org.jahia.services.content.decorator.JCRUserNode;
+import org.jahia.services.usermanager.JahiaGroupManagerService;
+import org.jahia.services.usermanager.JahiaUser;
+import org.jahia.services.usermanager.JahiaUserManagerService;
+import org.osgi.service.component.annotations.Activate;
+import org.osgi.service.component.annotations.Component;
+import org.osgi.service.component.annotations.Modified;
+import org.osgi.service.component.annotations.Reference;
+import org.osgi.service.component.annotations.ReferenceCardinality;
+import org.osgi.service.component.annotations.ReferencePolicy;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpSession;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalLong;
+import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.LongSupplier;
+
+/**
+ * Grants, checks and ends elevations.
+ * <p>
+ * An elevation lives in the HTTP session only, as one string attribute. Nothing is written to the
+ * JCR, so nothing is replicated across a cluster: the session of the user holds the user, and each
+ * request is run as the target account for its own duration by the servlet filter.
+ * <p>
+ * Every doubt ends an elevation: a record that cannot be read, a user that left the group of its
+ * rule, a target that is gone. Ending an elevation never ends the session of the user.
+ */
+@Component(service = ElevationService.class, immediate = true, configurationPid = SudoConstants.CONFIG_PID)
+public class ElevationService {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(ElevationService.class);
+    private static final long MILLIS_PER_SECOND = 1000L;
+    private static final int MAX_PROOF_TYPE_LENGTH = 32;
+    private static final int MAX_PROOF_VALUE_LENGTH = 1024;
+    private static final int MAX_TARGET_LENGTH = 255;
+    private static final String SITES_ROOT = "/sites/";
+
+    private final List<ProofVerifier> verifiers = new CopyOnWriteArrayList<>();
+    private final AttemptLimiter limiter = new AttemptLimiter(this::now);
+    private final GroupMembership membership = this::isMemberOfGroup;
+
+    private final AtomicReference<LongSupplier> clock = new AtomicReference<>(System::currentTimeMillis);
+    /** The settings and the generation change together, so they are read together. */
+    private final AtomicReference<State> state =
+            new AtomicReference<>(new State(SudoSettings.disabled(), newGeneration()));
+    private final AtomicReference<JahiaUserManagerService> userManager = new AtomicReference<>();
+    private final AtomicReference<JahiaGroupManagerService> groupManager = new AtomicReference<>();
+
+    // ------------------------------------------------------------ wiring
+
+    @Reference
+    public void setUserManager(JahiaUserManagerService userManager) {
+        this.userManager.set(userManager);
+    }
+
+    @Reference
+    public void setGroupManager(JahiaGroupManagerService groupManager) {
+        this.groupManager.set(groupManager);
+    }
+
+    @Reference(cardinality = ReferenceCardinality.MULTIPLE, policy = ReferencePolicy.DYNAMIC)
+    public void addVerifier(ProofVerifier verifier) {
+        verifiers.add(verifier);
+    }
+
+    public void removeVerifier(ProofVerifier verifier) {
+        verifiers.remove(verifier);
+    }
+
+    /** Replaces the clock; for tests. */
+    public void setClock(LongSupplier clock) {
+        this.clock.set(clock);
+    }
+
+    /**
+     * Reads the configuration. A change of the configuration ends every elevation: the policy that
+     * granted them may not allow them any more.
+     *
+     * @param properties properties of the OSGi configuration
+     */
+    @Activate
+    @Modified
+    public synchronized void configure(Map<String, Object> properties) {
+        SudoSettings read = SudoSettings.fromProperties(properties);
+        state.set(new State(read, newGeneration()));
+        read.getWarnings().forEach(warning -> LOGGER.warn("Sudo configuration: {}", warning));
+        LOGGER.info("Sudo is {} with {} rule(s); an elevation lasts {} s; every earlier elevation is ended",
+                read.isEnabled() ? "enabled" : "disabled", read.getRules().size(), read.getDurationSeconds());
+        if (read.getRootLogin().isDenied()) {
+            LOGGER.info("The direct login of root is denied, except from {} allowed address(es);"
+                    + " root is reached through an elevation", read.getRootLogin().getAllowedIps().getEntries().size());
+        }
+        if (read.isEnabled() && read.getRules().isEmpty()) {
+            LOGGER.info("Sudo has no rule: nobody can elevate. Add rule.<id>.users or rule.<id>.groups to {}.cfg",
+                    SudoConstants.CONFIG_PID);
+        }
+    }
+
+    public SudoSettings getSettings() {
+        return state.get().settings;
+    }
+
+    /** @return the types of proof that can be checked now */
+    public List<String> getProofTypes() {
+        List<String> types = new ArrayList<>();
+        verifiers.forEach(verifier -> types.add(verifier.getType()));
+        return types;
+    }
+
+    // ------------------------------------------------------------ elevate
+
+    /**
+     * Grants an elevation to the session of the request, if the user proves their identity again
+     * and a rule allows it.
+     *
+     * @param request    the current request
+     * @param proofType  type of the proof; the password when null or blank
+     * @param proofValue what the user typed
+     * @param target     name of the account to act as; root when null or blank
+     * @return the outcome; never null
+     */
+    public ElevationResult elevate(HttpServletRequest request, String proofType, String proofValue, String target) {
+        // Read once, before the proof is checked: a revocation or a new configuration that comes
+        // meanwhile must win, so the elevation carries the generation of the rules that granted it.
+        State granting = state.get();
+        SudoSettings current = granting.settings;
+        JahiaUser user = sessionUser(request);
+        Attempt attempt = new Attempt(request, user, nameOfTheTarget(target), typeOfTheProof(proofType));
+
+        if (!current.isEnabled()) {
+            return refuse(attempt, ElevationError.DISABLED);
+        }
+        HttpSession session = existingSession(request);
+        if (user == null || session == null) {
+            return refuse(attempt, ElevationError.NOT_SESSION_AUTHENTICATED);
+        }
+        if (user.isRoot()) {
+            return refuse(attempt, ElevationError.ALREADY_ROOT);
+        }
+        String realPath = user.getLocalPath();
+        JCRUserNode realNode = lookupByPath(realPath);
+        if (isUnavailable(realNode)) {
+            return refuse(attempt, ElevationError.NOT_ALLOWED);
+        }
+        // The policy comes before the proof: a user that no rule names never reaches a verifier,
+        // so it cannot use this API to test a password or to add failures to a directory account,
+        // and it does not learn which proofs this server can check.
+        Optional<PolicyRule> rule = findRule(current, attempt);
+        if (rule.isEmpty()) {
+            return refuse(attempt, ElevationError.NOT_ALLOWED);
+        }
+        ProofVerifier verifier = findVerifier(attempt.proof);
+        if (verifier == null) {
+            return refuse(attempt, ElevationError.PROOF_UNAVAILABLE);
+        }
+        long windowMillis = current.getAttemptWindowSeconds() * MILLIS_PER_SECOND;
+        if (limiter.isBlocked(realPath, current.getMaxAttempts(), windowMillis)) {
+            return refuse(attempt, ElevationError.THROTTLED);
+        }
+        Optional<Target> targetAccount = findTarget(attempt.targetName);
+        if (targetAccount.isEmpty()) {
+            return refuse(attempt, ElevationError.TARGET_UNAVAILABLE);
+        }
+        if (realPath.equals(targetAccount.get().path)) {
+            return refuse(attempt, ElevationError.NOT_ALLOWED);
+        }
+        OptionalLong enrolledBefore = enrolledBefore(session, current);
+        if (enrolledBefore.isEmpty()) {
+            return refuse(attempt, ElevationError.NOT_SESSION_AUTHENTICATED);
+        }
+        // The attempt is counted before the proof is checked; a proof that is accepted clears the
+        // count. Proofs sent at the same time cannot all be checked.
+        if (!limiter.tryAcquire(realPath, current.getMaxAttempts(), windowMillis)) {
+            return refuse(attempt, ElevationError.THROTTLED);
+        }
+        if (!isProofValid(verifier, realNode, proofValue, enrolledBefore.getAsLong())) {
+            return refuse(attempt, ElevationError.PROOF_FAILED);
+        }
+        return grant(attempt, session, targetAccount.get(), rule.get(), granting);
+    }
+
+    private ElevationResult grant(Attempt attempt, HttpSession session, Target target, PolicyRule rule,
+            State granting) {
+        JahiaUser user = attempt.user;
+        SudoSettings current = granting.settings;
+        long grantedAt = now();
+        long expiresAt = grantedAt + current.getDurationSeconds() * MILLIS_PER_SECOND;
+        Elevation elevation = new Elevation(user.getLocalPath(), target.path, grantedAt, expiresAt, rule.getId(),
+                attempt.proof, granting.generation);
+        try {
+            // New privileges, new session identifier: an identifier that leaked before the
+            // elevation gives no access to the elevated session.
+            attempt.request.changeSessionId();
+            session.setAttribute(SudoConstants.SESSION_ATTR_ELEVATION, elevation.encode());
+        } catch (IllegalStateException e) {
+            LOGGER.debug("The session ended while the elevation was granted", e);
+            // The account was found: the entry names it, and not what the caller typed.
+            Attempt forTheAccount = new Attempt(attempt.request, user, target.user.getUsername(), attempt.proof);
+            return refuse(forTheAccount, ElevationError.NOT_SESSION_AUTHENTICATED);
+        }
+        limiter.reset(user.getLocalPath());
+        SudoAudit.info("sudo: GRANTED user={} path={} target={} rule={} proof={} seconds={} ip={}",
+                user.getUsername(), user.getLocalPath(), target.user.getUsername(), rule.getId(), attempt.proof,
+                current.getDurationSeconds(), attempt.request.getRemoteAddr());
+        return ElevationResult.success(ElevationStatus.elevated(user.getUsername(), target.user.getUsername(),
+                expiresAt, elevation.remainingSecondsAt(grantedAt)));
+    }
+
+    private ElevationResult refuse(Attempt attempt, ElevationError error) {
+        JahiaUser user = attempt.user;
+        SudoAudit.warn("sudo: REFUSED reason={} user={} path={} target={} proof={} ip={}", error,
+                user == null ? null : user.getUsername(), user == null ? null : user.getLocalPath(),
+                attempt.targetName, attempt.proof, attempt.request.getRemoteAddr());
+        return ElevationResult.refused(error, status(attempt.request));
+    }
+
+    private Optional<PolicyRule> findRule(SudoSettings current, Attempt attempt) {
+        return attempt.targetName.length() > MAX_TARGET_LENGTH ? Optional.empty()
+                : SudoPolicy.findRule(current.getRules(), attempt.user, attempt.targetName, attempt.proof,
+                        membership);
+    }
+
+    /** @return the account to act as, when it exists and is not locked */
+    private Optional<Target> findTarget(String targetName) {
+        JCRUserNode node = lookupTarget(targetName);
+        JahiaUser user = node == null || node.isAccountLocked() ? null : node.getJahiaUser();
+        return user == null ? Optional.empty() : Optional.of(new Target(node.getPath(), user));
+    }
+
+    // ------------------------------------------------------------ resolve
+
+    /**
+     * Tells which account the current request must run as.
+     *
+     * @param request     the current request
+     * @param sessionUser the user that the core read from the HTTP session
+     * @return the valid elevation of the session, or empty; a record that is not valid any more is
+     *         removed from the session
+     */
+    public Optional<ActiveElevation> resolve(HttpServletRequest request, JahiaUser sessionUser) {
+        if (request == null || sessionUser == null) {
+            return Optional.empty();
+        }
+        try {
+            HttpSession session = request.getSession(false);
+            Object stored = session == null ? null : session.getAttribute(SudoConstants.SESSION_ATTR_ELEVATION);
+            return stored == null ? Optional.empty() : evaluate(session, sessionUser, stored);
+        } catch (IllegalStateException e) {
+            LOGGER.debug("The session ended while its elevation was read", e);
+            return Optional.empty();
+        }
+    }
+
+    private Optional<ActiveElevation> evaluate(HttpSession session, JahiaUser sessionUser, Object stored) {
+        State valid = state.get();
+        SudoSettings current = valid.settings;
+        Optional<Elevation> decoded = stored instanceof String ? Elevation.decode((String) stored) : Optional.empty();
+        if (!current.isEnabled() || decoded.isEmpty()) {
+            return end(session, sessionUser, null, "disabled or unreadable");
+        }
+        Elevation elevation = decoded.get();
+        String sessionUserPath = sessionUser.getLocalPath();
+        if (!elevation.getRealUserPath().equals(sessionUserPath)) {
+            endForAnotherSessionUser(session, sessionUser, elevation);
+            return Optional.empty();
+        }
+        if (sessionUser.isRoot()) {
+            return end(session, sessionUser, elevation, "root needs no elevation");
+        }
+        if (!valid.generation.equals(elevation.getGeneration())) {
+            return end(session, sessionUser, elevation, "revoked");
+        }
+        if (elevation.isExpiredAt(now())) {
+            return end(session, sessionUser, elevation, "expired");
+        }
+        PolicyRule rule = current.getRules().stream()
+                .filter(candidate -> candidate.getId().equals(elevation.getRuleId())).findFirst().orElse(null);
+        if (rule == null || !SudoPolicy.matchesUser(rule, sessionUser, membership)) {
+            return end(session, sessionUser, elevation, "no longer allowed by its rule");
+        }
+        // The core checks the account of each request too, but not on every path that runs the
+        // authentication pipeline: an account that is locked or deleted loses its elevation here.
+        if (isUnavailable(lookupByPath(elevation.getRealUserPath()))) {
+            return end(session, sessionUser, elevation, "real user unavailable");
+        }
+        JCRUserNode targetNode = lookupByPath(elevation.getTargetUserPath());
+        JahiaUser targetUser = targetNode == null || targetNode.isAccountLocked() ? null : targetNode.getJahiaUser();
+        if (targetUser == null) {
+            return end(session, sessionUser, elevation, "target unavailable");
+        }
+        return Optional.of(new ActiveElevation(elevation, targetUser));
+    }
+
+    /** The session holds another user than the one that elevated. */
+    private void endForAnotherSessionUser(HttpSession session, JahiaUser sessionUser, Elevation elevation) {
+        String sessionUserPath = sessionUser.getLocalPath();
+        if (elevation.getTargetUserPath().equals(sessionUserPath)) {
+            // The session now holds the target account itself, without that account having
+            // signed in: the elevated identity was stored in the session. Such a session must
+            // not live on.
+            SudoAudit.error("sudo: SESSION_INVALIDATED the session of {} holds its elevation target {}",
+                    elevation.getRealUserPath(), sessionUserPath);
+            session.invalidate();
+        } else {
+            end(session, sessionUser, elevation, "session user changed");
+        }
+    }
+
+    private Optional<ActiveElevation> end(HttpSession session, JahiaUser sessionUser, Elevation elevation,
+            String reason) {
+        session.removeAttribute(SudoConstants.SESSION_ATTR_ELEVATION);
+        SudoAudit.info("sudo: ENDED reason=\"{}\" user={} target={}", reason, sessionUser.getUsername(),
+                elevation == null ? null : elevation.getTargetUserPath());
+        return Optional.empty();
+    }
+
+    // ------------------------------------------------------------ status, drop, revoke
+
+    /**
+     * @return the state of the session of the request
+     */
+    public ElevationStatus status(HttpServletRequest request) {
+        JahiaUser user = sessionUser(request);
+        if (user == null) {
+            return ElevationStatus.notElevated(null);
+        }
+        long now = now();
+        return resolve(request, user)
+                .map(active -> ElevationStatus.elevated(user.getUsername(), active.getTargetUser().getUsername(),
+                        active.getElevation().getExpiresAt(), active.getElevation().remainingSecondsAt(now)))
+                .orElseGet(() -> ElevationStatus.notElevated(user.getUsername()));
+    }
+
+    /**
+     * Ends the elevation of the session of the request. Harmless when there is none.
+     */
+    public ElevationResult drop(HttpServletRequest request) {
+        JahiaUser user = sessionUser(request);
+        try {
+            HttpSession session = request.getSession(false);
+            if (session != null && session.getAttribute(SudoConstants.SESSION_ATTR_ELEVATION) != null) {
+                session.removeAttribute(SudoConstants.SESSION_ATTR_ELEVATION);
+                SudoAudit.info("sudo: DROPPED user={} ip={}", user == null ? null : user.getUsername(),
+                        request.getRemoteAddr());
+            }
+        } catch (IllegalStateException e) {
+            LOGGER.debug("The session ended before its elevation was dropped", e);
+        }
+        return ElevationResult.success(ElevationStatus.notElevated(user == null ? null : user.getUsername()));
+    }
+
+    /**
+     * Ends every elevation that this cluster node granted. Each record is removed from its session
+     * at the next request of that session.
+     */
+    public synchronized void revokeAll() {
+        state.set(new State(state.get().settings, newGeneration()));
+        SudoAudit.warn("sudo: REVOKED_ALL every elevation granted by this node is ended");
+    }
+
+    // ------------------------------------------------------------ helpers
+
+    private long now() {
+        return clock.get().getAsLong();
+    }
+
+    /** What an elevation is granted under, and checked against. Immutable. */
+    private static final class State {
+        private final SudoSettings settings;
+        private final String generation;
+
+        private State(SudoSettings settings, String generation) {
+            this.settings = settings;
+            this.generation = generation;
+        }
+    }
+
+    /** What a caller asks for: who asks, for which account and with which type of proof. Immutable. */
+    private static final class Attempt {
+        private final HttpServletRequest request;
+        private final JahiaUser user;
+        private final String targetName;
+        private final String proof;
+
+        private Attempt(HttpServletRequest request, JahiaUser user, String targetName, String proof) {
+            this.request = request;
+            this.user = user;
+            this.targetName = targetName;
+            this.proof = proof;
+        }
+    }
+
+    /** The account to act as. Immutable. */
+    private static final class Target {
+        private final String path;
+        private final JahiaUser user;
+
+        private Target(String path, JahiaUser user) {
+            this.path = path;
+            this.user = user;
+        }
+    }
+
+    private static String newGeneration() {
+        return UUID.randomUUID().toString();
+    }
+
+    /** @return the type of the proof; the password when the caller names none */
+    private static String typeOfTheProof(String proofType) {
+        return isBlank(proofType) ? SudoConstants.PROOF_PASSWORD : proofType.trim().toLowerCase(Locale.ROOT);
+    }
+
+    /** @return the name of the account to act as; root when the caller names none */
+    private static String nameOfTheTarget(String target) {
+        return isBlank(target) ? SudoConstants.ROOT_TARGET : target.trim();
+    }
+
+    private static boolean isUnavailable(JCRUserNode node) {
+        return node == null || node.isAccountLocked();
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.trim().isEmpty();
+    }
+
+    private static JahiaUser sessionUser(HttpServletRequest request) {
+        Object user = request.getAttribute(SudoConstants.REQUEST_ATTR_SESSION_USER);
+        return user instanceof JahiaUser ? (JahiaUser) user : null;
+    }
+
+    private static HttpSession existingSession(HttpServletRequest request) {
+        try {
+            return request.getSession(false);
+        } catch (IllegalStateException e) {
+            return null;
+        }
+    }
+
+    private ProofVerifier findVerifier(String proof) {
+        if (proof.length() > MAX_PROOF_TYPE_LENGTH) {
+            return null;
+        }
+        return verifiers.stream().filter(verifier -> proof.equals(verifier.getType())).findFirst().orElse(null);
+    }
+
+    /**
+     * The instant before which the means of a proof must have been enrolled. Whoever holds the
+     * session can enroll an authenticator of their own inside it, so it must be older than the
+     * session. A new sign-in must not be enough to make it count, so it must also have the
+     * minimum age of the configuration. The older of the two instants applies.
+     *
+     * @return empty when the session ended meanwhile
+     */
+    private OptionalLong enrolledBefore(HttpSession session, SudoSettings current) {
+        try {
+            long minimumAge = now() - current.getFactorMinAgeSeconds() * MILLIS_PER_SECOND;
+            return OptionalLong.of(Math.min(session.getCreationTime(), minimumAge));
+        } catch (IllegalStateException e) {
+            LOGGER.debug("The session ended before the proof was checked", e);
+            return OptionalLong.empty();
+        }
+    }
+
+    private static boolean isProofValid(ProofVerifier verifier, JCRUserNode user, String value, long enrolledBefore) {
+        if (value == null || value.isEmpty() || value.length() > MAX_PROOF_VALUE_LENGTH) {
+            return false;
+        }
+        try {
+            return verifier.verify(user, value, enrolledBefore);
+        } catch (RuntimeException e) {
+            LOGGER.warn("The {} proof could not be checked: treated as wrong", verifier.getType(), e);
+            return false;
+        }
+    }
+
+    private JCRUserNode lookupByPath(String path) {
+        JahiaUserManagerService manager = userManager.get();
+        return manager == null || path == null ? null : manager.lookupUserByPath(path);
+    }
+
+    private JCRUserNode lookupTarget(String targetName) {
+        JahiaUserManagerService manager = userManager.get();
+        if (manager == null) {
+            return null;
+        }
+        return SudoConstants.ROOT_TARGET.equals(targetName) ? manager.lookupRootUser() : manager.lookupUser(targetName);
+    }
+
+    private boolean isMemberOfGroup(JahiaUser user, String groupName, String siteKey) {
+        JahiaGroupManagerService manager = groupManager.get();
+        if (manager == null) {
+            return false;
+        }
+        String path = user.getLocalPath();
+        String userSite = null;
+        if (path != null && path.startsWith(SITES_ROOT)) {
+            int end = path.indexOf('/', SITES_ROOT.length());
+            userSite = end < 0 ? null : path.substring(SITES_ROOT.length(), end);
+        }
+        return manager.isMember(user.getUsername(), userSite, groupName, siteKey);
+    }
+}
