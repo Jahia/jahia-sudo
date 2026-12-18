@@ -30,8 +30,9 @@ before these steps are done:
 - a test of the `totp` proof on a Jahia server,
 - a SonarQube analysis with a Quality Gate that passes,
 - a security audit,
-- the signature of the module,
 - a release version.
+
+The module is a community module, so it has no Jahia module signature.
 
 ## Requirements
 
@@ -439,10 +440,13 @@ Each spec acts as a user who is not a privileged user, and as a visitor, not onl
 
 The file `tests/set-env.sh` holds the settings of the test stack and their default values. The
 Jahia image is `jahia/jahia-ee:8.2.3.0`. To change a value, export the variable before you run the
-scripts, or write it in a file `tests/.env`. Git ignores this file.
+scripts, or write it in a file `tests/.env`. The file `tests/.env.example` is a template for this
+file. Git and the Docker build ignore `tests/.env`, so a licence in this file stays on your
+machine.
 
-`ci.startup.sh` reads the licence from the variable `JAHIA_LICENSE`, in base64. If the variable is
-empty, the script reads the file `/tmp/license.xml`.
+`ci.startup.sh` reads the licence from the variable `JAHIA_LICENSE`, in base64 on one line. The
+command `base64 --wrap=0 license.xml` gives this value. If the variable is empty, the script reads
+the file `/tmp/license.xml`.
 
 Jahia answers on `http://localhost:8080`, on this machine only, and the variable `JAHIA_PORT`
 changes the port. The stack uses the password `root1234` for root, so do not use the stack for

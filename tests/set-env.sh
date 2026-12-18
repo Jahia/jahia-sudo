@@ -3,7 +3,16 @@
 #
 # The values below are fixtures for a throwaway Jahia in Docker. Never use them elsewhere.
 # A variable that the shell already holds keeps its value. A file .env, which is not
-# committed, replaces both: write there what differs on your machine, for example the image.
+# committed, replaces both: write there what differs on your machine, for example the image
+# or the licence. The file .env.example is a template for it.
+
+# The file .env comes first, so a value that depends on another one follows it: the URL of
+# Jahia follows a port that .env gives.
+if [[ -f .env ]]; then
+  set -a
+  source .env
+  set +a
+fi
 
 # The provisioning manifest that the tests send to Jahia. A name that holds "build" also
 # installs every *-SNAPSHOT.jar of ./artifacts, which ci.build.sh fills from ../target.
@@ -27,11 +36,5 @@ export SUPER_USER_PASSWORD="${SUPER_USER_PASSWORD:-root1234}"
 # Only needed for a manifest that downloads a module from a private Maven repository.
 export NEXUS_USERNAME="${NEXUS_USERNAME:-}"
 export NEXUS_PASSWORD="${NEXUS_PASSWORD:-}"
-# JAHIA_LICENSE is a Jahia licence in base64. When it is not set, ci.startup.sh reads
-# /tmp/license.xml.
-
-if [[ -f .env ]]; then
-  set -a
-  source .env
-  set +a
-fi
+# JAHIA_LICENSE is a Jahia licence in base64, on one line: base64 --wrap=0 license.xml
+# When it is not set, ci.startup.sh reads /tmp/license.xml.
