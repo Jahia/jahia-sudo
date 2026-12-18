@@ -21,7 +21,8 @@ public final class ConfigChange {
         /** The page of the administration: the user is known. */
         PAGE,
         /** Anything else, such as an edit of the file: the author is unknown. */
-        FILE;
+        FILE,
+        OFFLINE;
 
         /** @return the name that the audit and the mail use */
         public String label() {

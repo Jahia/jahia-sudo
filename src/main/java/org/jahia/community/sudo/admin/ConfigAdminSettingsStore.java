@@ -1,6 +1,7 @@
 package org.jahia.community.sudo.admin;
 
 import org.jahia.community.sudo.SudoConstants;
+import org.jahia.community.sudo.config.FilePlaceholders;
 import org.osgi.service.cm.Configuration;
 import org.osgi.service.cm.ConfigurationAdmin;
 
@@ -19,7 +20,7 @@ import java.util.Map;
 final class ConfigAdminSettingsStore implements SettingsStore {
 
     /** Set by Felix FileInstall on a configuration that it read from a file. */
-    static final String FILE_KEY = "felix.fileinstall.filename";
+    static final String FILE_KEY = FilePlaceholders.FILE_KEY;
 
     private final ConfigurationAdmin configurationAdmin;
 
@@ -35,7 +36,8 @@ final class ConfigAdminSettingsStore implements SettingsStore {
     @Override
     public StoredConfiguration read() throws IOException {
         Map<String, String> properties = ConfigProperties.fromDictionary(configuration().getProperties());
-        return new StoredConfiguration(properties, properties.containsKey(FILE_KEY));
+        FilePlaceholders file = FilePlaceholders.read(properties);
+        return new StoredConfiguration(file.values(), properties.containsKey(FILE_KEY), file.keys());
     }
 
     @Override

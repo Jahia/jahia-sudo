@@ -39,17 +39,25 @@ final class ChangeNotifier {
         this.scheduler = scheduler;
     }
 
-    /** Sends a mail for the change, if the notifications were on before it or are on after it. */
+    /**
+     * Sends a mail for the change, if the notifications were on before it or are on after it. Once
+     * a mail waits, every later change joins it until it leaves, also a change made while the
+     * notifications are off: a burst cannot hide a change between "off" and "on".
+     */
     void notify(ConfigChange change) {
-        if (change.isEmpty() || !change.isToNotify()) {
-            return;
-        }
-        if (!isMailEnabled()) {
-            SudoAudit.warn("sudo: NOTIFICATION_NOT_SENT reason=MAIL_NOT_CONFIGURED keys={}", change.getKeys());
+        if (change.isEmpty()) {
             return;
         }
         boolean first;
         synchronized (lock) {
+            if (!change.isToNotify() && pending.isEmpty()) {
+                return;
+            }
+            if (!isMailEnabled()) {
+                SudoAudit.warn("sudo: NOTIFICATION_NOT_SENT reason=MAIL_NOT_CONFIGURED keys={}",
+                        SudoAudit.list(change.getKeys()));
+                return;
+            }
             first = pending.isEmpty();
             pending.add(change);
         }
@@ -88,7 +96,7 @@ final class ChangeNotifier {
         }
         if (sent) {
             lastSendFailed.set(false);
-            SudoAudit.info("sudo: NOTIFICATION_SENT keys={}", keys(changes));
+            SudoAudit.info("sudo: NOTIFICATION_SENT keys={}", SudoAudit.list(keys(changes)));
         } else {
             failed(changes, "SEND_FAILED");
         }
@@ -96,7 +104,7 @@ final class ChangeNotifier {
 
     private void failed(List<ConfigChange> changes, String reason) {
         lastSendFailed.set(true);
-        SudoAudit.warn("sudo: NOTIFICATION_NOT_SENT reason={} keys={}", reason, keys(changes));
+        SudoAudit.warn("sudo: NOTIFICATION_NOT_SENT reason={} keys={}", reason, SudoAudit.list(keys(changes)));
     }
 
     private static Set<String> keys(List<ConfigChange> changes) {

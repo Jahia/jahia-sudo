@@ -6,6 +6,7 @@ import org.jahia.community.sudo.config.SudoSettings;
 import org.jahia.community.sudo.rootlogin.RootLoginSettings;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -14,6 +15,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -33,6 +35,9 @@ final class SettingsValidator {
     private static final int ID_GROUP = 1;
     private static final int ATTRIBUTE_GROUP = 2;
 
+    /** The longest value that a save of the page writes, in characters. */
+    static final int MAX_VALUE_LENGTH = 2000;
+
     private SettingsValidator() {
         // static helpers only
     }
@@ -44,11 +49,26 @@ final class SettingsValidator {
      * @return what the save must refuse, tell or ask
      */
     static Validation validate(SettingsForm form, Map<String, String> current, Set<Confirmation> confirmed) {
+        return validate(form, current, Collections.emptySet(), confirmed);
+    }
+
+    /**
+     * @param form            the values to save
+     * @param current         the properties of the configuration now
+     * @param placeholderKeys the keys that the file writes with a placeholder: the save may keep
+     *                        them, not change them
+     * @param confirmed       the risky changes that the request confirms
+     * @return what the save must refuse, tell or ask
+     */
+    static Validation validate(SettingsForm form, Map<String, String> current, Set<String> placeholderKeys,
+            Set<Confirmation> confirmed) {
         List<FieldError> errors = new ArrayList<>();
         Map<String, Integer> indexById = checkRuleIds(form.getRules(), errors);
         Set<String> wrongIds = wrongIds(form.getRules(), indexById);
+        Map<String, String> written = form.toProperties();
+        checkLengths(written, indexById, errors);
         List<SettingsIssue> advisories = new ArrayList<>();
-        SudoSettings read = SudoSettings.fromProperties(form.toProperties());
+        SudoSettings read = SudoSettings.fromProperties(written);
         for (SettingsIssue issue : read.getIssues()) {
             if (issue.getCode().isAdvisory()) {
                 advisories.add(issue);
@@ -60,7 +80,64 @@ final class SettingsValidator {
             errors.add(new FieldError(RootLoginSettings.KEY_MODE, IssueCode.INVALID_MODE.name(),
                     "'" + RootLoginSettings.KEY_MODE + "' must be allow or deny"));
         }
-        return new Validation(errors, advisories, missingConfirmations(form, read, current, confirmed));
+        checkFilePlaceholders(written, current, placeholderKeys, indexById, errors);
+        return new Validation(onlyPlaceholderWhereFound(errors), advisories,
+                missingConfirmations(form, read, current, confirmed));
+    }
+
+    /** A value that the page writes has a length that the mail and the audit can show whole. */
+    private static void checkLengths(Map<String, String> written, Map<String, Integer> indexById,
+            List<FieldError> errors) {
+        written.forEach((key, value) -> {
+            if (value.length() > MAX_VALUE_LENGTH) {
+                errors.add(new FieldError(field(key, indexById), IssueCode.VALUE_TOO_LONG.name(),
+                        "'" + key + "' holds " + value.length() + " characters; at most " + MAX_VALUE_LENGTH));
+            }
+        });
+    }
+
+    /**
+     * A key that the file writes with a placeholder ${...} keeps it when the form keeps its value.
+     * A change would replace the placeholder with a fixed value, silently: the save refuses it, and
+     * the operator changes the file. Removing a whole rule is allowed: it gives less access.
+     */
+    private static void checkFilePlaceholders(Map<String, String> written, Map<String, String> current,
+            Set<String> placeholderKeys, Map<String, Integer> indexById, List<FieldError> errors) {
+        for (String key : new TreeSet<>(placeholderKeys)) {
+            Matcher matcher = RULE_FIELD.matcher(key);
+            boolean isRemovedRule = matcher.matches() && !indexById.containsKey(matcher.group(ID_GROUP));
+            if (!isRemovedRule && !ConfigProperties.isSameValue(key, current.get(key), written.get(key))) {
+                errors.add(new FieldError(field(key, indexById), IssueCode.FILE_PLACEHOLDER.name(),
+                        "The file writes '" + key + "' with a placeholder ${...}: change it in the file "
+                                + "karaf/etc/org.jahia.community.sudo.cfg, not here"));
+            }
+        }
+    }
+
+    /** @return the field of the form for a key: rules.&lt;index&gt;.&lt;attribute&gt; for a rule of the form */
+    private static String field(String key, Map<String, Integer> indexById) {
+        Matcher matcher = RULE_FIELD.matcher(key);
+        if (matcher.matches() && indexById.containsKey(matcher.group(ID_GROUP))) {
+            return RULES_FIELD + indexById.get(matcher.group(ID_GROUP)) + "." + matcher.group(ATTRIBUTE_GROUP);
+        }
+        return key;
+    }
+
+    /** A placeholder is the cause of the other errors of its field: the page names it alone. */
+    private static List<FieldError> onlyPlaceholderWhereFound(List<FieldError> errors) {
+        Set<String> withPlaceholder = new HashSet<>();
+        errors.stream().filter(error -> IssueCode.PLACEHOLDER.name().equals(error.getCode()))
+                .forEach(error -> withPlaceholder.add(error.getField()));
+        List<FieldError> kept = new ArrayList<>();
+        for (FieldError error : errors) {
+            boolean isNoProof = IssueCode.NO_PROOF.name().equals(error.getCode());
+            if (!withPlaceholder.contains(error.getField()) || isNoProof
+                    || IssueCode.PLACEHOLDER.name().equals(error.getCode())
+                    || IssueCode.VALUE_TOO_LONG.name().equals(error.getCode())) {
+                kept.add(error);
+            }
+        }
+        return kept;
     }
 
     /** Each rule needs an identifier that a key can hold, and that no other rule of the form has. */

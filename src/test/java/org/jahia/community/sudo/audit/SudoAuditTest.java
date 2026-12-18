@@ -106,4 +106,31 @@ public class SudoAuditTest {
 
         assertTrue(trail.lines().isEmpty());
     }
+
+    @Test
+    public void aShortListIsWrittenWhole() {
+        assertEquals("[a, b]", SudoAudit.list(List.of("a", "b")));
+        assertEquals("[]", SudoAudit.list(List.of()));
+    }
+
+    @Test
+    public void aLongListSaysHowManyItemsItLeavesOutAndIsNeverCutSilently() {
+        List<String> keys = new java.util.ArrayList<>();
+        for (int i = 0; i < 30; i++) {
+            keys.add("rule.platform-emergency-access-" + i + ".users");
+        }
+
+        String list = SudoAudit.list(keys);
+
+        assertTrue(list, list.length() <= 200);
+        assertTrue(list, list.startsWith("[rule.platform-emergency-access-0.users, "));
+        int shown = list.split(", ").length - 1;
+        assertTrue(list, list.endsWith(", (+" + (30 - shown) + " more)]"));
+        assertEquals(list, SudoAudit.clean(list));
+    }
+
+    @Test
+    public void anItemThatIsLongerThanTheLineIsCountedNotCut() {
+        assertEquals("[(+1 more)]", SudoAudit.list(List.of("x".repeat(500))));
+    }
 }

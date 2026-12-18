@@ -4,10 +4,16 @@ import org.jahia.community.sudo.SudoConstants;
 import org.jahia.community.sudo.audit.AuditTrail;
 import org.junit.After;
 import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+import org.mockito.ArgumentCaptor;
 
 import javax.servlet.http.HttpServletRequest;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Optional;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
@@ -22,6 +28,7 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -34,6 +41,9 @@ public class SettingsAdminServiceTest {
     private static final String FILE = "file:/var/jahia/karaf/etc/org.jahia.community.sudo.cfg";
     private static final RuleForm ADMINS = new RuleForm("admins", List.of("alice"), List.of(), "", List.of());
 
+    @Rule
+    public TemporaryFolder folder = new TemporaryFolder();
+
     private MemoryStore store;
     private AccessCheck access;
     private MailGateway mail;
@@ -45,12 +55,13 @@ public class SettingsAdminServiceTest {
     private final class MemoryStore implements SettingsStore {
         private Map<String, String> properties = new TreeMap<>();
         private boolean fileBacked = true;
+        private java.util.Set<String> placeholderKeys = java.util.Set.of();
         private int writes;
         private IOException failure;
 
         @Override
         public StoredConfiguration read() {
-            return new StoredConfiguration(properties, fileBacked);
+            return new StoredConfiguration(properties, fileBacked, placeholderKeys);
         }
 
         @Override
@@ -281,5 +292,113 @@ public class SettingsAdminServiceTest {
 
         assertEquals(NotificationStatus.MAIL_NOT_CONFIGURED, service.read(request).getNotificationStatus());
         assertEquals(NotificationStatus.MAIL_NOT_CONFIGURED, service.notificationStatus());
+    }
+
+    private SettingsAdminService startedWith(SettingsSnapshot snapshot) {
+        SettingsAdminService started = new SettingsAdminService();
+        started.setSnapshot(snapshot);
+        started.setNotifier(new ChangeNotifier(mail, new ServerIdentity("host", null), (task, delayMillis) -> task.run()));
+        started.activate(new HashMap<>(store.properties));
+        return started;
+    }
+
+    @Test
+    public void aChangeMadeWhileTheModuleWasNotRunningIsAuditedAndMailedAtTheStart() throws IOException {
+        SettingsSnapshot snapshot = new SettingsSnapshot(folder.getRoot().toPath().resolve("snapshot.properties"));
+        snapshot.write(Map.of("enabled", "true"));
+
+        SettingsAdminService started = startedWith(snapshot);
+
+        assertEquals(List.of("INFO sudo: SETTINGS_CHANGED via=offline user=- keys=[rule.admins.users]",
+                "INFO sudo: NOTIFICATION_SENT keys=[rule.admins.users]"), audit.lines());
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        verify(mail).send(any(), any(), eq(ChangeMail.SUBJECT), body.capture());
+        assertTrue(body.getValue(), body.getValue().contains(
+                "Origin: file, changed while the module was not running, author unknown\n"));
+        assertTrue(body.getValue(), body.getValue().contains("- rule.admins.users: (not set) -> alice\n"));
+        assertEquals(Optional.of(Map.of("enabled", "true", "rule.admins.users", "alice")), snapshot.read());
+        started.deactivate();
+    }
+
+    @Test
+    public void theFirstStartKeepsASnapshotAndSendsNoMail() throws IOException {
+        SettingsSnapshot snapshot = new SettingsSnapshot(folder.getRoot().toPath().resolve("snapshot.properties"));
+
+        SettingsAdminService started = startedWith(snapshot);
+
+        verify(mail, never()).send(any(), any(), anyString(), anyString());
+        assertTrue(audit.lines().isEmpty());
+        assertEquals(Optional.of(Map.of("enabled", "true", "rule.admins.users", "alice")), snapshot.read());
+        started.deactivate();
+    }
+
+    @Test
+    public void aStartWithTheSameSettingsSendsNoMail() throws IOException {
+        SettingsSnapshot snapshot = new SettingsSnapshot(folder.getRoot().toPath().resolve("snapshot.properties"));
+        snapshot.write(Map.of("enabled", "true", "rule.admins.users", "alice"));
+
+        startedWith(snapshot).deactivate();
+
+        verify(mail, never()).send(any(), any(), anyString(), anyString());
+        assertTrue(audit.lines().isEmpty());
+    }
+
+    @Test
+    public void aSnapshotThatCannotBeReadOrWrittenIsAWarningOnly() throws IOException {
+        Path notAFile = folder.newFolder("snapshot.properties").toPath();
+
+        SettingsAdminService started = startedWith(new SettingsSnapshot(notAFile));
+
+        List<String> lines = audit.lines();
+        assertEquals(lines.toString(), 2, lines.size());
+        assertTrue(lines.get(0), lines.get(0).startsWith("WARN sudo: SETTINGS_SNAPSHOT_FAILED operation=read reason="));
+        assertTrue(lines.get(1), lines.get(1).startsWith("WARN sudo: SETTINGS_SNAPSHOT_FAILED operation=write reason="));
+        verify(mail, never()).send(any(), any(), anyString(), anyString());
+        started.deactivate();
+    }
+
+    @Test
+    public void eachChangeUpdatesTheSnapshot() throws IOException {
+        SettingsSnapshot snapshot = new SettingsSnapshot(folder.getRoot().toPath().resolve("snapshot.properties"));
+        SettingsAdminService started = startedWith(snapshot);
+        Map<String, String> edited = new TreeMap<>(store.properties);
+        edited.put("enabled", "false");
+
+        started.modified(new HashMap<>(edited));
+
+        assertEquals(Optional.of(Map.of("enabled", "false", "rule.admins.users", "alice")), snapshot.read());
+        assertTrue(Files.exists(folder.getRoot().toPath().resolve("snapshot.properties")));
+        started.deactivate();
+    }
+
+    @Test
+    public void theAuditOfAChangeSaysHowManyKeysItLeavesOut() {
+        Map<String, String> edited = new TreeMap<>(store.properties);
+        for (int i = 0; i < 30; i++) {
+            edited.put("rule.platform-emergency-access-" + i + ".users", "bob");
+        }
+
+        store.editFile(edited);
+
+        String line = audit.lines().get(0);
+        assertTrue(line, line.startsWith("INFO sudo: SETTINGS_CHANGED via=file user=- keys=[rule.platform"));
+        assertTrue(line, line.matches(".*, \\(\\+\\d+ more\\)]$"));
+    }
+
+    @Test
+    public void refusesASaveThatWouldReplaceAPlaceholderOfTheFileAndKeepsItWhenTheValueStays() throws IOException {
+        store.properties.put("rule.admins.users", "alice,bob");
+        store.placeholderKeys = java.util.Set.of("rule.admins.users");
+        RuleForm same = new RuleForm("admins", List.of("alice", "bob"), List.of(), "", List.of());
+        RuleForm changed = new RuleForm("admins", List.of("alice"), List.of(), "", List.of());
+
+        SaveOutcome refused = save(SettingsForm.builder().rules(List.of(changed)));
+        SaveOutcome saved = save(SettingsForm.builder().rules(List.of(same)).durationSeconds(60));
+
+        assertEquals(SaveOutcome.Status.INVALID, refused.getStatus());
+        assertEquals("rules.0.users FILE_PLACEHOLDER", refused.getErrors().get(0).toString());
+        assertEquals(SaveOutcome.Status.SAVED, saved.getStatus());
+        assertEquals("the value that FileInstall resolved, so that it keeps the line", "alice,bob",
+                store.properties.get("rule.admins.users"));
     }
 }

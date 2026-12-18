@@ -63,6 +63,7 @@ public final class SudoSettings {
     private static final Pattern PRINCIPAL = Pattern.compile("[^|\\p{Cntrl}]{1,255}");
     private static final Pattern TARGET = Pattern.compile("[^|/\\s\\p{Cntrl}]{1,255}");
     private static final Pattern PROOF = Pattern.compile("[a-z0-9_-]{1,32}");
+    private static final String PLACEHOLDER_START = "${";
     /** Groups that hold every user: a rule that names one would let anybody elevate. */
     /** The keys that the module reads, besides the keys of the rules. */
     private static final Set<String> KNOWN_KEYS = Set.of(KEY_ENABLED, KEY_DURATION, KEY_MAX_ATTEMPTS,
@@ -112,6 +113,7 @@ public final class SudoSettings {
             properties.forEach((key, value) -> values.put(String.valueOf(key), value == null ? "" : String.valueOf(value).trim()));
         }
         SettingsIssues found = new SettingsIssues();
+        reportPlaceholders(values, found);
         boolean enabled = readEnabled(values.get(KEY_ENABLED), found);
         int duration = readInt(values, KEY_DURATION, DEFAULT_DURATION_SECONDS, MIN_DURATION_SECONDS,
                 MAX_DURATION_SECONDS, found);
@@ -149,6 +151,28 @@ public final class SudoSettings {
     /** @return the key of an attribute of a rule: rule.&lt;id&gt;.&lt;attribute&gt; */
     public static String ruleKey(String id, String attribute) {
         return RULE_PREFIX + id + "." + attribute;
+    }
+
+    /**
+     * @param value a value of the configuration, possibly null
+     * @return true if it holds a placeholder ${...}, which Felix FileInstall would resolve when it
+     *         reads the file again; an unknown variable then becomes an empty value
+     */
+    public static boolean hasPlaceholder(String value) {
+        return value != null && value.contains(PLACEHOLDER_START);
+    }
+
+    /**
+     * Names each key besides the keys of the rules that holds a placeholder. Its value is then read
+     * as any value that cannot be read: it never gives more access. The rules report their own.
+     */
+    private static void reportPlaceholders(Map<String, String> values, SettingsIssues found) {
+        values.forEach((key, value) -> {
+            if (KNOWN_KEYS.contains(key) && hasPlaceholder(value)) {
+                found.add(key, IssueCode.PLACEHOLDER, "'" + key + "' holds a placeholder " + PLACEHOLDER_START
+                        + "...}, which the module does not use");
+            }
+        });
     }
 
     private static boolean readEnabled(String value, SettingsIssues found) {
@@ -230,6 +254,11 @@ public final class SudoSettings {
             return null;
         }
         String target = attributes.get(ATTR_TARGET);
+        if (hasPlaceholder(target)) {
+            found.add(ruleKey(id, ATTR_TARGET), IssueCode.PLACEHOLDER, label + " has a target that holds a placeholder "
+                    + PLACEHOLDER_START + "...}: skipped");
+            return null;
+        }
         if (target == null || target.isEmpty()) {
             target = SudoConstants.ROOT_TARGET;
         } else if (!TARGET.matcher(target).matches()) {
@@ -284,7 +313,10 @@ public final class SudoSettings {
             if (item.isEmpty()) {
                 continue;
             }
-            if (valid.matcher(item).matches()) {
+            if (hasPlaceholder(item)) {
+                found.add(context.field, IssueCode.PLACEHOLDER,
+                        context.label + " entry ignored: it holds a placeholder " + PLACEHOLDER_START + "...}");
+            } else if (valid.matcher(item).matches()) {
                 result.add(item);
             } else {
                 found.add(context.field, context.code,

@@ -21,8 +21,10 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 
 /**
- * The permission of the settings page sits where no role of Jahia holds it, so that only root has
- * it until an operator adds it to a role. A role that holds a permission holds all its children.
+ * The permission of the settings page sits where no role of Jahia holds it, so that no role gives it
+ * until an operator adds it to a role. A role that holds a permission holds all its children. Root
+ * and the members of the server group administrators have it anyway: Jahia grants them every
+ * permission before it looks at the roles.
  */
 public class PermissionDeclarationTest {
 

@@ -2,6 +2,7 @@ package org.jahia.community.sudo.admin;
 
 import org.jahia.community.sudo.SudoConstants;
 import org.jahia.community.sudo.audit.SudoAudit;
+import org.jahia.community.sudo.config.FilePlaceholders;
 import org.jahia.community.sudo.config.SudoSettings;
 import org.osgi.service.cm.ConfigurationAdmin;
 import org.osgi.service.component.annotations.Activate;
@@ -15,6 +16,7 @@ import org.slf4j.LoggerFactory;
 import javax.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -45,6 +47,7 @@ public class SettingsAdminService {
     private final AtomicReference<AccessCheck> access = new AtomicReference<>(new JcrAccessCheck());
     private final AtomicReference<ChangeNotifier> notifier = new AtomicReference<>();
     private final AtomicReference<ScheduledExecutorService> mailExecutor = new AtomicReference<>();
+    private final AtomicReference<SettingsSnapshot> snapshot = new AtomicReference<>();
 
     @Reference
     public void setConfigurationAdmin(ConfigurationAdmin configurationAdmin) {
@@ -61,12 +64,21 @@ public class SettingsAdminService {
         access.set(accessCheck);
     }
 
+    /** Replaces where the last settings are kept; for tests. */
+    void setSnapshot(SettingsSnapshot settingsSnapshot) {
+        snapshot.set(settingsSnapshot);
+    }
+
     /** Replaces the sender of the mails; for tests. */
     void setNotifier(ChangeNotifier changeNotifier) {
         notifier.set(changeNotifier);
     }
 
-    /** The configuration that the module reads when it starts is not a change: it sends no mail. */
+    /**
+     * The configuration that the module reads when it starts is not a change of its own. If it
+     * differs from the last settings that the module saw before it stopped, the difference was made
+     * while the module was not running: it is audited and mailed as such.
+     */
     @Activate
     public void activate(Map<String, Object> properties) {
         ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(runnable -> {
@@ -75,9 +87,31 @@ public class SettingsAdminService {
             return thread;
         });
         mailExecutor.set(executor);
-        notifier.set(new ChangeNotifier(new JahiaMailGateway(), ServerIdentity.ofThisServer(),
+        notifier.compareAndSet(null, new ChangeNotifier(new JahiaMailGateway(), ServerIdentity.ofThisServer(),
                 (task, delayMillis) -> executor.schedule(task, delayMillis, TimeUnit.MILLISECONDS)));
-        tracker.start(ConfigProperties.asText(properties));
+        snapshot.compareAndSet(null, SettingsSnapshot.inKarafData());
+        Map<String, String> values = FilePlaceholders.read(properties).values();
+        tracker.start(values);
+        compareWithSnapshot(values);
+    }
+
+    private void compareWithSnapshot(Map<String, String> values) {
+        Map<String, String> known = ConfigProperties.known(values);
+        Optional<Map<String, String>> before;
+        try {
+            before = snapshot.get().read();
+        } catch (IOException | RuntimeException e) {
+            snapshotFailed("read", e);
+            before = Optional.empty();
+        }
+        if (before.isPresent()) {
+            ConfigChange change = ConfigChange.of(before.get(), values, ConfigChange.Origin.OFFLINE, null,
+                    System.currentTimeMillis());
+            report(change);
+        }
+        if (!before.equals(Optional.of(known))) {
+            keepSnapshot(known);
+        }
     }
 
     /**
@@ -86,16 +120,44 @@ public class SettingsAdminService {
      */
     @Modified
     public void modified(Map<String, Object> properties) {
-        ConfigChange change = tracker.update(ConfigProperties.asText(properties));
+        Map<String, String> values = FilePlaceholders.read(properties).values();
+        ConfigChange change = tracker.update(values);
+        if (change.isEmpty()) {
+            return;
+        }
+        keepSnapshot(ConfigProperties.known(values));
+        report(change);
+    }
+
+    private void report(ConfigChange change) {
         if (change.isEmpty()) {
             return;
         }
         SudoAudit.info("sudo: SETTINGS_CHANGED via={} user={} keys={}", change.getOrigin().label(),
-                change.getUser(), change.getKeys());
+                change.getUser(), SudoAudit.list(change.getKeys()));
         ChangeNotifier current = notifier.get();
         if (current != null) {
             current.notify(change);
         }
+    }
+
+    /** A snapshot that cannot be kept is a warning: the module goes on. */
+    private void keepSnapshot(Map<String, String> known) {
+        SettingsSnapshot current = snapshot.get();
+        if (current == null) {
+            return;
+        }
+        try {
+            current.write(known);
+        } catch (IOException | RuntimeException e) {
+            snapshotFailed("write", e);
+        }
+    }
+
+    private static void snapshotFailed(String operation, Exception e) {
+        LOGGER.warn("The snapshot of the settings of the sudo module could not be {}", "read".equals(operation)
+                ? "read" : "written", e);
+        SudoAudit.warn("sudo: SETTINGS_SNAPSHOT_FAILED operation={} reason={}", operation, e.getClass().getSimpleName());
     }
 
     @Deactivate
@@ -144,7 +206,8 @@ public class SettingsAdminService {
                 SudoAudit.warn("sudo: SETTINGS_SAVE_REFUSED reason=CONFLICT user={} ip={}", user, ip);
                 return SaveOutcome.refused(SaveOutcome.Status.CONFLICT, revision, null);
             }
-            validation = SettingsValidator.validate(save.getForm(), stored.getProperties(), save.getConfirmed());
+            validation = SettingsValidator.validate(save.getForm(), stored.getProperties(), stored.getPlaceholderKeys(),
+                    save.getConfirmed());
             SaveOutcome refusal = refusal(validation, revision, user, ip);
             if (refusal != null) {
                 return refusal;
@@ -170,7 +233,7 @@ public class SettingsAdminService {
         if (validation.hasErrors()) {
             // The names of the fields only: a value that the module refuses is not written anywhere.
             SudoAudit.warn("sudo: SETTINGS_SAVE_REFUSED reason=INVALID user={} ip={} fields={}", user, ip,
-                    validation.getErrors());
+                    SudoAudit.list(validation.getErrors()));
             return SaveOutcome.refused(SaveOutcome.Status.INVALID, revision, validation);
         }
         if (!validation.getMissingConfirmations().isEmpty()) {

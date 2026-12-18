@@ -275,7 +275,10 @@
       "POSITION_IGNORED": "Une place demande un nom d’en-tête ci-dessus. Laissez ce champ vide.",
       "INVALID_POSITION": "Utilisez last, first, ou un nombre de 1 à 20.",
       "TRUST_IGNORED": "Ceci ne s’applique que si aucun en-tête n’est nommé, ou si l’en-tête est celui que lit la RemoteIpValve.",
-      "HEADER_READ_BY_CONTAINER": "La RemoteIpValve de Tomcat lit déjà cet en-tête."
+      "HEADER_READ_BY_CONTAINER": "La RemoteIpValve de Tomcat lit déjà cet en-tête.",
+      "PLACEHOLDER": "Une valeur ne peut pas contenir ${ : le fichier la lirait comme une variable.",
+      "FILE_PLACEHOLDER": "Le fichier écrit cette valeur avec une variable ${...}. Modifiez-la dans le fichier, pas ici.",
+      "VALUE_TOO_LONG": "Cette valeur est trop longue."
     }
   }
 }

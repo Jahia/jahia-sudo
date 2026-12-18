@@ -93,4 +93,24 @@ public class ConfigPropertiesTest {
         assertEquals(of("rootLogin.allowedIps", ""), merged);
         assertFalse(ConfigProperties.known(merged).containsKey("rootLogin.allowedIps"));
     }
+
+    @Test
+    public void aSaveKeepsTheTextOfAValueThatTheFormDidNotChange() {
+        Map<String, String> merged = ConfigProperties.merge(
+                of("rule.ops.users", "alice,bob", "rootLogin.allowedIps", "10.0.0.1 ,10.0.0.2", "enabled", "TRUE",
+                        "rule.ops.target", " svc "),
+                of("rule.ops.users", "alice, bob", "rootLogin.allowedIps", "10.0.0.1, 10.0.0.2", "enabled", "true",
+                        "rule.ops.target", "svc"));
+
+        assertEquals(of("rule.ops.users", "alice,bob", "rootLogin.allowedIps", "10.0.0.1 ,10.0.0.2", "enabled", "TRUE",
+                "rule.ops.target", " svc "), merged);
+    }
+
+    @Test
+    public void aSaveWritesTheValueOfTheFormWhenItChanged() {
+        Map<String, String> merged = ConfigProperties.merge(of("rule.ops.users", "alice,bob"),
+                of("rule.ops.users", "alice"));
+
+        assertEquals(of("rule.ops.users", "alice"), merged);
+    }
 }

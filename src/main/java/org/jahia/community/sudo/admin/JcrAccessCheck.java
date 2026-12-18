@@ -10,7 +10,8 @@ import javax.jcr.RepositoryException;
 
 /**
  * Checks the permission of the settings on the root node, for the user that the request runs as.
- * Root holds every permission. A request that an elevation runs as root holds it too.
+ * Root and the members of the server group administrators hold every permission, this one too. A
+ * request that an elevation runs as root holds it too.
  */
 final class JcrAccessCheck implements AccessCheck {
 

@@ -28,12 +28,26 @@ public final class ConfigProperties {
      * value is this one, so that the file only grows with what the operator changed.
      */
     private static final Map<String, String> DEFAULTS = defaults();
+    /** The keys whose value the module reads whatever its case. */
+    private static final Set<String> CASE_INSENSITIVE_KEYS = Set.of(SudoSettings.KEY_ENABLED,
+            SudoSettings.KEY_NOTIFY_CONFIG_CHANGE, RootLoginSettings.KEY_MODE, ClientAddressSource.KEY_TRUST_CONTAINER);
     private static final char[] HEX = "0123456789abcdef".toCharArray();
     private static final int NIBBLE_BITS = 4;
     private static final int NIBBLE_MASK = 0x0F;
 
     private ConfigProperties() {
         // static helpers only
+    }
+
+    /**
+     * @param key a key of the configuration
+     * @return true if its value is a comma-separated list: the users, groups and proofs of a rule,
+     *         and the allowed addresses of the root login
+     */
+    static boolean isListKey(String key) {
+        return key != null && (RootLoginSettings.KEY_ALLOWED_IPS.equals(key) || (key.startsWith(SudoSettings.RULE_PREFIX)
+                && (key.endsWith("." + SudoSettings.ATTR_USERS) || key.endsWith("." + SudoSettings.ATTR_GROUPS)
+                || key.endsWith("." + SudoSettings.ATTR_PROOFS))));
     }
 
     private static Map<String, String> defaults() {
@@ -135,10 +149,33 @@ public final class ConfigProperties {
         form.forEach((key, value) -> {
             boolean isNew = !current.containsKey(key);
             boolean isDefault = value.equals(DEFAULTS.getOrDefault(key, ""));
-            if (!(isNew && isDefault)) {
+            if (isSameValue(key, current.get(key), value)) {
+                // The text that Felix FileInstall gave: it then keeps the line of the file, with its placeholder.
+                merged.put(key, current.get(key));
+            } else if (!(isNew && isDefault)) {
                 merged.put(key, value);
             }
         });
         return merged;
+    }
+
+    /**
+     * @param key       a key of the configuration
+     * @param current   its value in the configuration now, possibly null
+     * @param formValue its value in the form, as {@link SettingsForm#toProperties()} writes it
+     * @return true if the form keeps the value: the same text once trimmed, the same entries of a
+     *         list in the same order, or the same word whatever its case
+     */
+    static boolean isSameValue(String key, String current, String formValue) {
+        if (current == null || formValue == null) {
+            return false;
+        }
+        if (isListKey(key)) {
+            return String.join(", ", RuleReader.split(current)).equals(formValue);
+        }
+        if (CASE_INSENSITIVE_KEYS.contains(key)) {
+            return current.trim().equalsIgnoreCase(formValue);
+        }
+        return current.trim().equals(formValue);
     }
 }

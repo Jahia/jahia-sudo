@@ -48,7 +48,16 @@ public enum IssueCode {
     /** An allowed address is not an address nor a CIDR block. */
     INVALID_ADDRESS,
     /** An allowed address block matches every address of its family. */
-    ADDRESS_TOO_WIDE;
+    ADDRESS_TOO_WIDE,
+    /**
+     * The value holds a placeholder ${...}. Felix FileInstall resolves it when it reads the file, and
+     * an unknown variable becomes an empty value: the module refuses the value, and the page too.
+     */
+    PLACEHOLDER,
+    /** The file writes this key with a placeholder ${...}: a save of the page may not replace it. */
+    FILE_PLACEHOLDER,
+    /** The value is longer than a save of the page accepts. */
+    VALUE_TOO_LONG;
 
     private final boolean advisory;
 

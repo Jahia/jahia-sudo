@@ -3,7 +3,10 @@
              xmlns:jcr="http://www.jcp.org/jcr/1.0"
              xmlns:jnt="http://www.jahia.org/jahia/nt/1.0">
     <!-- Edits the settings of the sudo module. A role that holds a permission holds all its children:
-         under admin, every server-administrator would hold it. At the top level, only root holds it,
-         until an operator adds it to a role. -->
+         under admin, every server-administrator would hold it. At the top level, no role holds it.
+         Root and the members of the server group administrators have it anyway: Jahia grants them
+         every permission before it looks at the roles. A user with the role server-administrator who
+         is not in that group does not have it, until an operator adds it to one of their roles. Whoever
+         can edit the roles or the group administrators can get it. -->
     <adminSudo jcr:primaryType="jnt:permission"/>
 </permissions>

@@ -83,4 +83,53 @@ public class ChangeMailTest {
         assertEquals("-", ChangeMail.strip(null));
         assertEquals(2000, ChangeMail.strip("x".repeat(3000)).length());
     }
+
+    @Test
+    public void aListKeyNamesTheEntriesAddedAndRemovedSoThatPaddingCannotHideOne() {
+        String padding = String.join(", ", java.util.Collections.nCopies(10, "p".repeat(240)));
+        String body = ChangeMail.body(change(Map.of("rule.admins.users", "alice, " + padding + ", carol"),
+                Map.of("rule.admins.users", "alice, " + padding + ", mallory"), ConfigChange.Origin.PAGE, "eve"),
+                SERVER);
+
+        assertTrue(body, body.contains("  added: mallory\n"));
+        assertTrue(body, body.contains("  removed: carol\n"));
+    }
+
+    @Test
+    public void aListKeyThatGainsItsFirstEntriesNamesThemAll() {
+        String body = ChangeMail.body(change(Map.of(), Map.of("rootLogin.allowedIps", "10.0.0.1,10.0.0.2"),
+                ConfigChange.Origin.FILE, null), SERVER);
+
+        assertTrue(body, body.contains("  added: 10.0.0.1, 10.0.0.2\n"));
+        assertTrue(body, body.contains("  removed: (none)\n"));
+    }
+
+    @Test
+    public void aValueThatIsCutSaysSoAndByHowMuch() {
+        String body = ChangeMail.body(change(Map.of(), Map.of("rootLogin.clientIpHeader", "h".repeat(2500)),
+                ConfigChange.Origin.FILE, null), SERVER);
+
+        assertTrue(body, body.contains("h".repeat(2000) + " [cut: 500 more characters]"));
+    }
+
+    @Test
+    public void aListOfEntriesThatIsTooLongSaysHowManyAreLeftOut() {
+        StringBuilder users = new StringBuilder();
+        for (int i = 0; i < ChangeMail.MAX_ENTRIES + 7; i++) {
+            users.append("user").append(i).append(',');
+        }
+        String body = ChangeMail.body(change(Map.of(), Map.of("rule.a.users", users.toString()),
+                ConfigChange.Origin.FILE, null), SERVER);
+
+        assertTrue(body, body.contains(", [and 7 more entries]\n"));
+    }
+
+    @Test
+    public void aChangeMadeWhileTheModuleWasNotRunningSaysSo() {
+        String body = ChangeMail.body(change(Map.of("enabled", "true"), Map.of("enabled", "false"),
+                ConfigChange.Origin.OFFLINE, "ignored"), SERVER);
+
+        assertTrue(body, body.contains("Origin: file, changed while the module was not running, author unknown\n"));
+        assertFalse(body, body.contains("ignored"));
+    }
 }

@@ -4,6 +4,10 @@ import org.jahia.community.sudo.SudoConstants;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+
 /**
  * The audit trail of the module: one logger with a fixed name, so that an operator can send it to
  * a file of its own. Every value of an entry is cleaned before it is written, so a caller cannot
@@ -74,6 +78,33 @@ public final class SudoAudit {
             cleaned.append(breaksALogLine(c) ? '_' : c);
         }
         return cleaned.toString();
+    }
+
+    /**
+     * Writes a list of items, such as the names of keys, so that it fits in one value of an entry.
+     * A list that does not fit says how many items it leaves out: an entry is never cut silently.
+     *
+     * @param items the items, in the order to write them
+     * @return "[a, b]", or "[a, b, (+3 more)]" when the items do not all fit
+     */
+    public static String list(Collection<?> items) {
+        List<String> texts = new ArrayList<>(items.size());
+        items.forEach(item -> texts.add(clean(item == null ? null : item.toString())));
+        String whole = "[" + String.join(", ", texts) + "]";
+        if (whole.length() <= MAX_LENGTH) {
+            return whole;
+        }
+        StringBuilder shown = new StringBuilder("[");
+        int count = 0;
+        for (String text : texts) {
+            String tail = ", (+" + (texts.size() - count - 1) + " more)]";
+            if (shown.length() + text.length() + tail.length() > MAX_LENGTH) {
+                break;
+            }
+            shown.append(text).append(", ");
+            count++;
+        }
+        return shown.append("(+").append(texts.size() - count).append(" more)]").toString();
     }
 
     /** The text of each value, cleaned: a number or a constant is written as its text. */

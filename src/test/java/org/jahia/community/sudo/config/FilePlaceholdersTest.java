@@ -1,0 +1,107 @@
+package org.jahia.community.sudo.config;
+
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Set;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+/**
+ * Felix FileInstall gives an empty value for ${nothing}. The module reads the line of the file
+ * again, so that it sees the placeholder and refuses it, instead of an empty target that means root.
+ */
+public class FilePlaceholdersTest {
+
+    private static final String FILE_KEY = "felix.fileinstall.filename";
+
+    @Rule
+    public TemporaryFolder folder = new TemporaryFolder();
+
+    private Map<String, Object> delivered(File file, String... keysAndValues) {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put(FILE_KEY, file.toURI().toString());
+        for (int i = 0; i < keysAndValues.length; i += 2) {
+            properties.put(keysAndValues[i], keysAndValues[i + 1]);
+        }
+        return properties;
+    }
+
+    private File cfg(String content) throws IOException {
+        File file = folder.newFile("org.jahia.community.sudo.cfg");
+        Files.write(file.toPath(), content.getBytes(StandardCharsets.UTF_8));
+        return file;
+    }
+
+    @Test
+    public void anEmptyValueThatTheFileWritesAsAPlaceholderTakesTheTextOfTheFile() throws IOException {
+        File file = cfg("# comment\nrule.ops.users = alice\nrule.ops.target = ${nothing}\n");
+
+        FilePlaceholders found = FilePlaceholders.read(delivered(file, "rule.ops.users", "alice", "rule.ops.target", ""));
+
+        assertEquals("${nothing}", found.values().get("rule.ops.target"));
+        assertEquals("alice", found.values().get("rule.ops.users"));
+        assertEquals(Set.of("rule.ops.target"), found.keys());
+        assertTrue("the module skips the rule", SudoSettings.fromProperties(found.values()).getRules().isEmpty());
+    }
+
+    @Test
+    public void aResolvedValueStaysAndItsKeyIsNamed() throws IOException {
+        File file = cfg("rule.ops.users = ${env:OPS}\nrule.ops.target = svc\n");
+
+        FilePlaceholders found = FilePlaceholders.read(delivered(file, "rule.ops.users", "alice,bob", "rule.ops.target", "svc"));
+
+        assertEquals("alice,bob", found.values().get("rule.ops.users"));
+        assertEquals(Set.of("rule.ops.users"), found.keys());
+    }
+
+    @Test
+    public void anEmptyValueWithoutAPlaceholderStaysEmpty() throws IOException {
+        File file = cfg("rule.ops.users = alice\nrule.ops.target =\n");
+
+        FilePlaceholders found = FilePlaceholders.read(delivered(file, "rule.ops.users", "alice", "rule.ops.target", ""));
+
+        assertEquals("", found.values().get("rule.ops.target"));
+        assertTrue(found.keys().isEmpty());
+    }
+
+    @Test
+    public void withoutAFileTheValuesStayAsTheyAre() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("rule.ops.target", "");
+
+        FilePlaceholders found = FilePlaceholders.read(properties);
+
+        assertEquals("", found.values().get("rule.ops.target"));
+        assertTrue(found.keys().isEmpty());
+    }
+
+    @Test
+    public void aFileThatCannotBeReadChangesNothing() {
+        Map<String, Object> properties = delivered(new File(folder.getRoot(), "missing.cfg"), "rule.ops.target", "");
+        Map<String, Object> notAFile = new HashMap<>(properties);
+        notAFile.put(FILE_KEY, "http://example.org/x.cfg");
+
+        assertEquals("", FilePlaceholders.read(properties).values().get("rule.ops.target"));
+        assertEquals("", FilePlaceholders.read(notAFile).values().get("rule.ops.target"));
+        assertEquals("", FilePlaceholders.read(null).values().getOrDefault("rule.ops.target", ""));
+    }
+
+    @Test
+    public void aKeyThatTheModuleDoesNotReadIsIgnored() throws IOException {
+        File file = cfg("other.key = ${x}\nenabled = true\n");
+
+        FilePlaceholders found = FilePlaceholders.read(delivered(file, "other.key", "", "enabled", "true"));
+
+        assertEquals("", found.values().get("other.key"));
+        assertTrue(found.keys().isEmpty());
+    }
+}

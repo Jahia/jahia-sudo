@@ -275,7 +275,10 @@
       "POSITION_IGNORED": "A place needs a header name above. Leave it empty.",
       "INVALID_POSITION": "Use last, first, or a number from 1 to 20.",
       "TRUST_IGNORED": "This only applies when no header is named, or when the header is the one that the RemoteIpValve reads.",
-      "HEADER_READ_BY_CONTAINER": "The RemoteIpValve of Tomcat already reads this header."
+      "HEADER_READ_BY_CONTAINER": "The RemoteIpValve of Tomcat already reads this header.",
+      "PLACEHOLDER": "A value may not hold ${: the file would read it as a placeholder.",
+      "FILE_PLACEHOLDER": "The file writes this value with a placeholder ${...}. Change it in the file, not here.",
+      "VALUE_TOO_LONG": "This value is too long."
     }
   }
 }

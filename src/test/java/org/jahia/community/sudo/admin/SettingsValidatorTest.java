@@ -148,4 +148,75 @@ public class SettingsValidatorTest {
 
         assertEquals(Set.of(Confirmation.ROOT_LOGIN_DENY), both.getMissingConfirmations());
     }
+
+    @Test
+    public void refusesAPlaceholderInEachValueThatThePageWritesWithACodeOfItsOwn() {
+        assertEquals(List.of("rules.0.users PLACEHOLDER"),
+                errors(rule(new RuleForm("a", List.of("bob", "${env:OPS}"), List.of(), "", List.of()))));
+        assertEquals(List.of("rules.0.groups PLACEHOLDER"),
+                errors(rule(new RuleForm("a", List.of("bob"), List.of("${g}"), "", List.of()))));
+        assertEquals(List.of("rules.0.target PLACEHOLDER"),
+                errors(rule(new RuleForm("a", List.of("bob"), List.of(), "${nothing}", List.of()))));
+        assertEquals(List.of("rules.0.proofs PLACEHOLDER", "rules.0.proofs NO_PROOF"),
+                errors(rule(new RuleForm("a", List.of("bob"), List.of(), "", List.of("${p}")))));
+        assertEquals(List.of("rootLogin PLACEHOLDER"), errors(b -> b.rootLoginMode("${mode}")));
+        assertEquals(List.of("rootLogin.allowedIps PLACEHOLDER"), errors(b -> b.allowedIps(List.of("${ips}"))));
+        assertEquals(List.of("rootLogin.clientIpHeader PLACEHOLDER"), errors(b -> b.clientIpHeader("${h}")));
+        assertEquals(List.of("rootLogin.clientIpPosition PLACEHOLDER"),
+                errors(b -> b.clientIpHeader("X-Real-IP").clientIpPosition("${p}")));
+    }
+
+    @Test
+    public void refusesAValueThatIsTooLong() {
+        List<String> many = new java.util.ArrayList<>();
+        for (int i = 0; i < 300; i++) {
+            many.add("user" + i);
+        }
+        assertEquals(List.of("rules.0.users VALUE_TOO_LONG"),
+                errors(rule(new RuleForm("a", many, List.of(), "", List.of()))));
+        assertTrue(errors(b -> b.clientIpHeader("X".repeat(SettingsValidator.MAX_VALUE_LENGTH + 1)))
+                .contains("rootLogin.clientIpHeader VALUE_TOO_LONG"));
+        List<String> justFits = new java.util.ArrayList<>();
+        for (int i = 0; i < 7; i++) {
+            justFits.add(i + "u".repeat(249));
+        }
+        justFits.add("v".repeat(SettingsValidator.MAX_VALUE_LENGTH - 7 * (250 + 2)));
+        assertEquals(SettingsValidator.MAX_VALUE_LENGTH, String.join(", ", justFits).length());
+        assertTrue(errors(rule(new RuleForm("a", justFits, List.of(), "", List.of()))).isEmpty());
+    }
+
+    @Test
+    public void keepsAKeyThatTheFileWritesWithAPlaceholderWhenItsValueDidNotChange() {
+        Map<String, String> current = Map.of("rule.ops.users", "alice,bob", "rule.ops.target", "svc");
+        RuleForm same = new RuleForm("ops", List.of("alice", "bob"), List.of(), "svc", List.of());
+
+        Validation validation = SettingsValidator.validate(valid().rules(List.of(same)).build(), current,
+                Set.of("rule.ops.users"), Collections.emptySet());
+
+        assertFalse(validation.getErrors().toString(), validation.hasErrors());
+    }
+
+    @Test
+    public void refusesToReplaceAPlaceholderOfTheFile() {
+        Map<String, String> current = Map.of("rule.ops.users", "alice,bob", "rule.ops.target", "svc",
+                "rootLogin.allowedIps", "10.0.0.1");
+        RuleForm changed = new RuleForm("ops", List.of("alice"), List.of(), "svc", List.of());
+
+        Validation validation = SettingsValidator.validate(valid().rules(List.of(changed))
+                .allowedIps(List.of("10.0.0.2")).build(), current,
+                Set.of("rule.ops.users", "rootLogin.allowedIps"), Collections.emptySet());
+
+        assertEquals(List.of("rootLogin.allowedIps FILE_PLACEHOLDER", "rules.0.users FILE_PLACEHOLDER"),
+                validation.getErrors().stream().map(FieldError::toString).collect(Collectors.toList()));
+    }
+
+    @Test
+    public void letsTheFormRemoveARuleThatTheFileWritesWithAPlaceholder() {
+        Map<String, String> current = Map.of("rule.admins.users", "alice", "rule.ops.users", "alice,bob");
+
+        Validation validation = SettingsValidator.validate(valid().build(), current, Set.of("rule.ops.users"),
+                Collections.emptySet());
+
+        assertFalse(validation.getErrors().toString(), validation.hasErrors());
+    }
 }

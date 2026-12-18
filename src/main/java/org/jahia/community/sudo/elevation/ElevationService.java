@@ -2,6 +2,7 @@ package org.jahia.community.sudo.elevation;
 
 import org.jahia.community.sudo.SudoConstants;
 import org.jahia.community.sudo.audit.SudoAudit;
+import org.jahia.community.sudo.config.FilePlaceholders;
 import org.jahia.community.sudo.config.SudoSettings;
 import org.jahia.community.sudo.policy.GroupMembership;
 import org.jahia.community.sudo.policy.PolicyRule;
@@ -101,7 +102,8 @@ public class ElevationService {
     @Activate
     @Modified
     public synchronized void configure(Map<String, Object> properties) {
-        SudoSettings read = SudoSettings.fromProperties(properties);
+        // An empty value that the file writes as a placeholder is read as the placeholder: it is refused.
+        SudoSettings read = SudoSettings.fromProperties(FilePlaceholders.read(properties).values());
         state.set(new State(read, newGeneration()));
         read.getWarnings().forEach(warning -> LOGGER.warn("Sudo configuration: {}", warning));
         LOGGER.info("Sudo is {} with {} rule(s); an elevation lasts {} s; every earlier elevation is ended",

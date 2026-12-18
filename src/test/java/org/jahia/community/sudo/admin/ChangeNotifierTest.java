@@ -178,4 +178,62 @@ public class ChangeNotifierTest {
 
         verify(mail).send(isNull(), eq("admin@example.org  Bcc: eve@example.org"), eq(ChangeMail.SUBJECT), anyString());
     }
+
+    @Test
+    public void aChangeMadeWhileTheNotificationsAreOffJoinsTheMailThatWaits() {
+        Map<String, String> on = Map.of("enabled", "true");
+        Map<String, String> off = Map.of("enabled", "true", "notification.configChange", "false");
+        Map<String, String> offWithRule = Map.of("enabled", "true", "notification.configChange", "false",
+                "rule.zzz.users", "mallory");
+        Map<String, String> onWithRule = Map.of("enabled", "true", "notification.configChange", "true",
+                "rule.zzz.users", "mallory");
+
+        notifier.notify(change(on, off));
+        notifier.notify(change(off, offWithRule));
+        notifier.notify(change(offWithRule, onWithRule));
+        runQueued();
+
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        verify(mail, times(1)).send(any(), any(), anyString(), body.capture());
+        assertTrue(body.getValue(), body.getValue().contains("Change 2 of 3:\n"));
+        assertTrue(body.getValue(), body.getValue().contains("- rule.zzz.users: (not set) -> mallory\n"));
+    }
+
+    @Test
+    public void theLastMailListsEveryChangeOfItsBurst() {
+        Map<String, String> off = Map.of("notification.configChange", "false");
+        Map<String, String> offWithRule = Map.of("notification.configChange", "false", "rule.zzz.users", "mallory");
+
+        notifier.notify(change(Map.of(), off));
+        notifier.notify(change(off, offWithRule));
+        runQueued();
+
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        verify(mail, times(1)).send(any(), any(), anyString(), body.capture());
+        assertTrue(body.getValue(), body.getValue().contains("- rule.zzz.users: (not set) -> mallory\n"));
+        assertTrue(body.getValue(), body.getValue().contains("this is the last mail about a change"));
+    }
+
+    @Test
+    public void aChangeWhileTheNotificationsAreOffAndNoMailWaitsSendsNothing() {
+        notifier.notify(change(Map.of("notification.configChange", "false"),
+                Map.of("notification.configChange", "false", "enabled", "false")));
+
+        assertTrue(queued.isEmpty());
+        assertTrue(audit.lines().isEmpty());
+    }
+
+    @Test
+    public void theAuditOfAMailSaysHowManyKeysItLeavesOut() {
+        Map<String, String> after = new java.util.TreeMap<>();
+        for (int i = 0; i < 40; i++) {
+            after.put("rule.some-long-rule-identifier-" + i + ".users", "bob");
+        }
+        notifier.notify(change(Map.of(), after));
+        runQueued();
+
+        String line = audit.lines().get(0);
+        assertTrue(line, line.startsWith("INFO sudo: NOTIFICATION_SENT keys=[rule.some-long-rule-identifier-0.users, "));
+        assertTrue(line, line.matches(".*\\(\\+\\d+ more\\)]$"));
+    }
 }
