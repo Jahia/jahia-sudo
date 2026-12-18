@@ -9,6 +9,7 @@ PROVISIONING_URL="${JAHIA_URL}/modules/api/provisioning"
 
 stamp() {
   date +'%d %B %Y - %k:%M:%S'
+  return 0
 }
 
 # Sends one request to the provisioning API as root. curl reads the password from a pipe, so
@@ -19,13 +20,16 @@ provision() {
   curl --silent --show-error --fail-with-body --max-time 600 \
     --config <(printf 'user = "root:%s"\n' "${escaped}") \
     --request POST "${PROVISIONING_URL}" "$@"
+  return $?
 }
 
+# Writes the reason and the mark of a failure. The caller stops the script.
 fail() {
-  echo "$(stamp) == $1" >&2
+  local reason="$1"
+  echo "$(stamp) == ${reason}" >&2
   mkdir -p ./results
   echo "failure" > ./results/test_failure
-  exit 1
+  return 1
 }
 
 mkdir -p ./results ./run-artifacts
@@ -37,13 +41,14 @@ START_TIME=${SECONDS}
 until [[ $(curl --silent --max-time 10 --output /dev/null --write-out '%{http_code}' "${JAHIA_URL}/cms/login") -eq 200 ]]; do
   if (( SECONDS - START_TIME > PATIENCE_SECONDS )); then
     fail "Jahia did not start in ${PATIENCE_SECONDS} seconds"
+    exit 1
   fi
   sleep 5
 done
 echo "$(stamp) == Jahia answered after $(( SECONDS - START_TIME )) seconds"
 
 echo "$(stamp) == Run of the manifest ${MANIFEST}"
-cp "${MANIFEST}" ./run-artifacts/ || fail "The manifest ${MANIFEST} is missing"
+cp "${MANIFEST}" ./run-artifacts/ || { fail "The manifest ${MANIFEST} is missing"; exit 1; }
 # The manifest names files of ./assets: each one goes with the request.
 shopt -s nullglob
 ASSETS=()
@@ -52,7 +57,7 @@ for asset in ./assets/*; do
 done
 shopt -u nullglob
 provision --form "script=@./run-artifacts/$(basename "${MANIFEST}");type=text/yaml" "${ASSETS[@]}" \
-  || fail "Jahia refused the manifest. A run that failed can leave a configuration that refuses root: start a new Jahia with 'bash ci.startup.sh notests'"
+  || { fail "Jahia refused the manifest. A run that failed can leave a configuration that refuses root: start a new Jahia with 'bash ci.startup.sh notests'"; exit 1; }
 echo
 
 shopt -s nullglob
@@ -60,12 +65,13 @@ MODULES=(./artifacts/*-SNAPSHOT.jar)
 shopt -u nullglob
 if (( ${#MODULES[@]} == 0 )); then
   fail "No module in ./artifacts: run ci.build.sh after 'mvn clean install'"
+  exit 1
 fi
 for module in "${MODULES[@]}"; do
   name=$(basename "${module}")
   echo "$(stamp) == Install of ${name}"
   provision --form "script=[{\"installOrUpgradeBundle\":\"${name}\",\"forceUpdate\":true}]" \
-    --form "file=@${module}" || fail "Jahia refused the module ${name}"
+    --form "file=@${module}" || { fail "Jahia refused the module ${name}"; exit 1; }
   echo
 done
 

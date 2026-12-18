@@ -36,6 +36,9 @@ const RULES: Record<string, string> = {
 };
 
 const sel = (role: string): string => `[data-sel-role="${role}"]`;
+/** Where each element is on the page. */
+const boxesOf = (elements: JQuery<HTMLElement>): DOMRect[] =>
+    Array.from(elements).map(element => element.getBoundingClientRect());
 const entry = (): Cypress.Chainable<JQuery<HTMLElement>> => cy.get(sel('jahia-sudo-nav-item'), PATIENCE);
 
 /** The GraphQL requests of the browser, one by one or in a batch. */
@@ -193,6 +196,33 @@ describe('Sudo for Jahia - the entry of the navigation bar', () => {
         cy.focused().type('{esc}');
         cy.get(sel('jahia-sudo-elevate-dialog')).should('not.exist');
         cy.focused().should('have.attr', 'data-sel-role', 'jahia-sudo-nav-item');
+    });
+
+    it('reads as one dialog: the label has the size of the text around it, with room between the parts', () => {
+        cy.login(NAVIGATOR, USER_PASSWORD);
+        openTheInterface();
+        entry().click();
+
+        cy.get(sel('jahia-sudo-elevate-dialog'))
+            .should('be.visible')
+            .within(() => {
+                cy.get('form > p').should('have.length', 2);
+                cy.get('form > p')
+                    .first()
+                    .then(intro => {
+                        const size = intro.css('font-size');
+                        cy.get('form label').should('have.css', 'font-size', size);
+                        cy.get(sel('jahia-sudo-proof')).should('have.css', 'font-size', size);
+                        cy.get('form p').last().should('have.css', 'font-size', size);
+                    });
+                cy.get('form > p, form label').then(parts => {
+                    const [intro, reload, label] = boxesOf(parts);
+                    expect(reload.top - intro.bottom, 'room between the two paragraphs').to.be.greaterThan(0);
+                    expect(label.top - reload.bottom, 'room between the paragraph and the label').to.be.greaterThan(0);
+                });
+                // A target of 44 pixels high for the field of the proof.
+                cy.get(sel('jahia-sudo-proof')).invoke('outerHeight').should('be.at.least', 44);
+            });
     });
 
     it('shows no entry to a privileged user that no rule names', () => {
