@@ -1,0 +1,12 @@
+---
+# For the test stack only: never install this file on another server.
+# It lets each request read the name of its user, so a spec can check who Jahia sees for a
+# guest and for a user who is not privileged. It opens nothing of the sudo module: the specs
+# reach the sudo fields through the rule that the module ships.
+sudoE2e:
+  description: Lets the end-to-end tests of the sudo module read the name of the current user
+  grants:
+  - api: "graphql.Query.currentUser"
+  - api: "graphql.Current_32_user.name"
+  auto_apply:
+  - always: "true"
