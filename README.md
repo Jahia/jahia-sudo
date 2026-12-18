@@ -22,13 +22,13 @@ JAVA_HOME=/path/to/jdk-11 mvn clean install
 
 The version is `1.0.0-SNAPSHOT`. The module has unit tests, and end-to-end tests that run on one
 Jahia server in Docker. The end-to-end tests passed on Jahia 8.2.3.0 and on Jahia 8.2.4.0-SNAPSHOT.
-See [Tests](#tests). Do not install it on a production server before these steps are done:
+See [Tests](#tests). The SonarQube analysis of the module passes the Quality Gate, with no open
+finding. Do not install the module on a production server before these steps are done:
 
 - a test in a cluster,
 - a test behind a reverse proxy,
 - for the `totp` proof, a release of the MFA modules that provides the service `MfaStepUpVerifier`,
 - a test of the `totp` proof on a Jahia server,
-- a SonarQube analysis with a Quality Gate that passes,
 - a security audit,
 - a release version.
 
