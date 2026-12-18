@@ -515,4 +515,89 @@ public class SudoFilterTest {
         verify(request, never()).getSession();
         verify(request, never()).getSession(true);
     }
+
+    // ------------------------------------------------------------ root that the valve did not see
+
+    /** The core resolved root for the request: a valve in front of the module valve did it. */
+    private HttpSession rootReachedTheFilter() {
+        when(sessionFactory.getCurrentUser()).thenReturn(root);
+        HttpSession session = mock(HttpSession.class);
+        when(session.getAttribute(Constants.SESSION_USER)).thenReturn(root);
+        // As in the container: a session that was ended refuses to be read.
+        doAnswer(invocation -> {
+            when(session.getAttribute(anyString())).thenThrow(new IllegalStateException("invalidated"));
+            return null;
+        }).when(session).invalidate();
+        when(request.getSession(false)).thenReturn(session);
+        return session;
+    }
+
+    @Test
+    public void refusesARootThatTheValveOfTheModuleDidNotSee() throws Exception {
+        configure("rootLogin", "deny");
+        HttpSession session = rootReachedTheFilter();
+
+        filter.doFilter(request, response, chain);
+
+        verifyNoInteractions(chain);
+        verify(response).setStatus(HttpServletResponse.SC_FORBIDDEN);
+        verify(session).invalidate();
+        verify(sessionFactory).setCurrentUser(null);
+    }
+
+    @Test
+    public void refusesThatRootWithoutASessionToo() throws Exception {
+        configure("rootLogin", "deny");
+        rootReachedTheFilter();
+        when(request.getSession(false)).thenReturn(null);
+
+        filter.doFilter(request, response, chain);
+
+        verifyNoInteractions(chain);
+        verify(response).setStatus(HttpServletResponse.SC_FORBIDDEN);
+        verify(request, never()).getSession(true);
+    }
+
+    @Test
+    public void doesNotTouchAResponseThatIsAlreadyCommitted() throws Exception {
+        configure("rootLogin", "deny");
+        rootReachedTheFilter();
+        when(response.isCommitted()).thenReturn(true);
+
+        filter.doFilter(request, response, chain);
+
+        verifyNoInteractions(chain);
+        verify(response, never()).setStatus(HttpServletResponse.SC_FORBIDDEN);
+    }
+
+    @Test
+    public void letsRootThroughWhenRootMaySignIn() throws Exception {
+        HttpSession session = rootReachedTheFilter();
+
+        filter.doFilter(request, response, chain);
+
+        verify(chain).doFilter(request, response);
+        verify(session, never()).invalidate();
+    }
+
+    @Test
+    public void letsRootThroughFromAnAllowedAddress() throws Exception {
+        configure("rootLogin", "deny", "rootLogin.allowedIps", "203.0.113.7");
+        HttpSession session = rootReachedTheFilter();
+
+        filter.doFilter(request, response, chain);
+
+        verify(chain).doFilter(request, response);
+        verify(session, never()).invalidate();
+    }
+
+    @Test
+    public void aFailureOfTheRootCheckBeforeTheRequestLetsItRun() throws Exception {
+        rootReachedTheFilter();
+        when(elevationService.getSettings()).thenThrow(new IllegalStateException("boom"));
+
+        filter.doFilter(request, response, chain);
+
+        verify(chain).doFilter(request, response);
+    }
 }

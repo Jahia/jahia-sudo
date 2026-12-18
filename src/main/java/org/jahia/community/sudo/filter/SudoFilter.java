@@ -26,6 +26,7 @@ import javax.servlet.ServletException;
 import javax.servlet.ServletRequest;
 import javax.servlet.ServletResponse;
 import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
 import javax.servlet.http.HttpSession;
 import java.io.IOException;
 import java.util.Collection;
@@ -54,7 +55,9 @@ import java.util.Set;
  * the authentication pipeline, but code that runs inside a request can sign a user in without the
  * pipeline (a login mutation, for example). When root is denied, a request that ends with root in
  * its HTTP session loses that session, so that such a login never gives a session of root. It
- * cannot undo what the rest of that one request did as root: see the README.
+ * cannot undo what the rest of that one request did as root: see the README. A request that the
+ * core already resolved to root, because a valve in front of the module valve signed root in, is
+ * refused before it runs.
  */
 @Component(service = AbstractServletFilter.class, immediate = true)
 public class SudoFilter extends AbstractServletFilter {
@@ -63,6 +66,10 @@ public class SudoFilter extends AbstractServletFilter {
     static final float ORDER = -0.5f;
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SudoFilter.class);
+    /** Root signed in while the request ran. */
+    private static final String VIA_REQUEST = "request";
+    /** Root reached this filter: a valve in front of the module valve signed it in. */
+    private static final String VIA_FILTER = "filter";
 
     private ElevationService elevationService;
     private JCRSessionFactory sessionFactory;
@@ -118,6 +125,9 @@ public class SudoFilter extends AbstractServletFilter {
 
     private void doFilterHttp(HttpServletRequest request, ServletResponse servletResponse, FilterChain chain)
             throws IOException, ServletException {
+        if (refusesRootThatTheValveDidNotSee(request, servletResponse)) {
+            return;
+        }
         JahiaUser sessionUser = null;
         Optional<ActiveElevation> elevation = Optional.empty();
         try {
@@ -227,13 +237,65 @@ public class SudoFilter extends AbstractServletFilter {
         try {
             RootLoginSettings rootLogin = elevationService.getSettings().getRootLogin();
             if (RootLoginGate.isBlocked(rootLogin, request) && RootLoginGate.endRootSession(request)) {
-                SudoAudit.warn("sudo: ROOT_LOGIN_REFUSED via=request address={} remote={} method={} uri={}",
-                        rootLogin.getClientAddressSource().resolve(request), request.getRemoteAddr(),
-                        request.getMethod(), request.getRequestURI());
+                auditRootRefusal(VIA_REQUEST, request, rootLogin);
             }
         } catch (RuntimeException e) {
             LOGGER.error("Cannot check the session for a direct login of root", e);
         }
+    }
+
+    /**
+     * Refuses a request that the core resolved to root when root is refused for it. The valve of
+     * this module refuses root first; it can miss one only when another valve put itself in front
+     * of it and signed root in, so this check does not depend on the place of the valve. Before any
+     * elevation is applied, the user of the thread is the one that the core resolved: an elevation
+     * to root is not concerned. The request does not run, and its session is ended if it holds root.
+     *
+     * @return true if the request was refused
+     */
+    private boolean refusesRootThatTheValveDidNotSee(HttpServletRequest request, ServletResponse response) {
+        RootLoginSettings rootLogin;
+        try {
+            JahiaUser user = sessionFactory.getCurrentUser();
+            if (user == null || !user.isRoot()) {
+                return false;
+            }
+            rootLogin = elevationService.getSettings().getRootLogin();
+            if (!RootLoginGate.isBlocked(rootLogin, request)) {
+                return false;
+            }
+        } catch (RuntimeException e) {
+            // The valve of the module checked root already: this check comes in addition.
+            LOGGER.error("Cannot check the request for a direct login of root", e);
+            return false;
+        }
+        try {
+            // First, and whatever the next steps do: the thread stops being root.
+            sessionFactory.setCurrentUser(null);
+        } finally {
+            endRefusedRequest(request, response, rootLogin);
+        }
+        return true;
+    }
+
+    /** Never throws: the request is refused whatever happens here. */
+    private static void endRefusedRequest(HttpServletRequest request, ServletResponse response,
+            RootLoginSettings rootLogin) {
+        try {
+            if (response instanceof HttpServletResponse && !response.isCommitted()) {
+                ((HttpServletResponse) response).setStatus(HttpServletResponse.SC_FORBIDDEN);
+            }
+            RootLoginGate.endRootSession(request);
+            auditRootRefusal(VIA_FILTER, request, rootLogin);
+        } catch (RuntimeException e) {
+            LOGGER.error("Root is refused, but what follows the refusal failed", e);
+        }
+    }
+
+    private static void auditRootRefusal(String via, HttpServletRequest request, RootLoginSettings rootLogin) {
+        SudoAudit.warn("sudo: ROOT_LOGIN_REFUSED via={} address={} remote={} method={} uri={}", via,
+                rootLogin.getClientAddressSource().resolve(request), request.getRemoteAddr(),
+                request.getMethod(), request.getRequestURI());
     }
 
     /**
