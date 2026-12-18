@@ -3,8 +3,9 @@
 #
 # The values below are fixtures for a throwaway Jahia in Docker. Never use them elsewhere.
 # A variable that the shell already holds keeps its value. A file .env, which is not
-# committed, replaces both: write there what differs on your machine, for example the image
-# or the licence. The file .env.example is a template for it.
+# committed, comes before both: write there what differs on your machine, for example the
+# image or the licence. The file .env.example is a template for it. A line of .env such as
+# NAME=${NAME:-value} keeps a value that the shell holds, and a line NAME=value replaces it.
 
 # The file .env comes first, so a value that depends on another one follows it: the URL of
 # Jahia follows a port that .env gives.

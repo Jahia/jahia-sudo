@@ -21,8 +21,8 @@ JAVA_HOME=/path/to/jdk-11 mvn clean install
 ## Status
 
 The version is `1.0.0-SNAPSHOT`. The module has unit tests, and end-to-end tests that run on one
-Jahia 8.2.3.0 server in Docker. See [Tests](#tests). Do not install it on a production server
-before these steps are done:
+Jahia server in Docker. The end-to-end tests passed on Jahia 8.2.3.0 and on Jahia 8.2.4.0-SNAPSHOT.
+See [Tests](#tests). Do not install it on a production server before these steps are done:
 
 - a test in a cluster,
 - a test behind a reverse proxy,
@@ -438,11 +438,14 @@ is 0 only if every spec passed.
 
 Each spec acts as a user who is not a privileged user, and as a visitor, not only as root.
 
-The file `tests/set-env.sh` holds the settings of the test stack and their default values. The
-Jahia image is `jahia/jahia-ee:8.2.3.0`. To change a value, export the variable before you run the
-scripts, or write it in a file `tests/.env`. The file `tests/.env.example` is a template for this
-file. Git and the Docker build ignore `tests/.env`, so a licence in this file stays on your
-machine.
+The file `tests/set-env.sh` holds the settings of the test stack and their default values. To
+change a value, export the variable before you run the scripts, or write it in a file `tests/.env`.
+The file `tests/.env.example` is a template for this file. Git and the Docker build ignore
+`tests/.env`, so a licence in this file stays on your machine.
+
+Without a file `tests/.env`, the Jahia image is `jahia/jahia-ee:8.2.3.0`. A copy of the template
+selects the image `ghcr.io/jahia/jahia-ee-dev:8-SNAPSHOT`, which needs an access to the registry of
+Jahia. The suite passed on both images.
 
 `ci.startup.sh` reads the licence from the variable `JAHIA_LICENSE`, in base64 on one line. The
 command `base64 --wrap=0 license.xml` gives this value. If the variable is empty, the script reads
