@@ -105,7 +105,19 @@ public class RootLoginGateTest {
 
         when(request.getHeaders("X-Real-IP")).thenReturn(null);
         when(request.getRemoteAddr()).thenReturn("192.0.2.10");
-        assertFalse("without the header, the peer address is used", RootLoginGate.isBlocked(settings, request));
+        assertTrue("without the header, the address of the peer does not count: it can be the proxy",
+                RootLoginGate.isBlocked(settings, request));
+    }
+
+    @Test
+    public void allowsNoAddressWhileTheSettingOfTheAddressCannotBeRead() {
+        // The allow-list holds the address of the peer, which would be the proxy behind a proxy.
+        RootLoginSettings settings = settings("rootLogin", "deny", "rootLogin.allowedIps", "192.0.2.10",
+                "rootLogin.clientIpHeader", "X-Real-IP", "rootLogin.clientIpPosition", "middle");
+        header("X-Real-IP", "192.0.2.10");
+        when(request.getRemoteAddr()).thenReturn("192.0.2.10");
+
+        assertTrue(RootLoginGate.isBlocked(settings, request));
     }
 
     @Test

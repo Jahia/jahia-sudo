@@ -38,8 +38,9 @@ public final class RootLoginSettings {
     }
 
     /**
-     * Reads the settings. A value that cannot be read never closes the door: root is only refused
-     * when the operator wrote {@code deny}, and when an elevation can still lead to root.
+     * Reads the settings. A mode that cannot be read never closes the door: root is only refused
+     * when the operator wrote {@code deny}, and when an elevation can still lead to root. Once
+     * root is refused, a setting of the address that cannot be read opens no exception.
      *
      * @param values        the properties of the configuration, trimmed
      * @param rootReachable true if the module is enabled and at least one rule has root as target

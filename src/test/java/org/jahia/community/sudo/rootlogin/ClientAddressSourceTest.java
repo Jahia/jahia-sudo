@@ -46,7 +46,12 @@ public class ClientAddressSourceTest {
         when(request.getHeaders(name)).thenAnswer(call -> Collections.enumeration(Arrays.asList(lines)));
     }
 
-    private void theContainerReplacedTheAddress() {
+    /**
+     * The RemoteIpValve of Tomcat marks every request whose peer it takes for a proxy: by default
+     * every private address and the loopback. It marks the request with or without a forwarding
+     * header, so the mark does not tell whether the address is still the one of the peer.
+     */
+    private void theContainerMarkedTheRequest() {
         when(request.getAttribute(TOMCAT_FORWARDED)).thenReturn(Boolean.TRUE);
     }
 
@@ -62,16 +67,18 @@ public class ClientAddressSourceTest {
     }
 
     @Test
-    public void doesNotKnowTheAddressWhenTheContainerTookItFromAHeader() {
-        // The RemoteIpValve of Tomcat keeps no copy of the real peer.
-        theContainerReplacedTheAddress();
+    public void doesNotKnowTheAddressOfARequestThatTheContainerMarked() {
+        // The address is the one of the peer, or one that the peer wrote in a header: the valve
+        // keeps no copy of the real peer, and the mark is the same in both cases.
+        theContainerMarkedTheRequest();
 
         assertNull(source().resolve(request));
+        assertNull(ClientAddressSource.peer().resolve(request));
     }
 
     @Test
     public void acceptsTheAddressOfTheContainerWhenTheOperatorTrustsIt() {
-        theContainerReplacedTheAddress();
+        theContainerMarkedTheRequest();
 
         assertEquals(PEER, source("rootLogin.trustContainerAddress", "true").resolve(request));
     }
@@ -151,15 +158,29 @@ public class ClientAddressSourceTest {
     }
 
     @Test
-    public void usesTheAddressOfThePeerForARequestWithoutTheHeader() {
-        // A script on the server that calls Jahia directly, not through the proxy.
+    public void doesNotKnowTheAddressOfARequestWithoutTheNamedHeader() {
+        // The peer of such a request can be the proxy itself, for a part of the site where the
+        // proxy does not write the header. The address of the proxy is not the one of a client.
         ClientAddressSource source = source("rootLogin.clientIpHeader", "X-Client-Chain");
 
         when(request.getHeaders("X-Client-Chain")).thenReturn(Collections.emptyEnumeration());
-        assertEquals(PEER, source.resolve(request));
+        assertNull(source.resolve(request));
 
         when(request.getHeaders("X-Client-Chain")).thenReturn(null);
-        assertEquals(PEER, source.resolve(request));
+        assertNull(source.resolve(request));
+    }
+
+    @Test
+    public void doesNotUseTheAddressOfTheContainerInThePlaceOfTheNamedHeader() {
+        theContainerMarkedTheRequest();
+        when(request.getHeaders("X-Real-IP")).thenReturn(Collections.emptyEnumeration());
+
+        ClientAddressSource source = source("rootLogin.clientIpHeader", "X-Real-IP",
+                "rootLogin.trustContainerAddress", "true");
+
+        assertNull(source.resolve(request));
+        assertEquals(1, warnings.size());
+        assertTrue(warnings.get(0), warnings.get(0).contains("rootLogin.trustContainerAddress"));
     }
 
     // ------------------------------------------------------------------ the header that Tomcat rewrites
@@ -168,7 +189,7 @@ public class ClientAddressSourceTest {
     public void doesNotReadTheHeaderThatTheContainerAlreadyUsed() {
         // The valve removes from X-Forwarded-For the addresses that it trusted. What stays in the
         // header is the part that the valve did not trust: the part that a client can forge.
-        theContainerReplacedTheAddress();
+        theContainerMarkedTheRequest();
         header("x-forwarded-for", "127.0.0.1");
         ClientAddressSource source = source("rootLogin.clientIpHeader", "x-forwarded-for");
 
@@ -177,7 +198,7 @@ public class ClientAddressSourceTest {
 
     @Test
     public void usesTheAddressOfTheContainerForItsHeaderWhenTheOperatorTrustsIt() {
-        theContainerReplacedTheAddress();
+        theContainerMarkedTheRequest();
         header("X-Forwarded-For", "127.0.0.1");
         ClientAddressSource source = source("rootLogin.clientIpHeader", "X-Forwarded-For",
                 "rootLogin.trustContainerAddress", "true");
@@ -196,7 +217,7 @@ public class ClientAddressSourceTest {
     @Test
     public void stillReadsAnotherHeaderWhenTheContainerReplacedTheAddress() {
         // The valve does not touch a header of the proxy such as X-Real-IP.
-        theContainerReplacedTheAddress();
+        theContainerMarkedTheRequest();
         header("X-Real-IP", "198.51.100.7");
 
         assertEquals("198.51.100.7", source("rootLogin.clientIpHeader", "X-Real-IP").resolve(request));
@@ -204,7 +225,7 @@ public class ClientAddressSourceTest {
 
     @Test
     public void doesNotFallBackOnAnAddressOfTheContainerThatNobodyTrusts() {
-        theContainerReplacedTheAddress();
+        theContainerMarkedTheRequest();
         when(request.getHeaders("X-Real-IP")).thenReturn(Collections.emptyEnumeration());
 
         assertNull(source("rootLogin.clientIpHeader", "X-Real-IP").resolve(request));
@@ -213,20 +234,24 @@ public class ClientAddressSourceTest {
     // ------------------------------------------------------------------ values that cannot be read
 
     @Test
-    public void ignoresAHeaderNameThatIsNotOne() {
-        header("X Client", "198.51.100.7");
+    public void knowsNoAddressWhenTheHeaderNameCannotBeRead() {
+        // The operator meant a header. The address of the peer would be the one of the proxy.
+        for (String name : new String[] {"X Client", "X-Real-IP:", "X-Rëal-IP"}) {
+            warnings.clear();
+            header(name, "198.51.100.7");
 
-        ClientAddressSource source = source("rootLogin.clientIpHeader", "X Client");
+            ClientAddressSource source = source("rootLogin.clientIpHeader", name);
 
-        assertEquals(PEER, source.resolve(request));
-        assertEquals("", source.getHeader());
-        assertEquals(1, warnings.size());
-        assertTrue(warnings.get(0), warnings.get(0).contains("rootLogin.clientIpHeader"));
+            assertNull(name, source.resolve(request));
+            assertEquals(name, 1, warnings.size());
+            assertTrue(warnings.get(0), warnings.get(0).contains("rootLogin.clientIpHeader"));
+            assertEquals(name, "no address, until the configuration is fixed", source.describe());
+        }
     }
 
     @Test
-    public void fallsBackOnTheLastAddressWhenThePositionCannotBeRead() {
-        // The last address is the one that is the hardest to forge.
+    public void knowsNoAddressWhenThePositionCannotBeRead() {
+        // With two proxies, "last" in the place of "2" would be the address of a proxy.
         for (String position : new String[] {"middle", "0", "-1", "1000", "2nd"}) {
             warnings.clear();
             header("X-Client-Chain", "127.0.0.1, 198.51.100.7");
@@ -234,10 +259,22 @@ public class ClientAddressSourceTest {
             ClientAddressSource source = source("rootLogin.clientIpHeader", "X-Client-Chain",
                     "rootLogin.clientIpPosition", position);
 
-            assertEquals(position, "198.51.100.7", source.resolve(request));
+            assertNull(position, source.resolve(request));
             assertEquals(position, 1, warnings.size());
             assertTrue(warnings.get(0), warnings.get(0).contains("rootLogin.clientIpPosition"));
         }
+    }
+
+    @Test
+    public void knowsNoAddressForTheForwardedHeaderWhichItCannotRead() {
+        // The header of RFC 7239 holds for=198.51.100.7;proto=https, not a list of addresses.
+        header("Forwarded", "for=198.51.100.7");
+
+        ClientAddressSource source = source("rootLogin.clientIpHeader", "forwarded");
+
+        assertNull(source.resolve(request));
+        assertEquals(1, warnings.size());
+        assertTrue(warnings.get(0), warnings.get(0).contains("Forwarded"));
     }
 
     @Test
@@ -250,7 +287,7 @@ public class ClientAddressSourceTest {
 
     @Test
     public void aTrustValueThatCannotBeReadMeansNoTrust() {
-        theContainerReplacedTheAddress();
+        theContainerMarkedTheRequest();
 
         assertNull(source("rootLogin.trustContainerAddress", "yes").resolve(request));
         assertEquals(1, warnings.size());
@@ -262,7 +299,7 @@ public class ClientAddressSourceTest {
     @Test
     public void describesWhereItReadsTheAddress() {
         assertEquals("the address of the peer", source().describe());
-        assertEquals("the address of the peer, or the address that the container read from a header",
+        assertEquals("the address that the servlet container gives, which can come from a header",
                 source("rootLogin.trustContainerAddress", "true").describe());
         assertEquals("the last address of the header X-Client-Chain",
                 source("rootLogin.clientIpHeader", "X-Client-Chain").describe());

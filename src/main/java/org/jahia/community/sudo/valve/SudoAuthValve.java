@@ -170,8 +170,11 @@ public class SudoAuthValve extends BaseAuthValve {
     }
 
     private static void auditRefusal(String via, HttpServletRequest request, RootLoginSettings rootLogin) {
-        SudoAudit.LOG.warn("sudo: ROOT_LOGIN_REFUSED via={} address={} method={} uri={}", via,
+        // "address" is what the allow-list was asked about, and "remote" what the container gives:
+        // they differ behind a proxy, and "address=-" means that the module knows no address.
+        SudoAudit.LOG.warn("sudo: ROOT_LOGIN_REFUSED via={} address={} remote={} method={} uri={}", via,
                 SudoAudit.clean(rootLogin.getClientAddressSource().resolve(request)),
+                SudoAudit.clean(request.getRemoteAddr()),
                 SudoAudit.clean(request.getMethod()), SudoAudit.clean(request.getRequestURI()));
     }
 

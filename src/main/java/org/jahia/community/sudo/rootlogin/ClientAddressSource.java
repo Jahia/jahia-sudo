@@ -22,11 +22,21 @@ import javax.servlet.http.HttpServletRequest;
  *   <li>the address N from the end, when N proxies each add an address,</li>
  *   <li>the first address, only when the proxy replaces what the client sent.</li>
  * </ul>
- * The RemoteIpValve of Tomcat is a third party in this. It takes the address from
- * {@code X-Forwarded-For} before any module runs, replaces the address of the peer with it, and
- * leaves in the header only the addresses that it did not trust. The module then knows neither
- * the real peer nor the whole header. It refuses to guess: the address is unknown, unless the
- * operator says that the address of the container can be trusted.
+ * Once the operator named a header, the header is the only source. A request without it has no
+ * known address: its peer can be the proxy itself, and the address of the proxy is not the one
+ * of a client.
+ * <p>
+ * The RemoteIpValve of Tomcat is a third party in this. It runs before any module, for each
+ * request whose peer it takes for a proxy: by default every private address and the loopback. If
+ * such a request has an {@code X-Forwarded-For} header, the valve replaces the address of the
+ * peer with one from the header, and leaves in the header only what it did not trust. The valve
+ * marks the request in both cases, with or without the header, and keeps no copy of the real
+ * peer. So the module cannot tell whether the address of a marked request is the one of the peer.
+ * It refuses to guess: the address is unknown, unless the operator says that the address of the
+ * container can be trusted.
+ * <p>
+ * A setting that cannot be read makes every address unknown. A guess could be the address of a
+ * proxy, which the allow-list may hold.
  */
 public final class ClientAddressSource {
 
@@ -35,8 +45,8 @@ public final class ClientAddressSource {
     static final String KEY_TRUST_CONTAINER = "rootLogin.trustContainerAddress";
 
     /**
-     * Set by the RemoteIpValve of Tomcat when it replaced the address of the peer with the one of
-     * a forwarding header. Named here, with no dependency on Tomcat.
+     * Set by the RemoteIpValve of Tomcat on each request whose peer it takes for a proxy, whether
+     * it replaced the address of the peer or not. Named here, with no dependency on Tomcat.
      */
     static final String ATTR_TOMCAT_FORWARDED = "org.apache.tomcat.request.forwarded";
     /** The header that the RemoteIpValve of Tomcat reads and rewrites, unless it is configured otherwise. */
@@ -52,16 +62,23 @@ public final class ClientAddressSource {
     private static final Pattern HEADER_NAME = Pattern.compile("[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}");
     private static final Pattern NUMBER = Pattern.compile("\\d{1,2}");
     private static final String SEPARATOR = ",";
-    private static final ClientAddressSource PEER = new ClientAddressSource("", LAST, false);
+    /** The header of RFC 7239. Its content is not a list of addresses, and the module does not read it. */
+    private static final String HEADER_FORWARDED = "Forwarded";
+    /** Marks a position that the module could not read. */
+    private static final int UNREADABLE = -1;
+    private static final ClientAddressSource PEER = new ClientAddressSource("", LAST, false, true);
+    private static final ClientAddressSource NOWHERE = new ClientAddressSource("", LAST, false, false);
 
     private final String header;
     private final int fromTheEnd;
     private final boolean trustContainerAddress;
+    private final boolean readable;
 
-    private ClientAddressSource(String header, int fromTheEnd, boolean trustContainerAddress) {
+    private ClientAddressSource(String header, int fromTheEnd, boolean trustContainerAddress, boolean readable) {
         this.header = header;
         this.fromTheEnd = fromTheEnd;
         this.trustContainerAddress = trustContainerAddress;
+        this.readable = readable;
     }
 
     /** @return the source that reads the address of the peer and trusts nothing else */
@@ -70,33 +87,53 @@ public final class ClientAddressSource {
     }
 
     /**
-     * Reads the source. A value that cannot be read never widens the trust: no header, the last
-     * address, no trust in the container.
+     * Reads the source. A value that cannot be read never widens the trust: a header name or a
+     * position that cannot be read gives a source that knows no address, and a trust that cannot
+     * be read is no trust.
      *
      * @param values   the properties of the configuration, trimmed
      * @param warnings receives what the operator should fix
      */
     public static ClientAddressSource read(Map<String, String> values, List<String> warnings) {
-        String header = readHeader(values.get(KEY_HEADER), warnings);
-        int fromTheEnd = readPosition(values.get(KEY_POSITION), header, warnings);
         String trust = lowerCase(values.get(KEY_TRUST_CONTAINER));
         boolean trustContainerAddress = "true".equals(trust);
         if (!trustContainerAddress && !trust.isEmpty() && !"false".equals(trust)) {
             warnings.add("'" + KEY_TRUST_CONTAINER + "' must be true or false: using false");
         }
-        if (header.isEmpty() && !trustContainerAddress) {
-            return PEER;
+        String header = values.get(KEY_HEADER) == null ? "" : values.get(KEY_HEADER).trim();
+        if (!isReadableHeader(header, warnings)) {
+            return NOWHERE;
         }
-        return new ClientAddressSource(header, fromTheEnd, trustContainerAddress);
+        int fromTheEnd = readPosition(values.get(KEY_POSITION), header, warnings);
+        if (fromTheEnd == UNREADABLE) {
+            return NOWHERE;
+        }
+        if (header.isEmpty()) {
+            return trustContainerAddress ? new ClientAddressSource("", LAST, true, true) : PEER;
+        }
+        boolean isHeaderOfTheContainer = HEADER_OF_THE_CONTAINER.equalsIgnoreCase(header);
+        if (trustContainerAddress && !isHeaderOfTheContainer) {
+            warnings.add("'" + KEY_TRUST_CONTAINER + "' is ignored: '" + KEY_HEADER + "' names the header "
+                    + header + ", which is then the only source of the address");
+        }
+        return new ClientAddressSource(header, fromTheEnd, trustContainerAddress && isHeaderOfTheContainer, true);
     }
 
-    private static String readHeader(String raw, List<String> warnings) {
-        String header = raw == null ? "" : raw.trim();
-        if (header.isEmpty() || HEADER_NAME.matcher(header).matches()) {
-            return header;
+    private static boolean isReadableHeader(String header, List<String> warnings) {
+        if (header.isEmpty()) {
+            return true;
         }
-        warnings.add("'" + KEY_HEADER + "' is not the name of a header: the address of the peer is used");
-        return "";
+        if (!HEADER_NAME.matcher(header).matches()) {
+            warnings.add("'" + KEY_HEADER + "' is not the name of a header: no address is known, so no address"
+                    + " is allowed, until it is fixed");
+            return false;
+        }
+        if (HEADER_FORWARDED.equalsIgnoreCase(header)) {
+            warnings.add("'" + KEY_HEADER + "' names the header " + HEADER_FORWARDED + ", which the module cannot"
+                    + " read: no address is known, so no address is allowed. Name a header that holds addresses only");
+            return false;
+        }
+        return true;
     }
 
     private static int readPosition(String raw, String header, List<String> warnings) {
@@ -121,8 +158,9 @@ public final class ClientAddressSource {
             }
         }
         warnings.add("'" + KEY_POSITION + "' must be first, last, or a number from " + LAST + " to "
-                + MAX_FROM_THE_END + " counted from the end: using last");
-        return LAST;
+                + MAX_FROM_THE_END + " counted from the end: no address is known, so no address is allowed,"
+                + " until it is fixed");
+        return UNREADABLE;
     }
 
     private static String lowerCase(String value) {
@@ -134,19 +172,19 @@ public final class ClientAddressSource {
      *         is not known is never an allowed address.
      */
     public String resolve(HttpServletRequest request) {
-        boolean replacedByContainer = Boolean.TRUE.equals(request.getAttribute(ATTR_TOMCAT_FORWARDED));
-        if (!header.isEmpty() && !(replacedByContainer && HEADER_OF_THE_CONTAINER.equalsIgnoreCase(header))) {
-            List<String> addresses = addressesIn(request.getHeaders(header));
-            if (!addresses.isEmpty()) {
-                return pick(addresses);
-            }
-        }
-        // No header to read: the request did not come through the proxy, or the container
-        // already used the header.
-        if (replacedByContainer && !trustContainerAddress) {
+        if (!readable) {
             return null;
         }
-        return request.getRemoteAddr();
+        boolean markedByContainer = Boolean.TRUE.equals(request.getAttribute(ATTR_TOMCAT_FORWARDED));
+        boolean isLeftOverOfTheContainer = markedByContainer && HEADER_OF_THE_CONTAINER.equalsIgnoreCase(header);
+        if (header.isEmpty() || isLeftOverOfTheContainer) {
+            // The address of a marked request is the one of the peer, or one that the peer wrote
+            // in a header: nothing tells which. What the container left in its header is the part
+            // that it did not trust.
+            return markedByContainer && !trustContainerAddress ? null : request.getRemoteAddr();
+        }
+        List<String> addresses = addressesIn(request.getHeaders(header));
+        return addresses.isEmpty() ? null : pick(addresses);
     }
 
     /**
@@ -198,9 +236,12 @@ public final class ClientAddressSource {
 
     /** @return where the address is read, in words for the operator */
     public String describe() {
+        if (!readable) {
+            return "no address, until the configuration is fixed";
+        }
         if (header.isEmpty()) {
             return trustContainerAddress
-                    ? "the address of the peer, or the address that the container read from a header"
+                    ? "the address that the servlet container gives, which can come from a header"
                     : "the address of the peer";
         }
         String place = "the address " + fromTheEnd + " from the end";

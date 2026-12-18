@@ -255,7 +255,7 @@ public class SudoSettingsTest {
         Map<String, Object> properties = new HashMap<>();
         properties.put("rootLogin", " Deny ");
         properties.put("rootLogin.allowedIps", "127.0.0.1, 10.0.0.0/8");
-        properties.put("rootLogin.clientIpHeader", " X-Real-IP ");
+        properties.put("rootLogin.clientIpHeader", " X-Forwarded-For ");
         properties.put("rootLogin.clientIpPosition", "first");
         properties.put("rootLogin.trustContainerAddress", "true");
         properties.put("rule.admins.groups", "sudoers");
@@ -264,8 +264,8 @@ public class SudoSettingsTest {
 
         assertTrue(settings.getRootLogin().isDenied());
         assertEquals(2, settings.getRootLogin().getAllowedIps().getEntries().size());
-        assertEquals("X-Real-IP", settings.getRootLogin().getClientAddressSource().getHeader());
-        assertEquals("the first address of the header X-Real-IP",
+        assertEquals("X-Forwarded-For", settings.getRootLogin().getClientAddressSource().getHeader());
+        assertEquals("the first address of the header X-Forwarded-For",
                 settings.getRootLogin().getClientAddressSource().describe());
         assertTrue(settings.getRootLogin().getClientAddressSource().isTrustContainerAddress());
         assertTrue(settings.getWarnings().isEmpty());
