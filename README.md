@@ -21,7 +21,8 @@ JAVA_HOME=/path/to/jdk-11 mvn clean install
 ## Status
 
 The version is `1.0.0-SNAPSHOT`. The module has unit tests, and end-to-end tests that run on one
-Jahia server in Docker. The end-to-end tests passed on Jahia 8.2.3.0 and on Jahia 8.2.4.0-SNAPSHOT.
+Jahia server in Docker. The module protects the GraphQL API, the system tools and the WebSockets of
+Jahia. The end-to-end tests passed on Jahia 8.2.3.0 and on Jahia 8.2.4.0-SNAPSHOT.
 See [Tests](#tests). The SonarQube analysis of the module passes the Quality Gate, with no open
 finding. Do not install the module on a production server before these steps are done:
 
@@ -57,7 +58,8 @@ The module is a community module, so it has no Jahia module signature.
 4. The module checks the proof. The proof is always about the real user, never about the target
    account.
 5. The module stores the elevation in the HTTP session of the user.
-6. During the elevation, each request of this HTTP session runs as the target account.
+6. During the elevation, each request of this HTTP session runs as the target account. The
+   exception is a request that asks to upgrade to a WebSocket. This request runs as the real user.
 7. The elevation ends at its time limit. Activity does not extend it.
 
 An elevation also ends in each of these cases:
@@ -71,9 +73,31 @@ An elevation also ends in each of these cases:
 - The account of the real user or the target account is locked or deleted.
 
 The module writes nothing in the JCR for an elevation. The elevation is one attribute of the HTTP
-session, and the HTTP session always holds the real user. A servlet filter changes the identity of
-each request after the session filter of the Jahia core. The same servlet filter restores the real
-user at the end of the request.
+session, and the HTTP session always holds the real user. A servlet filter, `SudoFilter`, changes
+the identity of each request after the session filter of the Jahia core. The same servlet filter
+restores the real user at the end of the request.
+
+A second servlet filter, `SudoShiroSessionFilter`, runs before the Shiro filter of the core, which
+guards the system tools. Up to Jahia 8.2.3.7, Shiro keeps the login of its access check in the HTTP
+session. The module removes this login before and after each request. The system tools then follow
+the elevation on every request. They also follow the rules of the root login. The core does the
+same by itself from Jahia 8.2.3.8.
+
+On Jahia 8.2.3.8 and later, the filter finds nothing to remove. The filter does not read the
+configuration, so it also runs when `enabled` is `false`. It only removes a login that Shiro
+stored, and it never creates an HTTP session.
+
+A request that asks to upgrade to a WebSocket is never elevated. The request has an `Upgrade`
+header with the token `websocket`.
+
+Jahia keeps the user of the handshake for the life of the socket,
+and no later request passes through the module. The handshake therefore runs as the real user, so
+a socket, for example the GraphQL endpoint `/modules/graphqlws`, never holds the target account. The
+user interface of Jahia keeps working during an elevation. The rules of the root login still apply
+to the handshake. During an elevation, a GraphQL subscription shows the view of the real user.
+
+From Jahia 8.2.4, a user outside the group `privileged` gets no GraphQL socket at all. This is true
+with or without an elevation. The server closes the socket with the code 1008.
 
 Jahia chooses the API access of a request before this servlet filter, for the real user. The
 servlet filter makes Jahia choose it again for the target account. A user who is not a privileged
@@ -275,7 +299,19 @@ logger to a file of its own in `log4j2.xml` to keep the events apart from the se
 | `DROPPED` | INFO | The user ends the elevation. |
 | `REVOKED_ALL` | WARN | An operator runs `sudo:revoke-all`. |
 | `ROOT_LOGIN_REFUSED` | WARN | The module refuses root, because the direct login of root is denied. The event shows the address that the module compared, and the address that Tomcat gives. |
+| `WEBSOCKET_NOT_ELEVATED` | INFO | An elevated session opens a WebSocket. The event names the real user, the target account, the method, the URI and the address. |
 | `SESSION_INVALIDATED` | ERROR | The module ends an HTTP session that holds the target account of its own elevation. |
+
+The event `ROOT_LOGIN_REFUSED` has a field `via`. It shows which check refused root:
+
+| Value | Meaning |
+| -- | -- |
+| `form` | The valve refused a login form that names root. |
+| `basic` | The valve refused a Basic header that names root. |
+| `session` | The valve refused an HTTP session that holds root. |
+| `valve` | The valve refused root that another valve signed in. |
+| `filter` | The servlet filter refused a request that the core resolved as root, before any elevation. |
+| `request` | The servlet filter ended an HTTP session that held root at the end of a request. |
 
 During an elevated request, each line of the server log can also show the real user. The module
 sets the logging context key `sudo` to a value such as `alice as root`. Add `%X{sudo}` to the
@@ -297,6 +333,13 @@ a request signs in:
 The root account stays the default target account of an elevation, so the users that a rule names
 still reach root. Programs that sign in as root stop when `rootLogin` is `deny`. Give such a program
 an account of its own, or add its address to `rootLogin.allowedIps`.
+
+The servlet filter applies the same rules to a request that the core already resolved as root, before
+it applies any elevation. While root is refused, such a request gets the status 403 and does not
+run. The module audits it as `ROOT_LOGIN_REFUSED` with `via=filter`. This check does not depend on
+the place of the valve in the pipeline. When the valve ends a session of root on a URL that the
+access check of the system tools guards, the answer is a redirect. The target of the redirect is
+`<context>/cms/login`.
 
 The module refuses a login form or a Basic header that names root before Jahia checks the password.
 The answer is the same as the answer for a wrong password. The module reads a Basic header with the
@@ -435,8 +478,15 @@ is 0 only if every spec passed.
 | `02-elevation.cy.ts` | A user elevates with a password, and the elevation ends. The rules, the targets and the limit of attempts apply. |
 | `03-root-login.cy.ts` | The module refuses the direct login of root by address. The module reads the address of a client from the header that the operator named. |
 | `04-locked-out.cy.ts` | Root cannot sign in from any address, and a user gets the access back through an elevation. The module does not trust an address that Tomcat read in `X-Forwarded-For`. The module asks Tomcat which header its valve reads. |
+| `05-system-tools.cy.ts` | The system tools follow the elevation on every request: during an elevation, after a drop, and for a session of root that is refused. |
+| `06-websocket.cy.ts` | The GraphQL WebSocket that opens during an elevation holds the real user, not the target account. |
 
-Each spec acts as a user who is not a privileged user, and as a visitor, not only as root.
+The suite has six specs and 42 tests. Each spec acts as a user who is not a privileged user, and as
+a visitor, not only as root.
+
+The spec `06-websocket.cy.ts` uses the Groovy fixture
+`tests/cypress/fixtures/groovy/webSocketUsers.groovy`. The script reads on the server which user
+each socket holds, through an internal field of Tomcat 9.
 
 The file `tests/set-env.sh` holds the settings of the test stack and their default values. To
 change a value, export the variable before you run the scripts, or write it in a file `tests/.env`.
@@ -459,6 +509,10 @@ The test stack differs from a real server in one point. The file
 `tests/assets/org.jahia.bundles.api.authorization-sudo-e2e.yml` lets each request read the name of
 its user. A spec uses this name to check which user Jahia sees for a request. Never install this
 file on another server.
+
+If every spec fails with the error `Field 'sudo' in type 'Query' is undefined`, the GraphQL schema
+broke during the provisioning, before the module was installed. Jahia 8.2.3.0 has a known startup
+race that causes this. Run the stack again on a fresh stack: the suite then passes.
 
 The end-to-end tests do not cover these cases:
 
@@ -486,6 +540,20 @@ The end-to-end tests do not cover these cases:
 - The end of an elevation stops later requests only. What the user created during the elevation
   stays. Examples are an account, a role, a token, and a scheduled job that runs later as the
   target account. Use the `REQUEST` events of the audit log to review an elevation.
+- A scheduled or background job that starts during an elevation keeps the target account as its
+  user.
+- A workflow that starts during an elevation records the target account. A publication that a
+  reviewer approves later runs as the target account.
+- A request that starts during an elevation runs to its end as the target account, even if the
+  elevation ends meanwhile. Examples are a long import, a publication and a script.
+- The credentials of the target account that a user sets during an elevation stay valid after it.
+  Examples are a changed password, a personal API token and a linked single sign-on identity.
+- The JCR names the target account in its attribution: `jcr:createdBy`, `jcr:lastModifiedBy`, the
+  history and the locks. Only the audit log of the module links these to the real user.
+- A WebSocket is never elevated. A GraphQL subscription that opens during an elevation shows the
+  view of the real user.
+- A module servlet that upgrades a connection by itself, or keeps a request open, is outside the
+  WebSocket rule.
 - A user who holds the Jahia permission `setUsersPassword` can set a password without the current
   password. Such a user can set the password of a user that a rule names, sign in as that user,
   and then start an elevation. For a user who holds this permission, the `password` proof also
@@ -511,6 +579,13 @@ The end-to-end tests do not cover these cases:
   `sudo:revoke-all` and a restart change this value, and every earlier elevation ends.
 - The module checks the rule again at each request of an elevation.
 - A request that brings its own credentials, such as a token or a Basic header, is never elevated.
+- A request that asks to upgrade to a WebSocket is never elevated, so a socket never holds the
+  target account.
+- Two servlet filters protect the identity of each request. `SudoFilter` switches the identity and
+  restores it. `SudoShiroSessionFilter` keeps the login of the access check of the system tools out
+  of the HTTP session, so this login never outlives an elevation.
+- The module applies the rules of the root login in the valve and in the servlet filter. The check
+  of the filter does not depend on the place of the valve.
 - The audit log never holds a proof. The module removes control characters and Unicode line
   separators from each value that it writes in the audit log.
 - A proof must show more than the HTTP session shows. The module refuses an authenticator that the
