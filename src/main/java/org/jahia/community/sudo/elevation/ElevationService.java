@@ -24,6 +24,7 @@ import org.slf4j.LoggerFactory;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpSession;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -348,6 +349,50 @@ public class ElevationService {
                 .map(active -> ElevationStatus.elevated(user.getUsername(), active.getTargetUser().getUsername(),
                         active.getElevation().getExpiresAt(), active.getElevation().remainingSecondsAt(now)))
                 .orElseGet(() -> ElevationStatus.notElevated(user.getUsername()));
+    }
+
+    /**
+     * Tells the real user of the session what an elevation can give: each target account that a
+     * rule names for this user, with the types of proof of these rules. It reads the same rules as
+     * {@link #elevate}, through the same policy, and leaves out a target that elevate refuses
+     * whatever the proof (missing, locked, or the user itself). It checks no proof, counts no
+     * attempt and writes no audit entry.
+     * <p>
+     * The answer is about the user that the HTTP session holds, so it stays the same during an
+     * elevation. It is empty for an anonymous request, a request that did not sign in through an
+     * HTTP session, root, a disabled module, an account that is locked or gone, and a user that no
+     * rule names: such a user learns nothing about the rules nor about the proofs of the server.
+     *
+     * @return the targets, in the order of the rules; cannot be modified
+     */
+    public List<ElevationTarget> targets(HttpServletRequest request) {
+        SudoSettings current = state.get().settings;
+        JahiaUser user = sessionUser(request);
+        if (!current.isEnabled() || user == null || user.isRoot() || existingSession(request) == null
+                || isUnavailable(lookupByPath(user.getLocalPath()))) {
+            return Collections.emptyList();
+        }
+        List<ElevationTarget> targets = new ArrayList<>();
+        SudoPolicy.grantsFor(current.getRules(), user, membership).forEach((target, proofs) -> {
+            if (isReachable(target, user.getLocalPath())) {
+                List<ProofOption> options = new ArrayList<>();
+                proofs.forEach(proof -> options.add(new ProofOption(proof, findVerifier(proof) != null)));
+                targets.add(new ElevationTarget(target, current.getDurationSeconds(), options));
+            }
+        });
+        return Collections.unmodifiableList(targets);
+    }
+
+    /**
+     * @return false for a target that elevate refuses whatever the proof: a name too long, an
+     *         account that is missing or locked, or the real user itself
+     */
+    private boolean isReachable(String targetName, String realPath) {
+        if (targetName.length() > MAX_TARGET_LENGTH) {
+            return false;
+        }
+        Optional<Target> account = findTarget(targetName);
+        return account.isPresent() && !account.get().path.equals(realPath);
     }
 
     /**

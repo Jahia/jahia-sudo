@@ -13,5 +13,7 @@ jahia-sudo:
   - api: "graphql.SudoMutation"
   - api: "graphql.SudoResult"
   - api: "graphql.SudoStatus"
+  - api: "graphql.SudoTarget"
+  - api: "graphql.SudoProof"
   auto_apply:
   - origin: "hosted"

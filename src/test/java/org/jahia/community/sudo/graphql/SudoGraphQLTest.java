@@ -9,6 +9,8 @@ import org.jahia.community.sudo.elevation.ElevationError;
 import org.jahia.community.sudo.elevation.ElevationResult;
 import org.jahia.community.sudo.elevation.ElevationService;
 import org.jahia.community.sudo.elevation.ElevationStatus;
+import org.jahia.community.sudo.elevation.ElevationTarget;
+import org.jahia.community.sudo.elevation.ProofOption;
 import org.jahia.modules.graphql.provider.dxm.DXGraphQLExtensionsProvider;
 import org.jahia.modules.graphql.provider.dxm.DXGraphQLProvider;
 import org.jahia.modules.graphql.provider.dxm.DataFetchingException;
@@ -139,6 +141,44 @@ public class SudoGraphQLTest {
 
         assertTrue(result.isSuccess());
         verify(service).drop(request);
+    }
+
+    @Test
+    public void targetsGivesWhatTheServiceAnswersForTheRealUser() {
+        when(service.targets(request)).thenReturn(List.of(new ElevationTarget("root", 900L,
+                List.of(new ProofOption("password", true), new ProofOption("totp", false)))));
+
+        List<SudoTarget> targets = new SudoQuery().targets(environment);
+
+        assertEquals(1, targets.size());
+        assertEquals("root", targets.get(0).getName());
+        assertEquals(900, targets.get(0).getDurationSeconds());
+        List<SudoProof> proofs = targets.get(0).getProofs();
+        assertEquals("password", proofs.get(0).getType());
+        assertTrue(proofs.get(0).isAvailable());
+        assertEquals("totp", proofs.get(1).getType());
+        assertFalse(proofs.get(1).isAvailable());
+    }
+
+    @Test
+    public void theScopeOfThePagesOfJahiaOpensEachTypeOfTheModule() throws Exception {
+        String scope;
+        try (java.io.InputStream in = getClass().getResourceAsStream(
+                "/META-INF/configurations/org.jahia.bundles.api.authorization-jahia-sudo.yml")) {
+            scope = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        }
+        for (Class<?> type : new Class<?>[]{SudoQuery.class, SudoMutation.class, SudoResult.class, SudoStatus.class,
+                SudoTarget.class, SudoProof.class}) {
+            String name = type.getAnnotation(GraphQLName.class).value();
+            assertTrue(name, scope.contains("- api: \"graphql." + name + "\""));
+        }
+    }
+
+    @Test
+    public void targetsIsEmptyWhenTheServiceGivesNothing() {
+        when(service.targets(request)).thenReturn(List.of());
+
+        assertTrue(new SudoQuery().targets(environment).isEmpty());
     }
 
     @Test(expected = DataFetchingException.class)

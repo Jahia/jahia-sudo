@@ -30,7 +30,7 @@ describe('Sudo for Jahia - the module on a running Jahia', () => {
                 (response.body.data?.__type?.fields ?? []).map(field => field.name)
             );
 
-        fieldsOf('SudoQuery').should('deep.equal', ['status']);
+        fieldsOf('SudoQuery').should('have.members', ['status', 'targets']);
         fieldsOf('SudoMutation').should('have.members', ['elevate', 'drop']);
         fieldsOf('Query').should('include', 'sudo');
         fieldsOf('Mutation').should('include', 'sudo');
