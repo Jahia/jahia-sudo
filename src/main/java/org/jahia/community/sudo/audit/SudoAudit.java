@@ -62,22 +62,18 @@ public final class SudoAudit {
 
     /**
      * Makes a value safe to write in a log line: a value that a client controls must not be able to
-     * start a new line or to forge another entry.
+     * start a new line, forge another entry, or reorder or hide the text of the entry.
      *
      * @param value the value, possibly null
-     * @return the value without control characters, cut to a reasonable length
+     * @return the value cut to a reasonable length, each character of {@link SafeText#isUnsafe(int)}
+     *         replaced by '_'
      */
     public static String clean(String value) {
         if (value == null) {
             return "-";
         }
         String cut = value.length() > MAX_LENGTH ? value.substring(0, MAX_LENGTH) : value;
-        StringBuilder cleaned = new StringBuilder(cut.length());
-        for (int i = 0; i < cut.length(); i++) {
-            char c = cut.charAt(i);
-            cleaned.append(breaksALogLine(c) ? '_' : c);
-        }
-        return cleaned.toString();
+        return SafeText.replaceUnsafe(cut, '_');
     }
 
     /**
@@ -114,11 +110,5 @@ public final class SudoAudit {
             cleaned[i] = clean(values[i] == null ? null : values[i].toString());
         }
         return cleaned;
-    }
-
-    /** Control characters, and the two Unicode separators that some log viewers start a new line on. */
-    private static boolean breaksALogLine(char c) {
-        int type = Character.getType(c);
-        return Character.isISOControl(c) || type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR;
     }
 }

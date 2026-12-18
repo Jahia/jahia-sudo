@@ -61,9 +61,10 @@ public final class RootLoginSettings {
      * code of each issue.
      */
     public static RootLoginSettings read(Map<String, String> values, boolean rootReachable, SettingsIssues found) {
+        // A key that is there with an empty value is a mode that cannot be read; a missing key is allow.
         String mode = lowerCase(values.get(KEY_MODE));
         boolean denied = MODE_DENY.equals(mode);
-        if (!denied && !mode.isEmpty() && !MODE_ALLOW.equals(mode)) {
+        if (!denied && values.get(KEY_MODE) != null && !MODE_ALLOW.equals(mode)) {
             found.add(KEY_MODE, IssueCode.INVALID_MODE,
                     "'" + KEY_MODE + "' must be allow or deny: root may sign in directly until it is fixed");
         }

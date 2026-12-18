@@ -15,17 +15,20 @@ public enum IssueCode {
     INVALID_RULE_ID,
     /** Two rules have the same identifier. */
     DUPLICATE_RULE_ID,
-    /** A user of a rule holds characters that are not allowed. */
+    /** A user of a rule holds characters that are not allowed, or the list of users is empty. */
     INVALID_USER,
-    /** A group of a rule is not written name or name:siteKey, or holds characters that are not allowed. */
+    /**
+     * A group of a rule is not written name or name:siteKey, or holds characters that are not allowed,
+     * or the list of groups is empty.
+     */
     INVALID_GROUP,
     /** A group of a rule holds every user, and is ignored. */
     EVERYONE_GROUP,
     /** A rule names no valid user and no valid group, and is skipped. */
     NO_PRINCIPAL,
-    /** The target of a rule is not a user name. */
+    /** The target of a rule is not a user name, or it is empty. */
     INVALID_TARGET,
-    /** A proof of a rule holds characters that are not allowed. */
+    /** A proof of a rule holds characters that are not allowed, or the list of proofs is empty. */
     INVALID_PROOF,
     /** A rule accepts no valid proof, and is skipped. */
     NO_PROOF,
@@ -45,7 +48,7 @@ public enum IssueCode {
     TRUST_IGNORED,
     /** The named header is the one that the servlet container reads and rewrites. */
     HEADER_READ_BY_CONTAINER,
-    /** An allowed address is not an address nor a CIDR block. */
+    /** An allowed address is not an address nor a CIDR block, or the list of addresses is empty. */
     INVALID_ADDRESS,
     /** An allowed address block matches every address of its family. */
     ADDRESS_TOO_WIDE,

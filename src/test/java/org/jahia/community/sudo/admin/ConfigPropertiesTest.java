@@ -25,11 +25,11 @@ public class ConfigPropertiesTest {
     }
 
     @Test
-    public void keepsOnlyTheKeysThatTheModuleReadsWithAValue() {
+    public void keepsOnlyTheKeysThatTheModuleReadsAlsoAnEmptyOne() {
         Map<String, String> known = ConfigProperties.known(of("enabled", " true ", "e2e.update", "1",
                 FILE_KEY, FILE, "rule.a.users", "bob", "rootLogin.allowedIps", " "));
 
-        assertEquals(of("enabled", "true", "rule.a.users", "bob"), known);
+        assertEquals(of("enabled", "true", "rule.a.users", "bob", "rootLogin.allowedIps", ""), known);
     }
 
     @Test
@@ -43,8 +43,9 @@ public class ConfigPropertiesTest {
     }
 
     @Test
-    public void anEmptyKeyHasTheRevisionOfAMissingKey() {
-        assertEquals(ConfigProperties.revision(of("enabled", "true")),
+    public void anEmptyKeyDoesNotHaveTheRevisionOfAMissingKey() {
+        // The module refuses an empty value and uses the default of a missing key: they differ.
+        assertNotEquals(ConfigProperties.revision(of("enabled", "true")),
                 ConfigProperties.revision(of("enabled", "true", "rootLogin.clientIpHeader", "")));
     }
 
@@ -86,11 +87,12 @@ public class ConfigPropertiesTest {
     }
 
     @Test
-    public void aSaveKeepsAnEmptiedKeyThatWasInTheFileSoThatItsCommentsStay() {
-        Map<String, String> merged = ConfigProperties.merge(of("rootLogin.allowedIps", "10.0.0.1"),
-                of("rootLogin.allowedIps", ""));
+    public void aSaveRemovesAKeyThatTheFormLeavesEmptySoThatTheModuleUsesItsDefault() {
+        Map<String, String> merged = ConfigProperties.merge(
+                of("rootLogin.allowedIps", "10.0.0.1", "rootLogin.clientIpHeader", "", "custom.key", ""),
+                of("enabled", "false"));
 
-        assertEquals(of("rootLogin.allowedIps", ""), merged);
+        assertEquals(of("enabled", "false", "custom.key", ""), merged);
         assertFalse(ConfigProperties.known(merged).containsKey("rootLogin.allowedIps"));
     }
 

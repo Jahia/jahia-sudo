@@ -38,7 +38,6 @@ import static org.mockito.Mockito.when;
 public class SettingsAdminServiceTest {
 
     private static final String FILE_KEY = "felix.fileinstall.filename";
-    private static final String FILE = "file:/var/jahia/karaf/etc/org.jahia.community.sudo.cfg";
     private static final RuleForm ADMINS = new RuleForm("admins", List.of("alice"), List.of(), "", List.of());
 
     @Rule
@@ -50,6 +49,8 @@ public class SettingsAdminServiceTest {
     private HttpServletRequest request;
     private SettingsAdminService service;
     private AuditTrail audit;
+    /** The file of the configuration: a file that the module can read, as in karaf/etc. */
+    private String file;
 
     /** A ConfigurationAdmin in memory: an update reaches the component at once, as a new configuration. */
     private final class MemoryStore implements SettingsStore {
@@ -82,9 +83,10 @@ public class SettingsAdminServiceTest {
     }
 
     @Before
-    public void setUp() {
+    public void setUp() throws IOException {
+        file = folder.newFile("org.jahia.community.sudo.cfg").toURI().toString();
         store = new MemoryStore();
-        store.properties.putAll(Map.of(FILE_KEY, FILE, "enabled", "true", "rule.admins.users", "alice",
+        store.properties.putAll(Map.of(FILE_KEY, file, "enabled", "true", "rule.admins.users", "alice",
                 "custom.key", "kept"));
         access = mock(AccessCheck.class);
         when(access.isAllowed()).thenReturn(true);
@@ -167,7 +169,7 @@ public class SettingsAdminServiceTest {
         assertEquals(SaveOutcome.Status.SAVED, outcome.getStatus());
         assertTrue("the module read it before the answer", outcome.isApplied());
         assertEquals("60", store.properties.get("elevation.durationSeconds"));
-        assertEquals(FILE, store.properties.get(FILE_KEY));
+        assertEquals(file, store.properties.get(FILE_KEY));
         assertEquals("kept", store.properties.get("custom.key"));
         assertEquals(ConfigProperties.revision(store.properties), outcome.getRevision());
     }

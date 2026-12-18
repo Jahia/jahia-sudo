@@ -93,14 +93,14 @@ public final class ConfigProperties {
     }
 
     /**
-     * @return the keys that the module reads, with their trimmed values, without the empty ones:
-     *         a key with an empty value means the same as a key that is not there
+     * @return the keys that the module reads, with their trimmed values. A key with an empty value
+     *         stays: the module refuses an empty value, and uses the default of a key that is not there
      */
     public static Map<String, String> known(Map<String, String> properties) {
         Map<String, String> known = new TreeMap<>();
         properties.forEach((key, value) -> {
             String trimmed = value == null ? "" : value.trim();
-            if (SudoSettings.isKnownKey(key) && !trimmed.isEmpty()) {
+            if (SudoSettings.isKnownKey(key)) {
                 known.put(key, trimmed);
             }
         });
@@ -131,9 +131,10 @@ public final class ConfigProperties {
 
     /**
      * The properties that a save writes. A key that the module does not know stays, and so do the
-     * properties of Felix FileInstall. A rule that the form removed loses its keys. A key that the
-     * form leaves empty stays in the file, empty, when it was there, so that its comments stay too;
-     * a key that was not there is not added with its default value.
+     * properties of Felix FileInstall. A key that the module reads and that the form does not write
+     * is removed: the keys of a rule that the form removed, and a value that the form leaves empty.
+     * The module then uses the default of the key, where an empty value would be a value that it
+     * refuses. A key that was not there is not added with its default value.
      *
      * @param current the properties of the configuration now
      * @param form    the keys of the form, as {@link SettingsForm#toProperties()} gives them
@@ -142,7 +143,7 @@ public final class ConfigProperties {
     public static Map<String, String> merge(Map<String, String> current, Map<String, String> form) {
         Map<String, String> merged = new TreeMap<>();
         current.forEach((key, value) -> {
-            if (!FRAMEWORK_KEYS.contains(key) && !(key.startsWith(SudoSettings.RULE_PREFIX) && !form.containsKey(key))) {
+            if (!FRAMEWORK_KEYS.contains(key) && !(SudoSettings.isKnownKey(key) && !form.containsKey(key))) {
                 merged.put(key, value);
             }
         });

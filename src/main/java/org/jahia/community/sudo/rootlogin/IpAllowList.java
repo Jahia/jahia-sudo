@@ -66,7 +66,13 @@ public final class IpAllowList {
      * does, and names the key and the code of each issue.
      */
     public static IpAllowList parse(String raw, SettingsIssues found) {
-        if (raw == null || raw.trim().isEmpty()) {
+        if (raw == null) {
+            return EMPTY;
+        }
+        if (raw.trim().isEmpty()) {
+            // A key that is there with an empty value: no address is allowed, as for an entry that cannot be read.
+            found.add(RootLoginSettings.KEY_ALLOWED_IPS, IssueCode.INVALID_ADDRESS, "'" + RootLoginSettings.KEY_ALLOWED_IPS
+                    + "' is empty: no address is allowed. Leave the key out when no address is allowed");
             return EMPTY;
         }
         List<Block> blocks = new ArrayList<>();

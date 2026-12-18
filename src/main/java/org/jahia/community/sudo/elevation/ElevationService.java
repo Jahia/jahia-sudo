@@ -102,7 +102,7 @@ public class ElevationService {
     @Activate
     @Modified
     public synchronized void configure(Map<String, Object> properties) {
-        // An empty value that the file writes as a placeholder is read as the placeholder: it is refused.
+        // An empty value is refused; one that the file writes as a placeholder is read as the placeholder.
         SudoSettings read = SudoSettings.fromProperties(FilePlaceholders.read(properties).values());
         state.set(new State(read, newGeneration()));
         read.getWarnings().forEach(warning -> LOGGER.warn("Sudo configuration: {}", warning));

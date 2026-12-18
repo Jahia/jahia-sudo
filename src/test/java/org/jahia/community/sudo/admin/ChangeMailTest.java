@@ -85,6 +85,24 @@ public class ChangeMailTest {
     }
 
     @Test
+    public void anEmptyValueIsNamedAsSuchSinceTheModuleRefusesIt() {
+        String body = ChangeMail.body(change(Map.of(), Map.of("rule.ops.users", "alice", "rule.ops.target", ""),
+                ConfigChange.Origin.FILE, null), SERVER);
+
+        assertTrue(body, body.contains("- rule.ops.target: (not set) -> (empty)\n"));
+    }
+
+    @Test
+    public void stripsTheCharactersThatReorderOrHideText() {
+        assertEquals("a b c d e f", ChangeMail.strip("a\u202Eb\u2066c\u200Bd\uFEFFe\u0085f"));
+        assertEquals("a b", ChangeMail.strip("a\uDB40\uDC01b"));
+        String body = ChangeMail.body(change(Map.of("rule.admins.users", "alice"),
+                Map.of("rule.admins.users", "alice, \u202E, mallory"), ConfigChange.Origin.FILE, null), SERVER);
+        assertFalse(body, body.contains("\u202E"));
+        assertTrue(body, body.contains("mallory"));
+    }
+
+    @Test
     public void aListKeyNamesTheEntriesAddedAndRemovedSoThatPaddingCannotHideOne() {
         String padding = String.join(", ", java.util.Collections.nCopies(10, "p".repeat(240)));
         String body = ChangeMail.body(change(Map.of("rule.admins.users", "alice, " + padding + ", carol"),

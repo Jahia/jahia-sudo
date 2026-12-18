@@ -49,7 +49,7 @@ public final class ConfigChange {
 
     /**
      * @return the keys that the module reads and whose value changed, ordered by key; a key that is
-     *         empty counts as a key that is not set. Empty when nothing that the module reads changed.
+     *         empty differs from a key that is not set. Empty when nothing that the module reads changed.
      */
     public static List<KeyChange> diff(Map<String, String> before, Map<String, String> after) {
         Map<String, String> oldKnown = ConfigProperties.known(before);

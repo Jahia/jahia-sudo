@@ -219,4 +219,36 @@ public class SettingsValidatorTest {
 
         assertFalse(validation.getErrors().toString(), validation.hasErrors());
     }
+
+    @Test
+    public void theFormWritesNoEmptyValueSinceTheModuleRefusesAnEmptyValue() {
+        Map<String, String> written = valid().allowedIps(List.of()).clientIpHeader("").clientIpPosition("").build()
+                .toProperties();
+
+        assertTrue(written.toString(), written.values().stream().noneMatch(value -> value.trim().isEmpty()));
+        assertFalse(written.containsKey("rootLogin.allowedIps"));
+        assertFalse(written.containsKey("rootLogin.clientIpHeader"));
+        assertFalse(written.containsKey("rootLogin.clientIpPosition"));
+        assertFalse("a rule for root writes no target", written.containsKey("rule.admins.target"));
+    }
+
+    @Test
+    public void refusesInvisibleAndReorderingCharactersInNamesAndTargets() {
+        for (String character : List.of("\u202E", "\u2066", "\u200B", "\u200F", "\uFEFF", "\u0085", "\u2028",
+                "\u2029", "\uDB40\uDC01")) {
+            assertEquals(character, List.of("rules.0.users INVALID_USER"),
+                    errors(rule(new RuleForm("a", List.of("alice", "mal" + character + "lory"), List.of(), "",
+                            List.of()))));
+            assertEquals(character, List.of("rules.0.users INVALID_USER"),
+                    errors(rule(new RuleForm("a", List.of("alice", character), List.of(), "", List.of()))));
+            assertEquals(character, List.of("rules.0.groups INVALID_GROUP"),
+                    errors(rule(new RuleForm("a", List.of("alice"), List.of("sudo" + character + "ers"), "",
+                            List.of()))));
+            assertEquals(character, List.of("rules.0.target INVALID_TARGET"),
+                    errors(rule(new RuleForm("a", List.of("alice"), List.of(), "svc" + character, List.of()))));
+        }
+        assertTrue("letters of any script stay allowed",
+                errors(rule(new RuleForm("a", List.of("\u00e9lodie", "\u5f20\u4f1f"), List.of("\u00e9quipe"),
+                        "\u00e9lodie", List.of()))).isEmpty());
+    }
 }

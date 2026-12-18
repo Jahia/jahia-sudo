@@ -156,14 +156,9 @@ public final class ClientAddressSource {
 
     static ClientAddressSource read(Map<String, String> values, SettingsIssues found,
             Set<String> headersOfTheContainer) {
-        String trust = lowerCase(values.get(KEY_TRUST_CONTAINER));
-        boolean trustContainerAddress = "true".equals(trust);
-        if (!trustContainerAddress && !trust.isEmpty() && !"false".equals(trust)) {
-            found.add(KEY_TRUST_CONTAINER, IssueCode.INVALID_BOOLEAN,
-                    "'" + KEY_TRUST_CONTAINER + "' must be true or false: using false");
-        }
+        boolean trustContainerAddress = readTrust(values.get(KEY_TRUST_CONTAINER), found);
         String header = values.get(KEY_HEADER) == null ? "" : values.get(KEY_HEADER).trim();
-        if (!isReadableHeader(header, found)) {
+        if (!isReadableHeader(values.get(KEY_HEADER), header, found)) {
             return NOWHERE;
         }
         int fromTheEnd = readPosition(values.get(KEY_POSITION), header, found);
@@ -193,7 +188,24 @@ public final class ClientAddressSource {
                 isHeaderOfTheContainer);
     }
 
-    private static boolean isReadableHeader(String header, SettingsIssues found) {
+    /** A value that cannot be read, an empty one too, is false; only a missing key is false without a warning. */
+    private static boolean readTrust(String raw, SettingsIssues found) {
+        String trust = lowerCase(raw);
+        boolean trusted = "true".equals(trust);
+        if (!trusted && raw != null && !"false".equals(trust)) {
+            found.add(KEY_TRUST_CONTAINER, IssueCode.INVALID_BOOLEAN,
+                    "'" + KEY_TRUST_CONTAINER + "' must be true or false: using false");
+        }
+        return trusted;
+    }
+
+    private static boolean isReadableHeader(String raw, String header, SettingsIssues found) {
+        if (raw != null && header.isEmpty()) {
+            // A key that is there with an empty value: no header is named, and the address of the peer is not meant.
+            found.add(KEY_HEADER, IssueCode.INVALID_HEADER, "'" + KEY_HEADER + "' is empty: no address is known, so no"
+                    + " address is allowed, until it is fixed. Leave the key out to read the address of the peer");
+            return false;
+        }
         if (header.isEmpty()) {
             return true;
         }
@@ -212,10 +224,11 @@ public final class ClientAddressSource {
     }
 
     private static int readPosition(String raw, String header, SettingsIssues found) {
-        String position = lowerCase(raw);
-        if (position.isEmpty()) {
+        if (raw == null) {
             return LAST;
         }
+        // An empty value is a position that cannot be read: only a missing key means last.
+        String position = lowerCase(raw);
         if (header.isEmpty()) {
             found.add(KEY_POSITION, IssueCode.POSITION_IGNORED,
                     "'" + KEY_POSITION + "' is ignored: '" + KEY_HEADER + "' names no header");

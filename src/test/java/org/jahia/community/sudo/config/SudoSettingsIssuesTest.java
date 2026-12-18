@@ -55,6 +55,18 @@ public class SudoSettingsIssuesTest {
     }
 
     @Test
+    public void theFileCannotGiveANameThatReordersOrHidesText() {
+        SudoSettings settings = SudoSettings.fromProperties(of("rule.a.users", "alice, \u202E, mal\u200Blory",
+                "rule.a.groups", "sudo\u2066ers", "rule.b.users", "bob", "rule.b.target", "svc\uFEFF"));
+
+        assertEquals(List.of("rule.a.users INVALID_USER", "rule.a.users INVALID_USER", "rule.a.groups INVALID_GROUP",
+                "rule.b.target INVALID_TARGET"), settings.getIssues().stream()
+                .map(issue -> issue.getField() + " " + issue.getCode()).collect(Collectors.toList()));
+        assertEquals(1, settings.getRules().size());
+        assertEquals(java.util.Set.of("alice"), settings.getRules().get(0).getUsers());
+    }
+
+    @Test
     public void namesTheKeysOfTheRootLogin() {
         assertEquals(List.of("rootLogin INVALID_MODE"), issues(of("rootLogin", "never")));
         assertEquals(List.of("rootLogin DENY_IGNORED"), issues(of("rootLogin", "deny")));

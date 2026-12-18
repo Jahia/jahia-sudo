@@ -82,8 +82,9 @@ public final class SettingsForm {
     }
 
     /**
-     * @return every key that the form sets, with its value as the file holds it. An optional value
-     *         that is not set is an empty string. A rule writes only the attributes that it sets.
+     * @return every key that the form sets, with its value as the file holds it. A value that is
+     *         not set writes no key: the module refuses an empty value, and uses its default only for
+     *         a key that is not there. A rule writes only the attributes that it sets.
      */
     public Map<String, String> toProperties() {
         Map<String, String> properties = new LinkedHashMap<>();
@@ -93,10 +94,10 @@ public final class SettingsForm {
         properties.put(SudoSettings.KEY_ATTEMPT_WINDOW, String.valueOf(attemptWindowSeconds));
         properties.put(SudoSettings.KEY_FACTOR_MIN_AGE, String.valueOf(factorMinAgeSeconds));
         properties.put(SudoSettings.KEY_NOTIFY_CONFIG_CHANGE, String.valueOf(notifyOnConfigChange));
-        properties.put(RootLoginSettings.KEY_MODE, rootLoginMode);
-        properties.put(RootLoginSettings.KEY_ALLOWED_IPS, String.join(LIST_SEPARATOR, allowedIps));
-        properties.put(ClientAddressSource.KEY_HEADER, clientIpHeader);
-        properties.put(ClientAddressSource.KEY_POSITION, clientIpPosition);
+        putIfSet(properties, RootLoginSettings.KEY_MODE, rootLoginMode);
+        putIfSet(properties, RootLoginSettings.KEY_ALLOWED_IPS, String.join(LIST_SEPARATOR, allowedIps));
+        putIfSet(properties, ClientAddressSource.KEY_HEADER, clientIpHeader);
+        putIfSet(properties, ClientAddressSource.KEY_POSITION, clientIpPosition);
         properties.put(ClientAddressSource.KEY_TRUST_CONTAINER, String.valueOf(trustContainerAddress));
         for (RuleForm rule : rules) {
             putIfSet(properties, SudoSettings.ruleKey(rule.getId(), SudoSettings.ATTR_USERS),

@@ -23,7 +23,9 @@ import java.util.regex.Pattern;
  * configuration builds a new instance.
  * <p>
  * A value that cannot be read never widens access: a number falls back to its default, a rule that
- * is not valid is left out, and each case adds a warning for the operator.
+ * is not valid is left out, and each case adds a warning for the operator. A key that is there with
+ * an empty value is such a value: Felix FileInstall writes an empty value for a placeholder whose
+ * variable is not set. Only a key that is not there takes its default.
  */
 public final class SudoSettings {
 
@@ -60,8 +62,14 @@ public final class SudoSettings {
     private static final Pattern RULE_ID_PATTERN = Pattern.compile(RULE_ID);
     private static final Pattern RULE_KEY =
             Pattern.compile("rule\\.(" + RULE_ID + ")\\.(users|groups|target|proofs)");
-    private static final Pattern PRINCIPAL = Pattern.compile("[^|\\p{Cntrl}]{1,255}");
-    private static final Pattern TARGET = Pattern.compile("[^|/\\s\\p{Cntrl}]{1,255}");
+    /**
+     * The characters that no name holds: '|', and the Unicode categories Cc (controls), Cf (format
+     * characters such as bidi overrides and zero-width characters), Zl and Zp (line and paragraph
+     * separators). They could start a new line, reorder the text after them, or hide a part of a name.
+     */
+    private static final String NOT_IN_A_NAME = "|\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}";
+    private static final Pattern PRINCIPAL = Pattern.compile("[^" + NOT_IN_A_NAME + "]{1,255}");
+    private static final Pattern TARGET = Pattern.compile("[^/\\s" + NOT_IN_A_NAME + "]{1,255}");
     private static final Pattern PROOF = Pattern.compile("[a-z0-9_-]{1,32}");
     private static final String PLACEHOLDER_START = "${";
     /** Groups that hold every user: a rule that names one would let anybody elevate. */
@@ -176,7 +184,7 @@ public final class SudoSettings {
     }
 
     private static boolean readEnabled(String value, SettingsIssues found) {
-        if (value == null || value.isEmpty() || "true".equalsIgnoreCase(value)) {
+        if (value == null || "true".equalsIgnoreCase(value)) {
             return true;
         }
         if (!"false".equalsIgnoreCase(value)) {
@@ -188,7 +196,7 @@ public final class SudoSettings {
 
     /** A value that cannot be read keeps the notifications: one mail too many is the safe side. */
     private static boolean readNotify(String value, SettingsIssues found) {
-        if (value == null || value.isEmpty() || "true".equalsIgnoreCase(value)) {
+        if (value == null || "true".equalsIgnoreCase(value)) {
             return true;
         }
         if ("false".equalsIgnoreCase(value)) {
@@ -202,7 +210,7 @@ public final class SudoSettings {
     private static int readInt(Map<String, String> values, String key, int defaultValue, int min, int max,
             SettingsIssues found) {
         String value = values.get(key);
-        if (value == null || value.isEmpty()) {
+        if (value == null) {
             return defaultValue;
         }
         try {
@@ -259,8 +267,12 @@ public final class SudoSettings {
                     + PLACEHOLDER_START + "...}: skipped");
             return null;
         }
-        if (target == null || target.isEmpty()) {
+        if (target == null) {
             target = SudoConstants.ROOT_TARGET;
+        } else if (target.isEmpty()) {
+            found.add(ruleKey(id, ATTR_TARGET), IssueCode.INVALID_TARGET, label + " has an empty target: skipped."
+                    + " Leave the key out for root");
+            return null;
         } else if (!TARGET.matcher(target).matches()) {
             found.add(ruleKey(id, ATTR_TARGET), IssueCode.INVALID_TARGET,
                     label + " has a target that is not a user name: skipped");
@@ -268,7 +280,7 @@ public final class SudoSettings {
         }
         Set<String> proofs;
         String proofValue = attributes.get(ATTR_PROOFS);
-        if (proofValue == null || proofValue.isEmpty()) {
+        if (proofValue == null) {
             proofs = Set.of(SudoConstants.PROOF_PASSWORD);
         } else {
             proofs = readList(proofValue, PROOF, true,
@@ -306,6 +318,10 @@ public final class SudoSettings {
             SettingsIssues found) {
         Set<String> result = new LinkedHashSet<>();
         if (value == null) {
+            return result;
+        }
+        if (value.trim().isEmpty()) {
+            found.add(context.field, context.code, context.label + " list is empty: leave the key out instead");
             return result;
         }
         for (String part : value.split(",")) {

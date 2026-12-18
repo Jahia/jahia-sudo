@@ -48,9 +48,20 @@ public class ConfigChangeTrackerTest {
     @Test
     public void aChangeOfAKeyThatTheModuleDoesNotReadIsNoChange() {
         ConfigChange change = tracker.update(of("enabled", " true ", "elevation.durationSeconds", "900",
-                "e2e.update", "123", "felix.fileinstall.filename", "file:/x.cfg", "rootLogin.clientIpHeader", ""));
+                "e2e.update", "123", "felix.fileinstall.filename", "file:/x.cfg"));
 
         assertTrue(change.isEmpty());
+    }
+
+    @Test
+    public void anEmptyValueOfAKeyThatTheModuleReadsIsAChange() {
+        // The module refuses an empty value, and uses the default of a key that is not there.
+        ConfigChange change = tracker.update(of("enabled", "true", "elevation.durationSeconds", "900",
+                "rootLogin.clientIpHeader", ""));
+
+        assertEquals(List.of("rootLogin.clientIpHeader"), change.getKeys());
+        assertNull(change.getChanges().get(0).getOldValue());
+        assertEquals("", change.getChanges().get(0).getNewValue());
     }
 
     @Test

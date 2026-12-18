@@ -47,6 +47,13 @@ public class SudoAuditTest {
     }
 
     @Test
+    public void replacesTheCharactersThatReorderOrHideText() {
+        assertEquals("a_b_c_d_e_f_g", SudoAudit.clean("a\u202Eb\u2066c\u200Bd\u200Fe\uFEFFf\u2069g"));
+        assertEquals("a_b", SudoAudit.clean("a\uDB40\uDC01b"));
+        assertEquals("\u00e9lodie \u5f20\u4f1f", SudoAudit.clean("\u00e9lodie \u5f20\u4f1f"));
+    }
+
+    @Test
     public void cutsAValueThatIsTooLong() {
         assertEquals(200, SudoAudit.clean("x".repeat(5000)).length());
     }

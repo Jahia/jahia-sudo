@@ -1,5 +1,6 @@
 package org.jahia.community.sudo.config;
 
+import org.jahia.community.sudo.audit.SudoAudit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -25,9 +26,10 @@ import java.util.TreeSet;
  * The placeholders ${...} that the file of the configuration writes.
  * <p>
  * Felix FileInstall resolves a placeholder when it reads the file, and an unknown variable becomes
- * an empty value. For the module an empty target means root, so an empty value that the file
- * writes as a placeholder takes the text of the file again: the module then refuses it as a value
- * that holds a placeholder, and it never gives more access. Immutable.
+ * an empty value. The module refuses an empty value by itself (see {@link SudoSettings}). An empty
+ * value that the file writes as a placeholder also takes the text of the file again, so that the
+ * warning names the placeholder. A file that cannot be read again leaves the empty value, which the
+ * module still refuses, and writes an audit line. Immutable.
  */
 public final class FilePlaceholders {
 
@@ -45,8 +47,8 @@ public final class FilePlaceholders {
     }
 
     /**
-     * Reads the file of the configuration, if it has one. A file that cannot be read changes
-     * nothing.
+     * Reads the file of the configuration, if it has one. A file that cannot be read changes no
+     * value, and writes the audit line CONFIG_FILE_UNREADABLE.
      *
      * @param delivered the properties that the ConfigurationAdmin delivers, possibly null
      * @return the placeholders of the file, and the values for the module
@@ -72,8 +74,12 @@ public final class FilePlaceholders {
 
     private static Properties load(String fileName) {
         Properties properties = new Properties();
+        if (fileName == null || fileName.isEmpty()) {
+            return properties;
+        }
         Path path = toPath(fileName);
         if (path == null) {
+            unreadable(fileName, "NOT_A_FILE");
             return properties;
         }
         try (InputStream input = Files.newInputStream(path);
@@ -81,14 +87,16 @@ public final class FilePlaceholders {
             properties.load(reader);
         } catch (IOException | IllegalArgumentException e) {
             LOGGER.warn("The file {} of the configuration could not be read to find its placeholders", path, e);
+            unreadable(fileName, e.getClass().getSimpleName());
         }
         return properties;
     }
 
+    private static void unreadable(String fileName, String reason) {
+        SudoAudit.warn("sudo: CONFIG_FILE_UNREADABLE file={} reason={}", fileName, reason);
+    }
+
     private static Path toPath(String fileName) {
-        if (fileName == null || fileName.isEmpty()) {
-            return null;
-        }
         try {
             URI uri = new URI(fileName);
             if (uri.getScheme() == null) {

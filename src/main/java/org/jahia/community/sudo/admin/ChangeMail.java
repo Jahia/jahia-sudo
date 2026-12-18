@@ -1,5 +1,7 @@
 package org.jahia.community.sudo.admin;
 
+import org.jahia.community.sudo.audit.SafeText;
+
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -18,6 +20,8 @@ final class ChangeMail {
     /** The entries of a list that the mail names as added, and as removed, at most. */
     static final int MAX_ENTRIES = 50;
     static final String NOT_SET = "(not set)";
+    /** An empty value, which the module refuses: it differs from a key that is not set. */
+    static final String EMPTY = "(empty)";
     private static final int MAX_VALUE_LENGTH = 2000;
     private static final String NEW_LINE = "\n";
 
@@ -117,6 +121,9 @@ final class ChangeMail {
         if (value == null) {
             return NOT_SET;
         }
+        if (value.isEmpty()) {
+            return EMPTY;
+        }
         String stripped = strip(value);
         int left = value.length() - MAX_VALUE_LENGTH;
         return left > 0 ? stripped + " [cut: " + left + " more characters]" : stripped;
@@ -127,22 +134,15 @@ final class ChangeMail {
     }
 
     /**
-     * @return the text without line breaks nor other control characters, each one replaced by a
-     *         space, and cut to a reasonable length; "-" for null
+     * @return the text cut to a reasonable length, each line break, control character or character
+     *         that reorders or hides text (see {@link SafeText#isUnsafe(int)}) replaced by a space;
+     *         "-" for null
      */
     static String strip(String value) {
         if (value == null) {
             return "-";
         }
         String cut = value.length() > MAX_VALUE_LENGTH ? value.substring(0, MAX_VALUE_LENGTH) : value;
-        StringBuilder stripped = new StringBuilder(cut.length());
-        for (int i = 0; i < cut.length(); i++) {
-            char c = cut.charAt(i);
-            int type = Character.getType(c);
-            boolean breaksALine = Character.isISOControl(c) || type == Character.LINE_SEPARATOR
-                    || type == Character.PARAGRAPH_SEPARATOR;
-            stripped.append(breaksALine ? ' ' : c);
-        }
-        return stripped.toString();
+        return SafeText.replaceUnsafe(cut, ' ');
     }
 }
