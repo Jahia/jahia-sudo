@@ -1,5 +1,7 @@
 package org.jahia.community.sudo.command;
 
+import org.jahia.community.sudo.admin.NotificationStatus;
+import org.jahia.community.sudo.admin.SettingsAdminService;
 import org.jahia.community.sudo.config.SudoSettings;
 import org.jahia.community.sudo.elevation.ElevationService;
 import org.junit.Before;
@@ -44,6 +46,45 @@ public class SudoCommandsTest {
         assertTrue(output, output.contains("Direct login of root: allowed"));
         assertTrue(output, output.contains("Proof attempts allowed: "));
         assertTrue(output, output.contains("Minimum age of an authenticator: 86400 s"));
+    }
+
+    @Test
+    public void statusShowsWhetherAMailCanBeSentAboutAChange() {
+        when(service.getSettings()).thenReturn(SudoSettings.fromProperties(new HashMap<>()));
+        SettingsAdminService settings = mock(SettingsAdminService.class);
+        when(settings.isFileBacked()).thenReturn(true);
+        StatusCommand command = new StatusCommand();
+        command.setElevationService(service);
+        command.setSettingsAdminService(settings);
+
+        when(settings.notificationStatus()).thenReturn(NotificationStatus.READY);
+        String ready = String.valueOf(command.execute());
+        when(settings.notificationStatus()).thenReturn(NotificationStatus.MAIL_NOT_CONFIGURED);
+        String notConfigured = String.valueOf(command.execute());
+        when(settings.notificationStatus()).thenReturn(NotificationStatus.LAST_SEND_FAILED);
+        String failed = String.valueOf(command.execute());
+
+        assertTrue(ready, ready.contains("Mail about a change of the configuration: on\n"));
+        assertTrue(notConfigured, notConfigured.contains("on; WARNING: no mail can be sent"));
+        assertTrue(failed, failed.contains("on; WARNING: the last mail could not be sent"));
+        assertTrue(ready, !ready.contains("no file of karaf/etc"));
+    }
+
+    @Test
+    public void statusWarnsWhenNoFileHoldsTheConfiguration() {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("notification.configChange", "false");
+        when(service.getSettings()).thenReturn(SudoSettings.fromProperties(properties));
+        SettingsAdminService settings = mock(SettingsAdminService.class);
+        when(settings.notificationStatus()).thenReturn(NotificationStatus.READY);
+        StatusCommand command = new StatusCommand();
+        command.setElevationService(service);
+        command.setSettingsAdminService(settings);
+
+        String output = String.valueOf(command.execute());
+
+        assertTrue(output, output.contains("Mail about a change of the configuration: off\n"));
+        assertTrue(output, output.contains("WARNING: no file of karaf/etc holds this configuration"));
     }
 
     @Test

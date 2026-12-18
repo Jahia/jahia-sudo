@@ -1,0 +1,146 @@
+package org.jahia.community.sudo.admin;
+
+import org.junit.Before;
+import org.junit.Test;
+
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicLong;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+public class ConfigChangeTrackerTest {
+
+    private final AtomicLong now = new AtomicLong(1_000_000L);
+    private ConfigChangeTracker tracker;
+
+    private static Map<String, String> of(String... keysAndValues) {
+        Map<String, String> map = new TreeMap<>();
+        for (int i = 0; i < keysAndValues.length; i += 2) {
+            map.put(keysAndValues[i], keysAndValues[i + 1]);
+        }
+        return map;
+    }
+
+    @Before
+    public void setUp() {
+        tracker = new ConfigChangeTracker(now::get);
+        tracker.start(of("enabled", "true", "elevation.durationSeconds", "900"));
+    }
+
+    @Test
+    public void listsTheKeysThatChangedWithTheirOldAndNewValues() {
+        ConfigChange change = tracker.update(of("enabled", "true", "elevation.durationSeconds", "600",
+                "rule.a.users", "bob"));
+
+        assertEquals(List.of("elevation.durationSeconds", "rule.a.users"), change.getKeys());
+        KeyChange duration = change.getChanges().get(0);
+        assertEquals("900", duration.getOldValue());
+        assertEquals("600", duration.getNewValue());
+        assertNull("the rule was not set before", change.getChanges().get(1).getOldValue());
+        assertEquals(now.get(), change.getTime());
+    }
+
+    @Test
+    public void aChangeOfAKeyThatTheModuleDoesNotReadIsNoChange() {
+        ConfigChange change = tracker.update(of("enabled", " true ", "elevation.durationSeconds", "900",
+                "e2e.update", "123", "felix.fileinstall.filename", "file:/x.cfg", "rootLogin.clientIpHeader", ""));
+
+        assertTrue(change.isEmpty());
+    }
+
+    @Test
+    public void aChangeThatThePageAnnouncedComesFromThePageAndItsUser() {
+        Map<String, String> saved = of("enabled", "false", "elevation.durationSeconds", "900");
+        tracker.expect(ConfigProperties.revision(saved), "alice");
+
+        ConfigChange change = tracker.update(saved);
+
+        assertEquals(ConfigChange.Origin.PAGE, change.getOrigin());
+        assertEquals("alice", change.getUser());
+    }
+
+    @Test
+    public void anyOtherChangeComesFromTheFileWithNoAuthor() {
+        tracker.expect(ConfigProperties.revision(of("enabled", "false")), "alice");
+
+        ConfigChange change = tracker.update(of("enabled", "true", "elevation.durationSeconds", "300"));
+
+        assertEquals(ConfigChange.Origin.FILE, change.getOrigin());
+        assertNull(change.getUser());
+    }
+
+    @Test
+    public void anAnnouncementCountsOnce() {
+        Map<String, String> saved = of("enabled", "false");
+        tracker.expect(ConfigProperties.revision(saved), "alice");
+        tracker.update(saved);
+        tracker.update(of("enabled", "true"));
+
+        ConfigChange again = tracker.update(saved);
+
+        assertEquals(ConfigChange.Origin.FILE, again.getOrigin());
+    }
+
+    @Test
+    public void twoSavesThatWaitAtTheSameTimeKeepTheirOwnUsers() {
+        Map<String, String> first = of("enabled", "false");
+        Map<String, String> second = of("enabled", "false", "elevation.maxAttempts", "5");
+        tracker.expect(ConfigProperties.revision(first), "alice");
+        tracker.expect(ConfigProperties.revision(second), "bob");
+
+        ConfigChange firstChange = tracker.update(first);
+        ConfigChange secondChange = tracker.update(second);
+
+        assertEquals("alice", firstChange.getUser());
+        assertEquals("bob", secondChange.getUser());
+        assertEquals(ConfigChange.Origin.PAGE, secondChange.getOrigin());
+    }
+
+    @Test
+    public void anAnnouncementThatIsTooOldCountsNoMore() {
+        Map<String, String> saved = of("enabled", "false");
+        tracker.expect(ConfigProperties.revision(saved), "alice");
+        now.addAndGet(ConfigChangeTracker.PENDING_PATIENCE_MILLIS + 1);
+
+        assertEquals(ConfigChange.Origin.FILE, tracker.update(saved).getOrigin());
+    }
+
+    @Test
+    public void aForgottenAnnouncementCountsNoMore() {
+        Map<String, String> saved = of("enabled", "false");
+        String revision = ConfigProperties.revision(saved);
+        tracker.expect(revision, "alice");
+        tracker.forget(revision);
+
+        assertEquals(ConfigChange.Origin.FILE, tracker.update(saved).getOrigin());
+    }
+
+    @Test
+    public void waitsForTheRevisionThatTheModuleReads() throws InterruptedException {
+        Map<String, String> saved = of("enabled", "false");
+        String revision = ConfigProperties.revision(saved);
+
+        assertFalse(tracker.awaitRevision(revision, 10L));
+        tracker.update(saved);
+        assertTrue(tracker.awaitRevision(revision, 10L));
+    }
+
+    @Test
+    public void turningTheNotificationsOffSendsALastMailAndThenNone() {
+        ConfigChange off = tracker.update(of("enabled", "true", "notification.configChange", "false"));
+        assertTrue(off.isToNotify());
+        assertTrue(off.isLastNotification());
+
+        ConfigChange whileOff = tracker.update(of("enabled", "false", "notification.configChange", "false"));
+        assertFalse(whileOff.isToNotify());
+
+        ConfigChange on = tracker.update(of("enabled", "false", "notification.configChange", "true"));
+        assertTrue(on.isToNotify());
+        assertFalse(on.isLastNotification());
+    }
+}

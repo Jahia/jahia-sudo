@@ -15,5 +15,10 @@ jahia-sudo:
   - api: "graphql.SudoStatus"
   - api: "graphql.SudoTarget"
   - api: "graphql.SudoProof"
+  # The page of the settings. The module answers 'Access denied' to a user without adminSudo.
+  - api: "graphql.SudoSettings"
+  - api: "graphql.SudoRule"
+  - api: "graphql.SudoSettingsIssue"
+  - api: "graphql.SudoSettingsSaveResult"
   auto_apply:
   - origin: "hosted"

@@ -4,6 +4,8 @@ import org.apache.karaf.shell.api.action.Action;
 import org.apache.karaf.shell.api.action.Command;
 import org.apache.karaf.shell.api.action.lifecycle.Reference;
 import org.apache.karaf.shell.api.action.lifecycle.Service;
+import org.jahia.community.sudo.admin.NotificationStatus;
+import org.jahia.community.sudo.admin.SettingsAdminService;
 import org.jahia.community.sudo.config.SudoSettings;
 import org.jahia.community.sudo.elevation.ElevationService;
 import org.jahia.community.sudo.rootlogin.RootLoginSettings;
@@ -18,8 +20,15 @@ public class StatusCommand implements Action {
     @Reference
     private ElevationService elevationService;
 
+    @Reference(optional = true)
+    private SettingsAdminService settingsAdminService;
+
     void setElevationService(ElevationService elevationService) {
         this.elevationService = elevationService;
+    }
+
+    void setSettingsAdminService(SettingsAdminService settingsAdminService) {
+        this.settingsAdminService = settingsAdminService;
     }
 
     @Override
@@ -41,8 +50,29 @@ public class StatusCommand implements Action {
             out.append("No rule: nobody can elevate\n");
         }
         settings.getRules().forEach(rule -> out.append(rule).append('\n'));
+        out.append("Mail about a change of the configuration: ").append(describeNotifications(settings)).append('\n');
+        if (settingsAdminService != null && !settingsAdminService.isFileBacked()) {
+            out.append("WARNING: no file of karaf/etc holds this configuration: Karaf alone keeps a change from "
+                    + "the page of the administration, and can lose it when the module is installed again\n");
+        }
         settings.getWarnings().forEach(warning -> out.append("WARNING: ").append(warning).append('\n'));
         return out.toString();
+    }
+
+    private String describeNotifications(SudoSettings settings) {
+        String state = settings.isNotifyOnConfigChange() ? "on" : "off";
+        if (settingsAdminService == null) {
+            return state + " (the state of the mail service is unknown)";
+        }
+        NotificationStatus status = settingsAdminService.notificationStatus();
+        switch (status) {
+            case READY:
+                return state;
+            case MAIL_NOT_CONFIGURED:
+                return state + "; WARNING: no mail can be sent, the mail service of Jahia is not set up";
+            default:
+                return state + "; WARNING: the last mail could not be sent";
+        }
     }
 
     private static String describe(RootLoginSettings rootLogin) {

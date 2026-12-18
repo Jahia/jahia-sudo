@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<permissions jcr:primaryType="jnt:permission"
+             xmlns:jcr="http://www.jcp.org/jcr/1.0"
+             xmlns:jnt="http://www.jahia.org/jahia/nt/1.0">
+    <!-- Edits the settings of the sudo module. A role that holds a permission holds all its children:
+         under admin, every server-administrator would hold it. At the top level, only root holds it,
+         until an operator adds it to a role. -->
+    <adminSudo jcr:primaryType="jnt:permission"/>
+</permissions>

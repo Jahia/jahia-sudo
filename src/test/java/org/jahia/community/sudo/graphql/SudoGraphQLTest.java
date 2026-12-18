@@ -5,6 +5,11 @@ import graphql.annotations.annotationTypes.GraphQLField;
 import graphql.annotations.annotationTypes.GraphQLName;
 import graphql.annotations.annotationTypes.GraphQLTypeExtension;
 import graphql.schema.DataFetchingEnvironment;
+import org.jahia.community.sudo.admin.Confirmation;
+import org.jahia.community.sudo.admin.SaveOutcome;
+import org.jahia.community.sudo.admin.SaveRequest;
+import org.jahia.community.sudo.admin.SettingsAccessDeniedException;
+import org.jahia.community.sudo.admin.SettingsAdminService;
 import org.jahia.community.sudo.elevation.ElevationError;
 import org.jahia.community.sudo.elevation.ElevationResult;
 import org.jahia.community.sudo.elevation.ElevationService;
@@ -19,18 +24,23 @@ import org.jahia.osgi.BundleUtils;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 
 import javax.servlet.http.HttpServletRequest;
 import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verify;
@@ -168,7 +178,8 @@ public class SudoGraphQLTest {
             scope = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
         }
         for (Class<?> type : new Class<?>[]{SudoQuery.class, SudoMutation.class, SudoResult.class, SudoStatus.class,
-                SudoTarget.class, SudoProof.class}) {
+                SudoTarget.class, SudoProof.class, GqlSudoSettings.class, GqlSudoRule.class, GqlSudoIssue.class,
+                GqlSudoSaveResult.class}) {
             String name = type.getAnnotation(GraphQLName.class).value();
             assertTrue(name, scope.contains("- api: \"graphql." + name + "\""));
         }
@@ -193,5 +204,62 @@ public class SudoGraphQLTest {
         contextUtil.when(() -> ContextUtil.getHttpServletRequest(environment.getGraphQlContext())).thenReturn(null);
 
         new SudoMutation().drop(environment);
+    }
+
+    private SettingsAdminService settingsService() {
+        SettingsAdminService settings = mock(SettingsAdminService.class);
+        bundleUtils.when(() -> BundleUtils.getOsgiService(SettingsAdminService.class, null)).thenReturn(settings);
+        return settings;
+    }
+
+    private static GqlSudoSettingsInput input() {
+        return new GqlSudoSettingsInput(true, 600, 3, 600, 0,
+                List.of(new GqlSudoRuleInput("admins", List.of("alice"), null, null, null)), "allow", null, null, null,
+                false, true);
+    }
+
+    @Test
+    public void theSettingsOfAUserWithoutThePermissionAreAPlainRefusal() throws Exception {
+        when(settingsService().read(request)).thenThrow(new SettingsAccessDeniedException());
+
+        SudoAccessDeniedException refused = assertThrows(SudoAccessDeniedException.class,
+                () -> new SudoQuery().settings(environment));
+
+        assertEquals("Access denied", refused.getMessage());
+    }
+
+    @Test
+    public void aSaveOfAUserWithoutThePermissionIsAPlainRefusal() {
+        when(settingsService().save(eq(request), any())).thenThrow(new SettingsAccessDeniedException());
+
+        assertThrows(SudoAccessDeniedException.class,
+                () -> new SudoMutation().saveSettings(input(), "rev", null, null, environment));
+    }
+
+    @Test
+    public void aSaveSendsTheFormTheRevisionAndTheConfirmations() {
+        SettingsAdminService settings = settingsService();
+        SaveOutcome outcome = mock(SaveOutcome.class);
+        when(outcome.getStatus()).thenReturn(SaveOutcome.Status.SAVED);
+        when(settings.save(eq(request), any())).thenReturn(outcome);
+
+        GqlSudoSaveResult result = new SudoMutation().saveSettings(input(), "rev-1", true, false, environment);
+
+        ArgumentCaptor<SaveRequest> save = ArgumentCaptor.forClass(SaveRequest.class);
+        verify(settings).save(eq(request), save.capture());
+        assertEquals("SAVED", result.getStatus());
+        assertEquals("rev-1", save.getValue().getRevision());
+        assertEquals(Set.of(Confirmation.ROOT_LOGIN_DENY), save.getValue().getConfirmed());
+        assertEquals(600, save.getValue().getForm().getDurationSeconds());
+        assertEquals("alice", save.getValue().getForm().getRules().get(0).getUsers().get(0));
+        assertEquals("", save.getValue().getForm().getRules().get(0).getTarget());
+    }
+
+    @Test
+    public void aMissingNumberIsRefusedByTheCheckOfTheModule() {
+        GqlSudoSettingsInput missing = new GqlSudoSettingsInput(true, null, 3, 600, 0, null, "allow", null, null, null,
+                false, true);
+
+        assertEquals(Integer.MIN_VALUE, missing.toForm().getDurationSeconds());
     }
 }

@@ -1,0 +1,285 @@
+package org.jahia.community.sudo.admin;
+
+import org.jahia.community.sudo.SudoConstants;
+import org.jahia.community.sudo.audit.AuditTrail;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+
+import javax.servlet.http.HttpServletRequest;
+import java.io.IOException;
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+public class SettingsAdminServiceTest {
+
+    private static final String FILE_KEY = "felix.fileinstall.filename";
+    private static final String FILE = "file:/var/jahia/karaf/etc/org.jahia.community.sudo.cfg";
+    private static final RuleForm ADMINS = new RuleForm("admins", List.of("alice"), List.of(), "", List.of());
+
+    private MemoryStore store;
+    private AccessCheck access;
+    private MailGateway mail;
+    private HttpServletRequest request;
+    private SettingsAdminService service;
+    private AuditTrail audit;
+
+    /** A ConfigurationAdmin in memory: an update reaches the component at once, as a new configuration. */
+    private final class MemoryStore implements SettingsStore {
+        private Map<String, String> properties = new TreeMap<>();
+        private boolean fileBacked = true;
+        private int writes;
+        private IOException failure;
+
+        @Override
+        public StoredConfiguration read() {
+            return new StoredConfiguration(properties, fileBacked);
+        }
+
+        @Override
+        public void write(Map<String, String> newProperties) throws IOException {
+            if (failure != null) {
+                throw failure;
+            }
+            writes++;
+            properties = new TreeMap<>(newProperties);
+            service.modified(new HashMap<>(newProperties));
+        }
+
+        /** An edit of the file, which Felix FileInstall delivers. */
+        void editFile(Map<String, String> newProperties) {
+            properties = new TreeMap<>(newProperties);
+            service.modified(new HashMap<>(newProperties));
+        }
+    }
+
+    @Before
+    public void setUp() {
+        store = new MemoryStore();
+        store.properties.putAll(Map.of(FILE_KEY, FILE, "enabled", "true", "rule.admins.users", "alice",
+                "custom.key", "kept"));
+        access = mock(AccessCheck.class);
+        when(access.isAllowed()).thenReturn(true);
+        when(access.currentUserName()).thenReturn("root");
+        mail = mock(MailGateway.class);
+        when(mail.isEnabled()).thenReturn(true);
+        when(mail.send(any(), any(), anyString(), anyString())).thenReturn(true);
+        request = mock(HttpServletRequest.class);
+        when(request.getRemoteAddr()).thenReturn("192.0.2.10");
+        service = new SettingsAdminService();
+        service.setStore(store);
+        service.setAccessCheck(access);
+        service.activate(new HashMap<>(store.properties));
+        service.setNotifier(new ChangeNotifier(mail, new ServerIdentity("host", null), (task, delayMillis) -> task.run()));
+        audit = AuditTrail.open();
+    }
+
+    @After
+    public void tearDown() {
+        audit.close();
+        service.deactivate();
+    }
+
+    private String revision() throws IOException {
+        return service.read(request).getRevision();
+    }
+
+    private SaveOutcome save(SettingsForm.Builder form, Confirmation... confirmed) throws IOException {
+        EnumSet<Confirmation> set = EnumSet.noneOf(Confirmation.class);
+        set.addAll(List.of(confirmed));
+        return service.save(request, new SaveRequest(form.build(), revision(), set));
+    }
+
+    private static SettingsForm.Builder form() {
+        return SettingsForm.builder().rules(List.of(ADMINS));
+    }
+
+    @Test
+    public void readsTheValuesTheWarningsAndTheStateOfTheConfiguration() throws IOException {
+        store.properties.put("elevation.durationSeconds", "5");
+
+        SettingsView view = service.read(request);
+
+        assertEquals(900, view.getForm().getDurationSeconds());
+        assertEquals("alice", view.getForm().getRules().get(0).getUsers().get(0));
+        assertEquals("elevation.durationSeconds", view.getWarnings().get(0).getField());
+        assertEquals(ConfigProperties.revision(store.properties), view.getRevision());
+        assertTrue(view.isFileBacked());
+        assertEquals(NotificationStatus.READY, view.getNotificationStatus());
+    }
+
+    @Test
+    public void refusesToReadWithoutThePermissionAndRevealsNothing() {
+        when(access.isAllowed()).thenReturn(false);
+        when(access.currentUserName()).thenReturn("bob");
+
+        SettingsAccessDeniedException refused = assertThrows(SettingsAccessDeniedException.class,
+                () -> service.read(request));
+
+        assertEquals("Access denied", refused.getMessage());
+        assertEquals(List.of("WARN sudo: SETTINGS_READ_REFUSED reason=FORBIDDEN user=bob ip=192.0.2.10"), audit.lines());
+    }
+
+    @Test
+    public void refusesToSaveWithoutThePermissionAndWritesNothing() {
+        when(access.isAllowed()).thenReturn(false);
+        when(access.currentUserName()).thenReturn("bob");
+        SaveRequest save = new SaveRequest(form().durationSeconds(60).build(), "any", Collections.emptySet());
+
+        assertThrows(SettingsAccessDeniedException.class, () -> service.save(request, save));
+
+        assertEquals(0, store.writes);
+        assertEquals(List.of("WARN sudo: SETTINGS_SAVE_REFUSED reason=FORBIDDEN user=bob ip=192.0.2.10"), audit.lines());
+    }
+
+    @Test
+    public void savesTheFormIntoTheConfigurationOfItsFile() throws IOException {
+        SaveOutcome outcome = save(form().durationSeconds(60));
+
+        assertEquals(SaveOutcome.Status.SAVED, outcome.getStatus());
+        assertTrue("the module read it before the answer", outcome.isApplied());
+        assertEquals("60", store.properties.get("elevation.durationSeconds"));
+        assertEquals(FILE, store.properties.get(FILE_KEY));
+        assertEquals("kept", store.properties.get("custom.key"));
+        assertEquals(ConfigProperties.revision(store.properties), outcome.getRevision());
+    }
+
+    @Test
+    public void aSaveIsAuditedOnceWithTheRealUserAndTheNamesOfTheKeys() throws IOException {
+        when(request.getAttribute(SudoConstants.REQUEST_ATTR_REAL_USER)).thenReturn("alice");
+
+        save(form().durationSeconds(60).maxAttempts(5));
+
+        assertEquals(List.of("INFO sudo: SETTINGS_CHANGED via=page user=alice"
+                        + " keys=[elevation.durationSeconds, elevation.maxAttempts]",
+                "INFO sudo: NOTIFICATION_SENT keys=[elevation.durationSeconds, elevation.maxAttempts]"),
+                audit.lines());
+        verify(mail, times(1)).send(any(), any(), anyString(), anyString());
+    }
+
+    @Test
+    public void aChangeOfTheFileIsAuditedWithNoAuthorAndSendsAMail() {
+        Map<String, String> edited = new TreeMap<>(store.properties);
+        edited.put("enabled", "false");
+
+        store.editFile(edited);
+
+        assertEquals("INFO sudo: SETTINGS_CHANGED via=file user=- keys=[enabled]", audit.lines().get(0));
+        verify(mail, times(1)).send(any(), any(), anyString(), anyString());
+    }
+
+    @Test
+    public void theFirstReadingAfterAStartSendsNoMail() {
+        SettingsAdminService started = new SettingsAdminService();
+        started.setNotifier(new ChangeNotifier(mail, new ServerIdentity("host", null), (task, delayMillis) -> task.run()));
+
+        started.activate(new HashMap<>(store.properties));
+
+        verify(mail, never()).send(any(), any(), anyString(), anyString());
+        assertTrue(audit.lines().isEmpty());
+        started.deactivate();
+    }
+
+    @Test
+    public void refusesASaveOfAnOlderRevision() throws IOException {
+        String read = revision();
+        Map<String, String> edited = new TreeMap<>(store.properties);
+        edited.put("elevation.maxAttempts", "4");
+        store.editFile(edited);
+        audit.lines();
+
+        SaveOutcome outcome = service.save(request, new SaveRequest(form().durationSeconds(60).build(), read,
+                Collections.emptySet()));
+
+        assertEquals(SaveOutcome.Status.CONFLICT, outcome.getStatus());
+        assertEquals(ConfigProperties.revision(store.properties), outcome.getRevision());
+        assertEquals("4", store.properties.get("elevation.maxAttempts"));
+        assertTrue(audit.lines().contains("WARN sudo: SETTINGS_SAVE_REFUSED reason=CONFLICT user=root ip=192.0.2.10"));
+    }
+
+    @Test
+    public void refusesAnInvalidFormWithTheFieldsAndWritesNothing() throws IOException {
+        SaveOutcome outcome = save(form().durationSeconds(5));
+
+        assertEquals(SaveOutcome.Status.INVALID, outcome.getStatus());
+        assertEquals("elevation.durationSeconds", outcome.getErrors().get(0).getField());
+        assertEquals("OUT_OF_RANGE", outcome.getErrors().get(0).getCode());
+        assertEquals(0, store.writes);
+        assertEquals(List.of("WARN sudo: SETTINGS_SAVE_REFUSED reason=INVALID user=root ip=192.0.2.10"
+                + " fields=[elevation.durationSeconds OUT_OF_RANGE]"), audit.lines());
+    }
+
+    @Test
+    public void asksForAConfirmationBeforeItSavesARiskyChange() throws IOException {
+        SaveOutcome outcome = save(form().rootLoginMode("deny"));
+
+        assertEquals(SaveOutcome.Status.CONFIRMATION_REQUIRED, outcome.getStatus());
+        assertEquals(EnumSet.of(Confirmation.ROOT_LOGIN_DENY), outcome.getConfirmations());
+        assertEquals(0, store.writes);
+
+        SaveOutcome confirmed = save(form().rootLoginMode("deny"), Confirmation.ROOT_LOGIN_DENY);
+        assertEquals(SaveOutcome.Status.SAVED, confirmed.getStatus());
+        assertEquals("deny", store.properties.get("rootLogin"));
+    }
+
+    @Test
+    public void aSaveThatLeavesNoRuleNeedsItsConfirmation() throws IOException {
+        assertEquals(SaveOutcome.Status.CONFIRMATION_REQUIRED, save(SettingsForm.builder()).getStatus());
+
+        assertEquals(SaveOutcome.Status.SAVED, save(SettingsForm.builder(), Confirmation.NO_RULE).getStatus());
+        assertNull(store.properties.get("rule.admins.users"));
+    }
+
+    @Test
+    public void aFormWithTheValuesOfTheFileWritesNothing() throws IOException {
+        SaveOutcome outcome = save(form());
+
+        assertEquals(SaveOutcome.Status.UNCHANGED, outcome.getStatus());
+        assertTrue(outcome.isSuccess());
+        assertEquals(0, store.writes);
+    }
+
+    @Test
+    public void aStoreThatFailsGivesAFailureAndNoChange() throws IOException {
+        store.failure = new IOException("disk full");
+
+        SaveOutcome outcome = save(form().durationSeconds(60));
+
+        assertEquals(SaveOutcome.Status.FAILED, outcome.getStatus());
+        assertFalse(outcome.isSuccess());
+        assertTrue(audit.lines().contains("WARN sudo: SETTINGS_SAVE_REFUSED reason=FAILED user=root ip=192.0.2.10"));
+    }
+
+    @Test
+    public void tellsWhenTheConfigurationHasNoFile() throws IOException {
+        store.fileBacked = false;
+
+        assertFalse(service.read(request).isFileBacked());
+        assertFalse(service.isFileBacked());
+    }
+
+    @Test
+    public void tellsWhenNoMailCanBeSent() throws IOException {
+        when(mail.isEnabled()).thenReturn(false);
+
+        assertEquals(NotificationStatus.MAIL_NOT_CONFIGURED, service.read(request).getNotificationStatus());
+        assertEquals(NotificationStatus.MAIL_NOT_CONFIGURED, service.notificationStatus());
+    }
+}

@@ -1,5 +1,8 @@
 package org.jahia.community.sudo.rootlogin;
 
+import org.jahia.community.sudo.config.IssueCode;
+import org.jahia.community.sudo.config.SettingsIssues;
+
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -14,11 +17,11 @@ import java.util.Map;
  */
 public final class RootLoginSettings {
 
-    static final String KEY_MODE = "rootLogin";
-    static final String KEY_ALLOWED_IPS = "rootLogin.allowedIps";
+    public static final String KEY_MODE = "rootLogin";
+    public static final String KEY_ALLOWED_IPS = "rootLogin.allowedIps";
+    public static final String MODE_ALLOW = "allow";
+    public static final String MODE_DENY = "deny";
 
-    private static final String MODE_ALLOW = "allow";
-    private static final String MODE_DENY = "deny";
     private static final RootLoginSettings OPEN =
             new RootLoginSettings(false, IpAllowList.empty(), ClientAddressSource.peer());
 
@@ -47,16 +50,28 @@ public final class RootLoginSettings {
      * @param warnings      receives what the operator should fix
      */
     public static RootLoginSettings read(Map<String, String> values, boolean rootReachable, List<String> warnings) {
+        SettingsIssues found = new SettingsIssues();
+        RootLoginSettings settings = read(values, rootReachable, found);
+        warnings.addAll(found.messages());
+        return settings;
+    }
+
+    /**
+     * Reads the settings, as {@link #read(Map, boolean, List)} does, and names the key and the
+     * code of each issue.
+     */
+    public static RootLoginSettings read(Map<String, String> values, boolean rootReachable, SettingsIssues found) {
         String mode = lowerCase(values.get(KEY_MODE));
         boolean denied = MODE_DENY.equals(mode);
         if (!denied && !mode.isEmpty() && !MODE_ALLOW.equals(mode)) {
-            warnings.add("'" + KEY_MODE + "' must be allow or deny: root may sign in directly until it is fixed");
+            found.add(KEY_MODE, IssueCode.INVALID_MODE,
+                    "'" + KEY_MODE + "' must be allow or deny: root may sign in directly until it is fixed");
         }
-        ClientAddressSource clientAddressSource = ClientAddressSource.read(values, warnings);
-        IpAllowList allowedIps = IpAllowList.parse(values.get(KEY_ALLOWED_IPS), warnings);
+        ClientAddressSource clientAddressSource = ClientAddressSource.read(values, found);
+        IpAllowList allowedIps = IpAllowList.parse(values.get(KEY_ALLOWED_IPS), found);
         if (denied && !rootReachable) {
-            warnings.add("'" + KEY_MODE + " = deny' is ignored: the module is disabled or no rule has root as its"
-                    + " target, so nobody could reach the root account any more");
+            found.add(KEY_MODE, IssueCode.DENY_IGNORED, "'" + KEY_MODE + " = deny' is ignored: the module is"
+                    + " disabled or no rule has root as its target, so nobody could reach the root account any more");
             denied = false;
         }
         return new RootLoginSettings(denied, allowedIps, clientAddressSource);

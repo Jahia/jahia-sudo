@@ -1,0 +1,86 @@
+package org.jahia.community.sudo.admin;
+
+import org.junit.Test;
+
+import java.util.Map;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+public class ChangeMailTest {
+
+    private static final long TIME = 1_800_000_000_000L;
+    private static final ServerIdentity SERVER = new ServerIdentity("jahia-01.example", null);
+
+    private static ConfigChange change(Map<String, String> before, Map<String, String> after,
+            ConfigChange.Origin origin, String user) {
+        return ConfigChange.of(before, after, origin, user, TIME);
+    }
+
+    @Test
+    public void namesTheServerTheTimeTheOriginAndEachChangedKey() {
+        String body = ChangeMail.body(change(Map.of("elevation.durationSeconds", "900"),
+                Map.of("elevation.durationSeconds", "600", "rule.a.users", "bob"), ConfigChange.Origin.PAGE, "alice"),
+                SERVER);
+
+        assertTrue(body, body.contains("Server: jahia-01.example\n"));
+        assertFalse("no cluster on this server", body.contains("Cluster node"));
+        assertTrue(body, body.contains("Time: 2027-01-15T08:00:00Z (UTC)\n"));
+        assertTrue(body, body.contains("Origin: page of the administration, saved by alice\n"));
+        assertTrue(body, body.contains("- elevation.durationSeconds: 900 -> 600\n"));
+        assertTrue(body, body.contains("- rule.a.users: (not set) -> bob\n"));
+        assertTrue(body, body.contains("This change ended every elevation."));
+    }
+
+    @Test
+    public void namesTheNodeOfTheCluster() {
+        String body = ChangeMail.body(change(Map.of(), Map.of("enabled", "false"), ConfigChange.Origin.FILE, null),
+                new ServerIdentity("host", "node-2"));
+
+        assertTrue(body, body.contains("Cluster node: node-2\n"));
+    }
+
+    @Test
+    public void aChangeOfTheFileHasNoKnownAuthor() {
+        String body = ChangeMail.body(change(Map.of("enabled", "true"), Map.of("enabled", "false"),
+                ConfigChange.Origin.FILE, "ignored"), SERVER);
+
+        assertTrue(body, body.contains("Origin: file, author unknown\n"));
+        assertFalse(body, body.contains("ignored"));
+        assertTrue(body, body.contains("- enabled: true -> false\n"));
+    }
+
+    @Test
+    public void aValueCannotAddALineToTheMail() {
+        String body = ChangeMail.body(change(Map.of(), Map.of("rule.a.users", "bob\r\nOrigin: forged\u2028x"),
+                ConfigChange.Origin.PAGE, "eve\nTime: never"), SERVER);
+
+        assertFalse(body, body.contains("\nOrigin: forged"));
+        assertFalse(body, body.contains("\nTime: never"));
+        assertFalse(body, body.contains("\r"));
+        assertTrue(body, body.contains("- rule.a.users: (not set) -> bob  Origin: forged x\n"));
+        assertTrue(body, body.contains("saved by eve Time: never\n"));
+    }
+
+    @Test
+    public void theSubjectIsFixed() {
+        assertEquals("Jahia: the configuration of the Sudo module changed", ChangeMail.SUBJECT);
+    }
+
+    @Test
+    public void saysWhenTheMailIsTheLastOne() {
+        String body = ChangeMail.body(change(Map.of(), Map.of("notification.configChange", "false"),
+                ConfigChange.Origin.PAGE, "alice"), SERVER);
+
+        assertTrue(body, body.contains("this is the last mail about a change"));
+        assertTrue(body, body.contains("- notification.configChange: (not set) -> false\n"));
+    }
+
+    @Test
+    public void stripsEveryLineBreak() {
+        assertEquals("a b c d e", ChangeMail.strip("a\rb\nc\u2029d\te"));
+        assertEquals("-", ChangeMail.strip(null));
+        assertEquals(2000, ChangeMail.strip("x".repeat(3000)).length());
+    }
+}

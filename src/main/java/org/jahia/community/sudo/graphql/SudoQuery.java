@@ -5,6 +5,10 @@ import graphql.annotations.annotationTypes.GraphQLField;
 import graphql.annotations.annotationTypes.GraphQLName;
 import graphql.annotations.annotationTypes.GraphQLNonNull;
 import graphql.schema.DataFetchingEnvironment;
+import org.jahia.community.sudo.admin.SettingsAccessDeniedException;
+import org.jahia.modules.graphql.provider.dxm.DataFetchingException;
+
+import java.io.IOException;
 
 import java.util.List;
 import java.util.stream.Collectors;
@@ -32,5 +36,19 @@ public class SudoQuery {
     public List<SudoTarget> targets(DataFetchingEnvironment environment) {
         return SudoGraphQL.service().targets(SudoGraphQL.request(environment)).stream()
                 .map(SudoTarget::new).collect(Collectors.toList());
+    }
+
+    @GraphQLField
+    @GraphQLName("settings")
+    @GraphQLDescription("Every key of the configuration of the module, its warnings and the state of the notifications. "
+            + "Needs the permission adminSudo on the root node; without it, the answer is an error 'Access denied'")
+    public GqlSudoSettings settings(DataFetchingEnvironment environment) {
+        try {
+            return new GqlSudoSettings(SudoGraphQL.settingsService().read(SudoGraphQL.request(environment)));
+        } catch (SettingsAccessDeniedException e) {
+            throw new SudoAccessDeniedException();
+        } catch (IOException e) {
+            throw new DataFetchingException("The settings of the sudo module cannot be read");
+        }
     }
 }

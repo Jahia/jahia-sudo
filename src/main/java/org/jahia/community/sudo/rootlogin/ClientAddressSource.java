@@ -11,6 +11,8 @@ import java.util.regex.Pattern;
 
 import javax.servlet.http.HttpServletRequest;
 
+import org.jahia.community.sudo.config.IssueCode;
+import org.jahia.community.sudo.config.SettingsIssues;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -49,9 +51,9 @@ public final class ClientAddressSource {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ClientAddressSource.class);
 
-    static final String KEY_HEADER = "rootLogin.clientIpHeader";
-    static final String KEY_POSITION = "rootLogin.clientIpPosition";
-    static final String KEY_TRUST_CONTAINER = "rootLogin.trustContainerAddress";
+    public static final String KEY_HEADER = "rootLogin.clientIpHeader";
+    public static final String KEY_POSITION = "rootLogin.clientIpPosition";
+    public static final String KEY_TRUST_CONTAINER = "rootLogin.trustContainerAddress";
 
     /** Start of each warning about the header that the configuration names. */
     private static final String HEADER_NAMED = "'" + KEY_HEADER + "' names the header ";
@@ -118,6 +120,11 @@ public final class ClientAddressSource {
         return read(values, warnings, headersOfTheContainer());
     }
 
+    /** Reads the source, as {@link #read(Map, List)} does, and names the key and the code of each issue. */
+    public static ClientAddressSource read(Map<String, String> values, SettingsIssues found) {
+        return read(values, found, headersOfTheContainer());
+    }
+
     /**
      * The bundle imports the JMX packages as optional ones. Without them, the container gives no
      * answer, and the module keeps the usual header for the one of the container. The class that
@@ -141,16 +148,25 @@ public final class ClientAddressSource {
      */
     static ClientAddressSource read(Map<String, String> values, List<String> warnings,
             Set<String> headersOfTheContainer) {
+        SettingsIssues found = new SettingsIssues();
+        ClientAddressSource source = read(values, found, headersOfTheContainer);
+        warnings.addAll(found.messages());
+        return source;
+    }
+
+    static ClientAddressSource read(Map<String, String> values, SettingsIssues found,
+            Set<String> headersOfTheContainer) {
         String trust = lowerCase(values.get(KEY_TRUST_CONTAINER));
         boolean trustContainerAddress = "true".equals(trust);
         if (!trustContainerAddress && !trust.isEmpty() && !"false".equals(trust)) {
-            warnings.add("'" + KEY_TRUST_CONTAINER + "' must be true or false: using false");
+            found.add(KEY_TRUST_CONTAINER, IssueCode.INVALID_BOOLEAN,
+                    "'" + KEY_TRUST_CONTAINER + "' must be true or false: using false");
         }
         String header = values.get(KEY_HEADER) == null ? "" : values.get(KEY_HEADER).trim();
-        if (!isReadableHeader(header, warnings)) {
+        if (!isReadableHeader(header, found)) {
             return NOWHERE;
         }
-        int fromTheEnd = readPosition(values.get(KEY_POSITION), header, warnings);
+        int fromTheEnd = readPosition(values.get(KEY_POSITION), header, found);
         if (fromTheEnd == UNREADABLE) {
             return NOWHERE;
         }
@@ -162,11 +178,13 @@ public final class ClientAddressSource {
                 ? USUAL_HEADER_OF_THE_CONTAINER.equals(lowerCase(header))
                 : isNamedByTheContainer;
         if (trustContainerAddress && !isHeaderOfTheContainer) {
-            warnings.add("'" + KEY_TRUST_CONTAINER + "' is ignored: " + HEADER_NAMED + header
+            found.add(KEY_TRUST_CONTAINER, IssueCode.TRUST_IGNORED, "'" + KEY_TRUST_CONTAINER + "' is ignored: "
+                    + HEADER_NAMED + header
                     + ", which is then the only source of the address");
         }
         if (isNamedByTheContainer && !trustContainerAddress) {
-            warnings.add(HEADER_NAMED + header + ", which the servlet container reads"
+            found.add(KEY_HEADER, IssueCode.HEADER_READ_BY_CONTAINER, HEADER_NAMED + header
+                    + ", which the servlet container reads"
                     + " before the module and leaves with the part that it did not trust: the module knows no"
                     + " address for a request that the container marked. Name a header that the container does"
                     + " not read, or see '" + KEY_TRUST_CONTAINER + "'");
@@ -175,30 +193,32 @@ public final class ClientAddressSource {
                 isHeaderOfTheContainer);
     }
 
-    private static boolean isReadableHeader(String header, List<String> warnings) {
+    private static boolean isReadableHeader(String header, SettingsIssues found) {
         if (header.isEmpty()) {
             return true;
         }
         if (!HEADER_NAME.matcher(header).matches()) {
-            warnings.add("'" + KEY_HEADER + "' is not the name of a header: no address is known, so no address"
+            found.add(KEY_HEADER, IssueCode.INVALID_HEADER,
+                    "'" + KEY_HEADER + "' is not the name of a header: no address is known, so no address"
                     + " is allowed, until it is fixed");
             return false;
         }
         if (HEADER_FORWARDED.equalsIgnoreCase(header)) {
-            warnings.add(HEADER_NAMED + HEADER_FORWARDED + ", which the module cannot"
+            found.add(KEY_HEADER, IssueCode.UNREADABLE_HEADER, HEADER_NAMED + HEADER_FORWARDED + ", which the module cannot"
                     + " read: no address is known, so no address is allowed. Name a header that holds addresses only");
             return false;
         }
         return true;
     }
 
-    private static int readPosition(String raw, String header, List<String> warnings) {
+    private static int readPosition(String raw, String header, SettingsIssues found) {
         String position = lowerCase(raw);
         if (position.isEmpty()) {
             return LAST;
         }
         if (header.isEmpty()) {
-            warnings.add("'" + KEY_POSITION + "' is ignored: '" + KEY_HEADER + "' names no header");
+            found.add(KEY_POSITION, IssueCode.POSITION_IGNORED,
+                    "'" + KEY_POSITION + "' is ignored: '" + KEY_HEADER + "' names no header");
             return LAST;
         }
         if (POSITION_FIRST.equals(position)) {
@@ -213,7 +233,7 @@ public final class ClientAddressSource {
                 return fromTheEnd;
             }
         }
-        warnings.add("'" + KEY_POSITION + "' must be first, last, or a number from " + LAST + " to "
+        found.add(KEY_POSITION, IssueCode.INVALID_POSITION, "'" + KEY_POSITION + "' must be first, last, or a number from " + LAST + " to "
                 + MAX_FROM_THE_END + " counted from the end: no address is known, so no address is allowed,"
                 + " until it is fixed");
         return UNREADABLE;

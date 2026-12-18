@@ -1,6 +1,8 @@
 package org.jahia.community.sudo.rootlogin;
 
 import org.jahia.community.sudo.audit.SudoAudit;
+import org.jahia.community.sudo.config.IssueCode;
+import org.jahia.community.sudo.config.SettingsIssues;
 
 import java.net.InetAddress;
 import java.net.UnknownHostException;
@@ -53,6 +55,17 @@ public final class IpAllowList {
      * @return the list of the valid entries
      */
     public static IpAllowList parse(String raw, List<String> warnings) {
+        SettingsIssues found = new SettingsIssues();
+        IpAllowList list = parse(raw, found);
+        warnings.addAll(found.messages());
+        return list;
+    }
+
+    /**
+     * Reads a comma-separated list of addresses and CIDR blocks, as {@link #parse(String, List)}
+     * does, and names the key and the code of each issue.
+     */
+    public static IpAllowList parse(String raw, SettingsIssues found) {
         if (raw == null || raw.trim().isEmpty()) {
             return EMPTY;
         }
@@ -63,7 +76,7 @@ public final class IpAllowList {
             if (entry.isEmpty()) {
                 continue;
             }
-            readEntry(entry, warnings).ifPresent(block -> {
+            readEntry(entry, found).ifPresent(block -> {
                 blocks.add(block);
                 entries.add(entry);
             });
@@ -72,13 +85,14 @@ public final class IpAllowList {
     }
 
     /** Reads one entry, and tells the operator when it is left out or when it is too wide. */
-    private static Optional<Block> readEntry(String entry, List<String> warnings) {
+    private static Optional<Block> readEntry(String entry, SettingsIssues found) {
         Optional<Block> block = readBlock(entry);
         if (block.isEmpty()) {
-            warnings.add("Allowed address '" + SudoAudit.clean(entry)
-                    + "' ignored: write an IPv4 or IPv6 address, or a CIDR block such as 10.0.0.0/8");
+            found.add(RootLoginSettings.KEY_ALLOWED_IPS, IssueCode.INVALID_ADDRESS, "Allowed address '"
+                    + SudoAudit.clean(entry) + "' ignored: write an IPv4 or IPv6 address, or a CIDR block such as 10.0.0.0/8");
         } else if (block.get().prefixBits == 0) {
-            warnings.add("Allowed address '" + SudoAudit.clean(entry) + "' matches every address of its family");
+            found.add(RootLoginSettings.KEY_ALLOWED_IPS, IssueCode.ADDRESS_TOO_WIDE,
+                    "Allowed address '" + SudoAudit.clean(entry) + "' matches every address of its family");
         }
         return block;
     }
