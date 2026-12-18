@@ -207,14 +207,16 @@ describe('Sudo for Jahia - elevation of a signed-in user', () => {
     });
 
     it('refuses the password of the target: the proof is about the user that is signed in', () => {
-        cy.login(OPERATOR, USER_PASSWORD);
+        // Another user than in the test before: the server counts the wrong proofs of each user
+        // for some minutes, and refuses a user after the third one.
+        cy.login(MEMBER, USER_PASSWORD);
 
         elevate(Cypress.env('SUPER_USER_PASSWORD')).then(result => {
             expect(result.success).to.eq(false);
             expect(result.error).to.eq('PROOF_FAILED');
         });
 
-        expectIdentity(OPERATOR);
+        expectIdentity(MEMBER);
     });
 
     it('refuses the right password after too many wrong ones, and leaves the account usable', () => {

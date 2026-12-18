@@ -1,6 +1,7 @@
 import {createUser, deleteUser} from '@jahia/cypress';
 import {
     ADDRESS_INSIDE,
+    ADDRESS_OUTSIDE,
     CLIENT_ADDRESS_HEADER,
     configureSudo,
     Credentials,
@@ -34,6 +35,13 @@ const WITH_A_TYPO: Record<string, string> = {
 };
 /** What a machine with a private address sends to make Tomcat give the allowed address. */
 const FORGED: Record<string, string> = {[HEADER_OF_TOMCAT]: ADDRESS_INSIDE};
+/** The operator names the header that the valve of Tomcat reads before the module. */
+const WITH_THE_HEADER_OF_TOMCAT: Record<string, string> = {...DENIED, 'rootLogin.clientIpHeader': HEADER_OF_TOMCAT};
+/**
+ * Tomcat takes the last address for the address of the peer, and leaves the first one in the
+ * header. The first one is in the allow-list, and a client can write it.
+ */
+const LEFT_BY_TOMCAT: Record<string, string> = {[HEADER_OF_TOMCAT]: `${ADDRESS_INSIDE}, ${ADDRESS_OUTSIDE}`};
 
 const WAIT_FOR_THE_CONFIGURATION_MS = 15000;
 
@@ -118,5 +126,18 @@ describe('Sudo for Jahia - root is locked out and a user opens the door again', 
         waitUntilRootSignsIn({headers: FORGED, auth: rootAuth()});
         // Without the header, the address is the one of the Cypress container, which is not allowed.
         expectIdentity(GUEST, {auth: rootAuth()});
+    });
+
+    it('asks Tomcat which header its valve reads, and reads no address in that header', () => {
+        // The warning exists only if Tomcat answered: the module does not guess the name here.
+        configureSudo(WITH_THE_HEADER_OF_TOMCAT).then(output => {
+            expect(output).to.contain('ROOT_DENIED=true');
+            expect(output).to.contain('WARNINGS=1');
+            expect(output).to.match(/WARNING: .*rootLogin\.clientIpHeader.*X-Forwarded-For.*servlet container/);
+        });
+
+        expectIdentity(GUEST, {headers: LEFT_BY_TOMCAT, auth: rootAuth()});
+        cy.clearCookies();
+        expectIdentity(GUEST, {headers: FORGED, auth: rootAuth()});
     });
 });

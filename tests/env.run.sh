@@ -16,7 +16,7 @@ stamp() {
 provision() {
   local escaped
   escaped=$(printf '%s' "${SUPER_USER_PASSWORD}" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
-  curl --silent --show-error --fail-with-body \
+  curl --silent --show-error --fail-with-body --max-time 600 \
     --config <(printf 'user = "root:%s"\n' "${escaped}") \
     --request POST "${PROVISIONING_URL}" "$@"
 }
@@ -34,7 +34,7 @@ rm -f ./results/test_success ./results/test_failure
 echo "$(stamp) == Jahia: ${JAHIA_URL}, manifest: ${MANIFEST}, module: ${MODULE_ID}"
 echo "$(stamp) == Wait for Jahia"
 START_TIME=${SECONDS}
-until [[ $(curl --silent --output /dev/null --write-out '%{http_code}' "${JAHIA_URL}/cms/login") -eq 200 ]]; do
+until [[ $(curl --silent --max-time 10 --output /dev/null --write-out '%{http_code}' "${JAHIA_URL}/cms/login") -eq 200 ]]; do
   if (( SECONDS - START_TIME > PATIENCE_SECONDS )); then
     fail "Jahia did not start in ${PATIENCE_SECONDS} seconds"
   fi
@@ -52,7 +52,7 @@ for asset in ./assets/*; do
 done
 shopt -u nullglob
 provision --form "script=@./run-artifacts/$(basename "${MANIFEST}");type=text/yaml" "${ASSETS[@]}" \
-  || fail "Jahia refused the manifest"
+  || fail "Jahia refused the manifest. A run that failed can leave a configuration that refuses root: start a new Jahia with 'bash ci.startup.sh notests'"
 echo
 
 shopt -s nullglob

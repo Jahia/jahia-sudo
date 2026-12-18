@@ -2,14 +2,12 @@ name: jahia-sudo-tests
 services:
     jahia:
         image: '${JAHIA_IMAGE}'
-        # Jahia and its debug port answer on this machine only: the stack uses a known password.
+        # Jahia answers on this machine only: the stack uses a known password.
         ports:
             - '127.0.0.1:${JAHIA_PORT:-8080}:8080'
-            - '127.0.0.1:8000:8000'
         environment:
             - SUPER_USER_PASSWORD=${SUPER_USER_PASSWORD}
             - JAHIA_LICENSE=${JAHIA_LICENSE}
-            - JPDA=true
             - JAVA_OPTS=-Xmx4g
         extra_hosts:
             - jahia:127.0.0.1
@@ -17,7 +15,8 @@ services:
             - stack
     cypress:
         image: '${TESTS_IMAGE}'
-        ipc: host
+        # Room for the shared memory of the browser, without the IPC namespace of this machine.
+        shm_size: 1gb
         depends_on:
             - jahia
         environment:

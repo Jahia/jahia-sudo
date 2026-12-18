@@ -118,6 +118,11 @@ describe('Sudo for Jahia - direct login of root', () => {
         // Tomcat puts this address in the place of the address of the peer. The module must not
         // take it for the address of a client: the header of the operator is the only source.
         expectIdentity(GUEST, {headers: {[HEADER_OF_TOMCAT]: ADDRESS_INSIDE}, auth: rootAuth()});
+
+        // The same credentials open the door with the header of the operator, whatever address
+        // Tomcat read in its own header.
+        cy.clearCookies();
+        expectIdentity(ROOT, {headers: {...FROM_INSIDE, [HEADER_OF_TOMCAT]: ADDRESS_OUTSIDE}, auth: rootAuth()});
     });
 
     it('leaves the other users alone, wherever they come from', () => {

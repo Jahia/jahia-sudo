@@ -44,7 +44,7 @@ export interface GraphqlBody {
         admin?: { jahia?: { configuration?: { value?: string | null } | null } | null } | null
         __type?: { fields?: Array<{ name: string }> } | null
     } | null
-    errors?: Array<{ message: string }>
+    errors?: Array<{ message: string; errorType?: string }>
 }
 
 /** The password that the specs give to the users that they create. */
@@ -127,12 +127,22 @@ export const expectIdentity = (expected: string, sender: Sender = {}): void => {
 /**
  * Tries to add a node, which needs the right to write under the parent.
  *
- * @returns true if Jahia added the node
+ * Only a refusal of Jahia counts as "not added". A request that fails for another reason fails
+ * the spec: it is never read as a refusal.
+ *
+ * @returns true if Jahia added the node, false if Jahia refused
  */
 export const addNode = (parentPath: string, name: string): Cypress.Chainable<boolean> =>
-    graphql(MUTATION_ADD_NODE, {parent: parentPath, name}).then(response =>
-        Boolean(response.body?.data?.jcr?.mutateNode?.addChild?.uuid)
-    );
+    graphql(MUTATION_ADD_NODE, {parent: parentPath, name}).then(response => {
+        expect(response.status, 'HTTP status of the mutation').to.eq(200);
+        if (response.body.data?.jcr?.mutateNode?.addChild?.uuid) {
+            return true;
+        }
+
+        const reasons = (response.body.errors ?? []).map(error => `${error.errorType ?? ''} ${error.message}`);
+        expect(reasons.join(' | '), 'reason why Jahia did not add the node').to.match(/denied/i);
+        return false;
+    });
 
 export const sudoStatus = (sender: Sender = {}): Cypress.Chainable<SudoStatus> =>
     graphql(QUERY_STATUS, {}, sender).then(response => {
@@ -255,5 +265,9 @@ export const resetSudo = (): Cypress.Chainable<string> => configureSudo({enabled
 /** @returns the state of the bundle and of its service, one KEY=value by line */
 export const sudoState = (): Cypress.Chainable<string> => runGroovy('groovy/sudoState.groovy', {});
 
+/** Removes a node if it is there. A script that did not run fails the spec. */
 export const deleteNode = (path: string): Cypress.Chainable<string> =>
-    runGroovy('groovy/deleteNode.groovy', {NODE_PATH: path});
+    runGroovy('groovy/deleteNode.groovy', {NODE_PATH: path}).then(output => {
+        expect(output, 'result of the removal').to.match(/REMOVED=(true|false)/);
+        return output;
+    });

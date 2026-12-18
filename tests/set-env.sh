@@ -14,11 +14,13 @@ export TESTS_IMAGE="${TESTS_IMAGE:-jahia/jahia-sudo:latest}"
 export JAHIA_IMAGE="${JAHIA_IMAGE:-jahia/jahia-ee:8.2.3.0}"
 export JAHIA_CLUSTER_ENABLED="${JAHIA_CLUSTER_ENABLED:-false}"
 export MODULE_ID="${MODULE_ID:-jahia-sudo}"
-# Where the tests reach Jahia when Cypress runs on this machine. In Docker, the Compose file
-# gives the Cypress container the address of the Jahia container.
-export JAHIA_URL="${JAHIA_URL:-http://localhost:8080}"
+# The port of this machine on which Jahia answers. Change it when another program holds 8080.
 export JAHIA_HOST="${JAHIA_HOST:-localhost}"
 export JAHIA_PORT="${JAHIA_PORT:-8080}"
+# Where the tests reach Jahia when Cypress runs on this machine: the port above, so a script
+# never talks to another Jahia that holds 8080. In Docker, the Compose file gives the Cypress
+# container the address of the Jahia container.
+export JAHIA_URL="${JAHIA_URL:-http://${JAHIA_HOST}:${JAHIA_PORT}}"
 export JAHIA_USERNAME="${JAHIA_USERNAME:-root}"
 export JAHIA_PASSWORD="${JAHIA_PASSWORD:-root1234}"
 export SUPER_USER_PASSWORD="${SUPER_USER_PASSWORD:-root1234}"
