@@ -10,17 +10,18 @@ The Java sources are in `src/main/java/org/jahia/community/sudo/`.
 
 | Package | Role |
 | -- | -- |
-| `admin` | The settings API: `SettingsAdminService` reads and saves the settings. `SettingsValidator` checks a form, and `JcrAccessCheck` checks the permission `adminSudo`. `ConfigChangeTracker`, `ChangeNotifier`, `ChangeMail` and `SettingsSnapshot` follow each change and send its mail. |
+| `admin` | The settings API: `SettingsAdminService` reads and saves the settings. `SettingsValidator` checks a form, and `JcrAccessCheck` checks the permission `adminSudo`. `ConfigChangeTracker`, `ChangeNotifier`, `ChangeMail` and `SettingsSnapshot` follow each change and send its mail. `ClusterChanges` and `UnannouncedChanges` name the author of a change that another node saved. `ConfigChange` holds one change and its origin. |
 | `audit` | `SudoAudit` writes each audit event with cleaned values. `SafeText` names the characters that the audit and the mail replace. |
+| `cluster` | The messages between the nodes of a cluster. `SudoCluster` sends and receives them on the cluster topic of Jahia. `ClusterMessage`, `MessageKind`, `EpochReason` and `MessageFields` define and validate them. `IgnoredMessages` limits the audit of the messages that the module ignores. `ClusterRole` tells the node and the processing node. |
 | `command` | The Karaf commands `sudo:status` and `sudo:revoke-all`. |
-| `config` | `SudoSettings` reads the configuration and gathers the warnings, which `IssueCode` names. `FilePlaceholders` finds the placeholders that the file writes, and audits a file that it cannot read. |
-| `elevation` | `ElevationService` grants, resolves and ends an elevation. |
+| `config` | `SudoSettings` reads the configuration and gathers the warnings, which `IssueCode` names. `FilePlaceholders` finds the placeholders that the file writes, and audits a file that it cannot read. `KarafDataFile` keeps a small file in the data directory of Karaf. |
+| `elevation` | `ElevationService` grants, resolves and ends an elevation. `Elevation` is the text in the HTTP session, with its revision and epoch. `Revocation` holds the epoch of the node, and `RevocationStore` keeps it in a file. `ClusterElevations` applies the messages of the other nodes. |
 | `filter` | `SudoFilter` switches the identity. `ShiroSessionFilter` clears the Shiro login. |
 | `graphql` | The field `sudo` of the query type and of the mutation type: the elevation, `targets`, `settings` and `saveSettings`. The `Gql*` classes are the types of the settings API. |
 | `policy` | The rules that name who may act as which target account. |
 | `proof` | The verifiers of the `password` proof and of the `totp` proof. |
 | `rootlogin` | The rules of the direct login of root, and the address of a client. |
-| `throttle` | The count of the proof attempts. |
+| `throttle` | `AttemptLimiter` counts the proof attempts, with the failures that other nodes tell. |
 | `valve` | `SudoAuthValve`, the first valve of the authentication pipeline. |
 
 The front end is in `src/javascript/`:
@@ -44,7 +45,8 @@ Other files:
 - `src/main/import/permissions.xml` declares the permission `adminSudo`. Jahia imports it once for
   each version of the module: change the version when this file changes.
 - `src/test/java/` holds the unit tests.
-- `tests/` holds the end-to-end tests: Cypress, in a Docker stack.
+- `tests/` holds the end-to-end tests: Cypress, in a Docker stack. `tests/docker-compose.cluster.yml`
+  starts a cluster of two nodes, and the specs of the cluster are in `tests/cypress/cluster/`.
 
 ## Build and test
 
@@ -77,11 +79,26 @@ bash ci.postrun.sh
 source ./set-env.sh && docker compose down --volumes
 ```
 
+The cluster suite uses the same image and the same licence. It starts two Jahia nodes, so run it
+alone:
+
+```bash
+cd tests
+bash ci.build.sh
+bash ci.startup.cluster.sh
+source ./set-env.cluster.sh && docker compose down --volumes
+```
+
+`ci.startup.cluster.sh` runs the specs in phases, and it restarts or stops a node between two
+phases. It writes the reports to `tests/results/cluster/<date and time>/<phase>`.
+
 ## Invariants
 
 A change must keep each of these rules.
 
-- The elevation state lives in the HTTP session only. The module writes nothing in the JCR.
+- The elevation state lives in the HTTP session only. The module writes no state in the JCR. It keeps
+  two small files in the data directory of Karaf: `revocation.properties` and
+  `last-settings.properties`.
 - The HTTP session always holds the real user, never the target account.
 - Every request checks the elevation again, and also the rule.
 - Nothing keeps the target identity beyond one request.
@@ -110,6 +127,18 @@ A change must keep each of these rules.
   blocks a save, and it leaves an audit line.
 - The audit log names the changed keys, never their values.
 - A default `.cfg` file starts with the line `# default configuration - won't be overridden`.
+- An elevation carries the revision of the settings and the revocation epoch. A node honours it only
+  when the revision equals its own and the epoch is not older than its own.
+- State that the module cannot read ends every elevation. This covers a missing file, a file that is
+  not valid, and a Karaf with no data directory.
+- A cluster message never grants, extends or unlocks anything. It ends elevations, counts a failed
+  proof or names the author of a change.
+- A cluster message is input: validate it, bound it and clean it before any component reads it. A
+  message that is not valid is ignored, with an audit line at most once a minute.
+- On a single server, the module sends no message and writes no line about the cluster.
+- A valid proof is never sent to the other nodes. A failed proof counts on every node, and it never
+  blocks root.
+- Only the processing node sends the mail about a change. A single server is its own processing node.
 
 ## Conventions for tests
 
@@ -118,6 +147,8 @@ A change must keep each of these rules.
 - The front-end tests use Vitest, and they sit next to the code, in `*.test.js` and `*.test.jsx`.
 - A behaviour that a user sees gets a Cypress spec in `tests/cypress/e2e/`.
 - Each spec uses at least one account that is not root and not a privileged user.
+- A behaviour that needs two nodes gets a spec in `tests/cypress/cluster/`. The cluster suite does not
+  cover a restart of a node with an elevation, so cover that in a unit test.
 - Run `ci.build.sh` again after each change of the module or of a file in `tests/`.
 
 ## Never commit

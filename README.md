@@ -25,20 +25,20 @@ The build also builds the front end. See [Build](#build).
 
 ## Status
 
-The version is `1.0.0-SNAPSHOT`. The module has unit tests, front-end tests, and end-to-end tests
-that run on one Jahia server in Docker.
+The version is `1.0.0-SNAPSHOT`. The module has unit tests and front-end tests. It also has
+end-to-end tests in Docker, for one Jahia server and for a cluster of two nodes.
 
 The module has an entry in the navigation bar, a settings page in the server administration, and a
 mail about each change of the configuration. It protects the GraphQL API, the system tools and the
-WebSockets of Jahia. The end-to-end tests passed on Jahia 8.2.3.0 and on Jahia 8.2.4.0-SNAPSHOT.
-See [Tests](#tests).
+WebSockets of Jahia. It works in a Jahia cluster: see [Cluster](#cluster). The end-to-end tests of
+one server passed on Jahia 8.2.3.0 and on Jahia 8.2.4.0-SNAPSHOT. See [Tests](#tests).
 
 The SonarQube analysis of the module passes the Quality Gate, with no open issue. It reports one
 security hotspot, on the constant that holds the name of the proof type `password`. The hotspot was
 reviewed: the value is the name of a type of proof, not a secret. Do not install the module on a
 production server before these steps are done:
 
-- a test in a cluster,
+- a test of a cluster with more than two nodes and a real load balancer,
 - a test behind a reverse proxy,
 - a test on Jahia 8.2.3.1 to 8.2.3.7,
 - for the `totp` proof, a release of the MFA modules that provides the service `MfaStepUpVerifier`,
@@ -56,6 +56,8 @@ The module is a community module, so it has no Jahia module signature.
 - For the `totp` proof only: the MFA modules `mfa-factors-extensions` and `mfa-factors-totp`, in a
   version that provides the service `MfaStepUpVerifier`.
 - For the mail about a change: the mail settings of Jahia, with the mail service switched on.
+- In a cluster: the replication of the configuration by Jahia, and clocks that are synchronized. See
+  [Cluster](#cluster).
 - To build the module: a JDK 17 or later, and network access. See [Build](#build).
 
 ## Terms
@@ -65,8 +67,13 @@ The module is a community module, so it has no Jahia module signature.
 - **Target account**: the account that the real user acts as during an elevation.
 - **Proof**: what the real user gives to prove their identity again.
 - **Rule**: one entry of the configuration that names who may act as which target account.
-- **Revision**: a hash of the values that the module reads. The settings page sends it back with a
-  save, so that a save never overwrites a change that the page did not show.
+- **Revision**: a hash of the values that the module reads. Every node computes the same revision
+  from the same settings. The settings page sends it back with a save, so that a save never
+  overwrites a change that the page did not show.
+- **Revocation epoch**: a number that each node keeps. A revocation or a change of the settings moves
+  it forward, and an elevation that carries an older epoch ends.
+- **Processing node**: the node of a cluster that Jahia names for the background work. It is the
+  only node that sends the mail about a change. A single server is its own processing node.
 
 ## How an elevation works
 
@@ -87,12 +94,15 @@ An elevation also ends in each of these cases:
 - The user signs out, or the HTTP session ends.
 - An operator changes the configuration of the module, from the file or from the settings page.
 - An operator runs the Karaf command `sudo:revoke-all`.
-- The module restarts.
+- The module starts, and the settings changed while it was stopped.
+- The module starts, and it cannot read its saved state. See
+  [Restart of the module](#restart-of-the-module).
 - The real user does not match the rule any more, for example after a removal from a group.
 - The account of the real user or the target account is locked or deleted.
 
 The module writes nothing in the JCR for an elevation. The elevation is one attribute of the HTTP
-session, and the HTTP session always holds the real user. A servlet filter, `SudoFilter`, changes
+session, and the HTTP session always holds the real user. The attribute is a plain text, so it stays
+readable on every node of a cluster. A servlet filter, `SudoFilter`, changes
 the identity of each request after the session filter of the Jahia core. The same servlet filter
 restores the real user at the end of the request.
 
@@ -121,6 +131,24 @@ with or without an elevation. The server closes the socket with the code 1008.
 Jahia chooses the API access of a request before this servlet filter, for the real user. The
 servlet filter makes Jahia choose it again for the target account. A user who is not a privileged
 user therefore gets the GraphQL API of the target account during an elevation.
+
+### Restart of the module
+
+A restart of the module or of the node keeps each elevation that is still valid. The module keeps its
+revocation state in the file `karaf/data/jahia-sudo/revocation.properties`. The state holds the
+revocation epoch and the revision of the settings that the module read last. The file is outside the
+JCR, outside `karaf/etc` and outside the data of the bundle, so an upgrade of the module keeps it.
+
+A restart ends every elevation in these cases:
+
+- The settings changed while the module was stopped. The revision differs from the saved one.
+- The module cannot read its state. A doubt ends an elevation. This happens at the first start, on a
+  new node, and after someone emptied the Karaf data directory. It also happens when the file is not
+  valid, and when Karaf names no data directory. The module writes a warning in the log.
+
+An upgrade from the earlier format of an elevation ends the elevations once, because the module does
+not read the earlier format. If the module cannot write the file, it writes the audit line
+`REVOCATION_STATE_FAILED`. See [Audit log](#audit-log).
 
 ## Configuration
 
@@ -187,7 +215,8 @@ settings page keeps such a key as it is, and the page cannot change it. Change i
 
 The module counts each proof that it checks. After `elevation.maxAttempts` attempts, the module
 refuses each elevation of this user until the window ends. A valid proof clears the count. The
-module never locks an account.
+module never locks an account. In a cluster, a wrong proof on one node counts on every node. See
+[Failed proofs](#failed-proofs).
 
 ### Rules
 
@@ -342,6 +371,10 @@ a warning in this case.
 
 The page asks for a confirmation before the user leaves it with unsaved changes.
 
+In a cluster, the revision is the same on every node. A save on one node is visible on the other
+nodes, because Jahia replicates the configuration. The replication rewrites the file of each node.
+A save ends every elevation on every node. See [Cluster](#cluster).
+
 ## Permission adminSudo
 
 The permission `adminSudo` opens the settings page and the GraphQL fields `sudo.settings` and
@@ -383,11 +416,12 @@ The module sends a mail in each of these cases:
 
 - A user saves a change on the settings page.
 - Someone changes the file. The module cannot know who, so the mail says that the author is unknown.
+  In a cluster, the mail says that the change comes from the file of this node or of another node.
 - The module starts, and the configuration differs from the last settings that the module saw. The
   change happened while the module was not running.
 
 The module keeps the last settings that it saw in `karaf/data/jahia-sudo/last-settings.properties`.
-The first start after the installation sends no mail.
+Each node keeps its own file. The first start after the installation sends no mail.
 
 A change that does not alter a key that the module reads sends no mail.
 
@@ -417,8 +451,140 @@ mail. The next change tries again.
 The mail is a notification, not a control. It does not stop a change. A person with access to the
 server can also switch off the mail service of Jahia, so a missing mail proves nothing.
 
-In a cluster, each node may send its own mail, and may record the change as coming from the file.
-This behaviour is not verified on a cluster.
+In a cluster, only the processing node sends the mail. See
+[Mail about a change in a cluster](#mail-about-a-change-in-a-cluster).
+
+## Cluster
+
+The module works in a Jahia cluster. It reads from the settings of Jahia whether a cluster is on. On
+a single server, the module sends no message to other nodes and writes no line about it.
+
+### Requirements of a cluster
+
+- Jahia replicates the configuration between the nodes. The module relies on it: each node reads its
+  own copy of the settings.
+- Sticky sessions are the recommended practice. They send the requests of a session to the same node.
+- The module `distributed-sessions` replicates the HTTP session. Jahia advises it for production.
+  A request of the same session can then reach another node, at a failover at least.
+- The clocks of the nodes must be synchronized. An elevation ends at a time that each node compares
+  with its own clock.
+
+### An elevation follows its session
+
+An elevation carries two stamps: the revision of the settings that granted it, and the revocation
+epoch that the granting node knew. A node honours the elevation when both conditions are true:
+
+- The revision of the elevation equals the revision of the settings of the node.
+- The epoch of the elevation is not older than the epoch of the node.
+
+The nodes keep the highest epoch that they hear of, so a node never compares an elevation with the
+clock of another node. The expiry time is the only value that depends on the clocks.
+
+### End of every elevation in a cluster
+
+The command `sudo:revoke-all` ends every elevation of the node, and it tells the other nodes. Each
+change of the settings reaches every node too: Jahia replicates the configuration, and the node that
+read the change also sends its epoch. A node that is stopped learns the revocation when it starts. It
+asks the other nodes for their epoch, and each node answers a given node once in 10 seconds at most.
+
+The command prints one of these texts:
+
+- On a single server: `Every elevation is ended.`
+- In a cluster, when the message left: `Every elevation is ended.` and a note. The note says that the
+  other nodes end theirs when they get the message, and that a stopped node learns it at its start.
+- In a cluster, when the other nodes could not be told, the command says that it ended the elevations
+  of this node only. It asks you to run the command on each node.
+
+A node ends its elevations when it gets the epoch of another node, and it writes one of these audit
+lines:
+
+- `REVOKED_ALL via=cluster node=<node>` when an operator ran the command on that node.
+- `ELEVATIONS_ENDED via=cluster node=<node> reason=<reason>` for a change of the settings
+  (`settings`) or for a node that starts (`sync`).
+
+The first start of a new node ends every elevation of the cluster. The new node has no saved state,
+so its epoch is the time of its start. It tells this epoch to the others, which end every elevation
+granted before. Add a node when the loss of the elevations does no harm. A node that starts with an
+emptied data directory does the same.
+
+### Failed proofs
+
+A wrong proof on one node counts on every node. The node tells the others the JCR path of the user,
+and each node adds one failure to the count of this user. The audit line is
+`PROOF_FAILURE_COUNTED via=cluster node=<node> path=<path>`.
+
+- The count of a node stops at `elevation.maxAttempts`, and it uses the window of that node.
+- A node where the module is switched off counts nothing.
+- A valid proof is never told to the other nodes. It clears the count on the node that checked it.
+- The count only refuses elevations. It never locks an account, and it never blocks root, because
+  root cannot elevate.
+- A node tracks at most 10000 users. Past this number, a failure of another node adds no new user.
+
+### Mail about a change in a cluster
+
+Only the processing node sends the mail about a change. A browsing node never sends it. Each node
+writes its own audit line for the change.
+
+- A save from the page is announced to the other nodes with its author. The node of the save audits
+  `SETTINGS_CHANGED via=page`. The other nodes audit `via=cluster` with the author and the node. The
+  mail names the author as that node announced.
+- A change with no announcement waits 2 seconds for one. The announcement and the replicated change
+  can arrive in either order. After the wait, the module treats the change as a change of the file, with an
+  unknown author. The file is the one of this node or of another node. At most 16 changes wait.
+- When the processing node is down at the time of a change, it reports the change at its next start,
+  with the origin `offline`.
+
+### Messages between the nodes
+
+The nodes talk on the cluster topic of Jahia, named `org.jahia.community.sudo`. The topic exists only
+when the clustering of Jahia is installed and on. A message is one line of text that starts with
+`sudo1`, so a node of another version of the module can read it. A node ignores the messages that it
+sent itself. There are four kinds:
+
+| Kind | Fields | What the other nodes may do with it |
+| -- | -- | -- |
+| `epoch` | `epoch`, `reason` (`revoke`, `settings` or `sync`) | The node ends every elevation granted before this epoch. |
+| `sync` | none | The node answers with its own epoch. A node that starts sends it. |
+| `failure` | `user`: the JCR path of the real user | The node counts one failed proof for this user. |
+| `saved` | `user`: the name of the user, and `revision` | The node names this user as the author of the change that has this revision. |
+
+No message can grant, extend or unlock anything. A message can end elevations, count a failed proof
+or name the author of a change, and nothing else. A message never changes the settings.
+
+A message is input, so the module validates it before any component reads it:
+
+- A message is text of 2048 characters at most, with the kind and the node, and with exactly the
+  fields of its kind. A field cannot repeat.
+- A node identifier holds 100 characters at most, from letters, digits and `. _ : @ -`.
+- An epoch is a positive whole number. A node refuses an epoch that is more than 24 hours ahead of
+  its own clock.
+- A revision is 64 hexadecimal characters.
+- A path holds 512 characters at most and starts with `/`. A name holds 255 characters at most and is
+  not blank. Neither holds a control character, a format character or a Unicode separator of lines
+  or paragraphs.
+- The module keeps its tables bounded: 64 nodes that ask for an epoch, and 16 changes that wait for an
+  announcement.
+
+The module ignores a message that is not valid. It writes the audit line
+`CLUSTER_MESSAGE_IGNORED reason=<code> count=<number>` once a minute at most, and the number counts the
+messages that it ignored meanwhile. The codes are `NOT_TEXT`, `TOO_LONG`, `NOT_A_SUDO_MESSAGE`,
+`UNKNOWN_KIND`, `BAD_FIELD`, `BAD_ENCODING`, `DUPLICATE_FIELD` and `EPOCH_IN_THE_FUTURE`.
+
+Three other audit lines come from the cluster:
+
+- `CLUSTER_SEND_FAILED kind=<kind> reason=<class>`: a message could not leave. The other nodes do not
+  learn the fact.
+- `CLUSTER_UNAVAILABLE reason=<reason>`: the node cannot listen to the others. The reason is
+  `INVALID_NODE_ID` when `cluster.node.serverId` cannot name the node, or the class of the error.
+  The node then tells the other nodes nothing.
+- `REVOCATION_STATE_FAILED operation=<read|write> reason=<class>`: the module could not read or write
+  its file of revocation state. See [Restart of the module](#restart-of-the-module).
+
+A hostile member of the cluster can send false messages. A false message can end every elevation. It
+can make the module refuse the elevations of a user for one window. It can put a false author on a
+change in the audit log and in the mail. No message can grant an elevation. A hostile member gains no
+power from this: it can already change the replicated configuration, which also ends every elevation
+and can add a rule.
 
 ## GraphQL API
 
@@ -618,9 +784,13 @@ server never sends.
 | Command | Effect |
 | -- | -- |
 | `sudo:status` | The command shows the settings, the rules, the state of the mail and the configuration warnings of the node. |
-| `sudo:revoke-all` | The command ends every elevation that the node granted. |
+| `sudo:revoke-all` | The command ends every elevation, on every node of a cluster. |
 
 Both commands need the role `admin` of the Karaf console.
+
+In a cluster, the command `sudo:revoke-all` tells the other nodes. It prints what it could do: see
+[End of every elevation in a cluster](#end-of-every-elevation-in-a-cluster). If it prints that the
+other nodes could not be told, run the command on each node.
 
 The command `sudo:status` shows the state of the mail about a change on the line
 `Mail about a change of the configuration`. The line says `on` or `off`. It adds a warning in two cases. The mail service of Jahia is not set up, or the last
@@ -639,7 +809,9 @@ logger to a file of its own in `log4j2.xml` to keep the events apart from the se
 | `ACCESS_CHECK` | INFO | The access check of the system tools runs as the target account. |
 | `ENDED` | INFO | An elevation ends before the user asks for it. The event gives the reason. |
 | `DROPPED` | INFO | The user ends the elevation. |
-| `REVOKED_ALL` | WARN | An operator runs `sudo:revoke-all`. |
+| `REVOKED_ALL` | WARN | An operator runs `sudo:revoke-all`. In a cluster, the event has `via=command` and `node` on the node of the command, and `via=cluster` and `node` on the other nodes. |
+| `ELEVATIONS_ENDED` | INFO | A node ends its elevations because another node sent a newer epoch, for a change of the settings or for a node that starts. The event gives `via=cluster`, `node` and `reason`. |
+| `PROOF_FAILURE_COUNTED` | INFO | A node counts a failed proof that another node told. The event gives `via=cluster`, `node` and the `path` of the user. |
 | `ROOT_LOGIN_REFUSED` | WARN | The module refuses root, because the direct login of root is denied. The event shows the address that the module compared, and the address that Tomcat gives. |
 | `WEBSOCKET_NOT_ELEVATED` | INFO | An elevated session opens a WebSocket. The event names the real user, the target account, the method, the URI and the address. |
 | `SESSION_INVALIDATED` | ERROR | The module ends an HTTP session that holds the target account of its own elevation. |
@@ -650,6 +822,10 @@ logger to a file of its own in `log4j2.xml` to keep the events apart from the se
 | `NOTIFICATION_NOT_SENT` | WARN | The module did not send the mail about a change. The event gives the `reason` and the keys. |
 | `SETTINGS_SNAPSHOT_FAILED` | WARN | The module could not read or write the file of the last settings. The event gives the `operation` and the class of the error. |
 | `CONFIG_FILE_UNREADABLE` | WARN | The module could not read the configuration file again to find its placeholders. The event gives the `file` and the `reason`. The module still refuses each empty value. |
+| `REVOCATION_STATE_FAILED` | WARN | The module could not read or write the file of its revocation state. The event gives the `operation` and the class of the error. |
+| `CLUSTER_MESSAGE_IGNORED` | WARN | The module ignored a message of another node. The event gives the `reason` and the `count`, once a minute at most. |
+| `CLUSTER_SEND_FAILED` | WARN | A message could not leave for the other nodes. The event gives the `kind` and the `reason`. |
+| `CLUSTER_UNAVAILABLE` | WARN | The node cannot listen to the other nodes. The event gives the `reason`. |
 
 The event `ROOT_LOGIN_REFUSED` has a field `via`. It shows which check refused root:
 
@@ -667,8 +843,9 @@ The event `SETTINGS_CHANGED` has a field `via`:
 | Value | Meaning |
 | -- | -- |
 | `page` | A user saved the change on the settings page. The event names this user. |
-| `file` | The change did not come from the settings page. It is most often an edit of the file, and its author is unknown. |
-| `offline` | The module found the change when it started. The change happened while the module was not running. |
+| `cluster` | A user saved the change on the settings page of another node. The event names this user and the `node`. |
+| `file` | The change did not come from the settings page. It is most often an edit of the file, and its author is unknown. In a cluster, the event adds `file="this node or another node of the cluster"`. |
+| `offline` | The module found the change when it started. The change happened while the module was not running. In a cluster, the event adds the same `file` text as `file`. |
 
 The event `SETTINGS_SAVE_REFUSED` has one of these values in `reason`:
 
@@ -857,7 +1034,8 @@ and `jahia-sudo-settings-save`.
 
 ## Tests
 
-The module has three sets of tests.
+The module has three sets of tests, and the end-to-end tests have a stack for one server and a stack for
+a cluster.
 
 The unit tests of Java and the unit tests of the front end run with the build of the module:
 `mvn clean install`. After a first build, the command `yarn test` runs the tests of the front end
@@ -952,20 +1130,109 @@ If every spec fails with the error `Field 'sudo' in type 'Query' is undefined`, 
 broke during the provisioning, before the module was installed. Jahia 8.2.3.0 has a known startup
 race that causes this. Run the stack again on a fresh stack: the suite then passes.
 
-The end-to-end tests do not cover these cases:
+The end-to-end tests of one server do not cover these cases. The section
+[Tests in a cluster](#tests-in-a-cluster) tells what the cluster stack covers:
 
 - the `totp` proof,
-- a cluster, also for the mail about a change,
 - a reverse proxy in front of Jahia. The specs write the header of the proxy themselves,
 - Jahia 8.2.3.1 to 8.2.3.7,
 - a screen reader.
 
+### Tests in a cluster
+
+A second stack starts a Jahia cluster of two nodes in Docker. It runs beside the single-node stack, but
+run one stack at a time: two Jahia nodes are heavy. The stack holds these parts:
+
+- a MariaDB database, which the nodes share, with the binary store in it,
+- a processing node (`jahia`) and a browsing node (`jahia-browsing`), each with its own `/var/jahia`,
+- Mailpit, which receives the mail of both nodes,
+- the Cypress container,
+- the module `distributed-sessions`, version 5.0.1, which the provisioning manifest installs. It
+  replicates the HTTP sessions, so one session cookie works on both nodes.
+
+The specs send each request to the node that they choose, with the same session cookie. No load
+balancer sits in front of the nodes. The files are `docker-compose.cluster.yml`, `set-env.cluster.sh`,
+`ci.startup.cluster.sh`, `env.run.cluster.sh` and `provisioning-manifest-cluster.yml` in `tests/`, and
+the specs are in `tests/cypress/cluster/`.
+
+Run the suite like this. The licence and the image come from the same variables as for one node:
+
+```bash
+mvn clean install
+cd tests
+bash ci.build.sh
+bash ci.startup.cluster.sh
+source ./set-env.cluster.sh && docker compose down --volumes
+```
+
+The command `bash ci.startup.cluster.sh notests` starts the cluster and installs the module only.
+Each run starts from a new cluster. The exit status is 0 only if every phase passed. The script runs
+these phases, each one in a new Cypress container:
+
+| Phase | What the script does |
+| -- | -- |
+| `setup` | The container waits for both nodes and runs the manifest on each one. It installs the module on the processing node, then waits until the nodes share the sessions. |
+| `live` | The specs `live-*` run with both nodes up. |
+| `restart-before` | The spec `restart-before` saves values from the page. |
+| `restart-browsing` | The script restarts the browsing node, and the spec `restart-check` runs. |
+| `restart-processing` | The script restarts the processing node, and the spec `restart-check` runs again. |
+| `down-before` | The script stops the processing node, and the spec `down-before` runs against the browsing node. |
+| `down-after` | The script starts the processing node again, and the spec `down-after` runs. |
+
+The reports of each phase go to `tests/results/cluster/<date and time>/<phase>`. These variables of
+`tests/set-env.cluster.sh` have a default, and a variable that the shell already holds keeps its value:
+
+| Variable | Default | Meaning |
+| -- | -- | -- |
+| `CLUSTER_PROJECT_NAME` | `jahia-sudo-cluster` | The Compose project of the cluster. |
+| `CLUSTER_MANIFEST` | `provisioning-manifest-cluster.yml` | The provisioning manifest of the cluster. |
+| `MARIADB_IMAGE` | `mariadb:10-focal` | The Docker image of the database. |
+| `CLUSTER_DB_PASSWORD` | `jahia` | The password of the database user. |
+| `CLUSTER_DB_ROOT_PASSWORD` | `root1234` | The root password of the database. |
+| `CLUSTER_PROCESSING_ID` | `sudo-processing` | The `cluster.node.serverId` of the processing node. |
+| `CLUSTER_BROWSING_ID` | `sudo-browsing` | The `cluster.node.serverId` of the browsing node. |
+| `CLUSTER_NODE_HEAP` | `3g` | The maximum heap of each node. |
+| `CLUSTER_PROCESSING_PORT` | `8092` | The port of this machine for the processing node. |
+| `CLUSTER_BROWSING_PORT` | `8093` | The port of this machine for the browsing node. |
+| `CLUSTER_MAILPIT_UI_PORT` | `18027` | The port of this machine for the web interface of Mailpit. |
+| `CLUSTER_MAILPIT_SMTP_PORT` | `11027` | The port of this machine for the SMTP port of Mailpit. |
+| `CLUSTER_PATIENCE_SECONDS` | `600` | How long a script waits for a node to answer after a start or a restart. |
+
+The values for the database are fixtures of a throwaway stack. Never use them elsewhere.
+
+| Spec | What the spec checks |
+|---|---|
+| `live-01-elevation.cy.ts` | An elevation that one node granted works on the other node, and a drop on the other node ends it. The elevation ends on both nodes at its expiry. The command `sudo:revoke-all` on one node ends the elevation on the other node. Wrong proofs on both nodes count together toward the limit. |
+| `live-02-settings.cy.ts` | A save on the browsing node reaches both nodes and their files, and sends one mail with its author. An edit of the file on the processing node reaches the other node, and sends one mail with no author. |
+| `restart-before.cy.ts` | A save from the page of the browsing node reaches the settings and the file of both nodes. |
+| `restart-check.cy.ts` | After the restart of a node, the settings and the file keep the saved values, and both nodes give the same revision. |
+| `down-before.cy.ts` | With the processing node stopped, a save on the browsing node is audited, and no mail leaves. |
+| `down-after.cy.ts` | The processing node reads the change at its start, and sends one mail. |
+
+The cluster suite does not cover these cases:
+
+- a cluster of more than two nodes,
+- a real load balancer and sticky sessions: the specs choose the node of each request,
+- a network partition, and a node that is cut off and joins again,
+- clocks that are not synchronized,
+- the survival of an elevation across a restart of a node. Only the unit tests cover it,
+- the first start of a new node, and a node with an emptied data directory,
+- the `totp` proof.
+
 ## Limits
 
-- An elevation is valid on the cluster node that granted it. Another node does not accept it.
-- The count of attempts is in the memory of each node. A restart of the node clears it.
-- `sudo:revoke-all` acts on one node. A change of the configuration file ends the elevations of a
-  node as soon as the node gets the change.
+- In a cluster, another node honours an elevation only if it holds the same revision of the settings.
+  Its epoch must not be newer. Jahia must replicate the configuration, and the clocks must be
+  synchronized for the expiry. Use sticky sessions and the module `distributed-sessions`.
+- The count of attempts is in the memory of each node. A restart of the node clears it. In a cluster,
+  a wrong proof on one node counts on every node, but a valid proof clears the count on one node only.
+- If `sudo:revoke-all` prints that the other nodes could not be told, it ended the elevations of one
+  node only. Run it on each node.
+- The first start of a new node, or of a node whose Karaf data directory is empty, ends every
+  elevation of the cluster. A node that cannot read its state file does the same at its start.
+- If the module cannot write its file of revocation state, a restart can honour an elevation that a
+  revocation ended. Another node can tell the revocation again. The audit line
+  `REVOCATION_STATE_FAILED` warns about it.
 - The provisioning API and the JCR commands API refuse a request that signed in through an HTTP
   session. An elevation does not apply to these two APIs.
 - The entry of the navigation bar reloads the page at the start, at the end and at the expiry of an
@@ -988,8 +1255,15 @@ The end-to-end tests do not cover these cases:
 - The module notices a change that it did not see, such as an edit made while the module was off, at
   its next start only. It needs its file of the last settings in `karaf/data/jahia-sudo` for this.
   If Karaf names no data folder, the module cannot tell about such a change.
-- In a cluster, each node can send its own mail and record the same change as a change of the file.
-  This is not verified on a cluster.
+- In a cluster, only the processing node sends the mail. A change with no announcement counts as a
+  change of the file of this node or of another node, with an unknown author. If the processing node
+  is down, it reports the change at its next start.
+- A member of the cluster that sends false messages can end every elevation. It can make the module
+  refuse the elevations of a user for one window, and name a false author for a change. It cannot
+  grant an elevation. Such a member can already change the replicated configuration.
+- The cluster suite runs two nodes, with no load balancer. It does not cover a partition, unsynchronized
+  clocks, or the survival of an elevation across a restart of a node. See
+  [Tests in a cluster](#tests-in-a-cluster).
 - The permission `adminSudo` is as strong as root. Anyone who can edit the roles or the group
   `administrators` can get it.
 - The accessibility of the interface was checked with automated tests and with measurements. It was
@@ -1040,8 +1314,16 @@ The end-to-end tests do not cover these cases:
 - The module never stores the target account in the HTTP session. If other code stores it there, the
   module ends the HTTP session.
 - The module changes the identifier of the HTTP session when an elevation starts.
-- An elevation carries a random value of the node that granted it. A new configuration, the command
-  `sudo:revoke-all` and a restart change this value, and every earlier elevation ends.
+- An elevation carries the revision of the settings that granted it, and the revocation epoch that
+  the granting node knew. A node honours it only when the revision equals its own and the epoch is
+  not older than its own. A new configuration and the command `sudo:revoke-all` move the epoch of
+  every node forward, so every earlier elevation ends.
+- State that the module cannot read ends every elevation. A restart keeps the elevations that are
+  still valid, unless the settings changed.
+- A message of another node never grants, extends or unlocks anything. It is input: the module
+  validates it, bounds it and writes a line in the audit log when it ignores it.
+- Only the processing node sends the mail about a change. A single server is its own processing node.
+- The module writes no state in the JCR. It keeps two small files in `karaf/data/jahia-sudo`.
 - The module checks the rule again at each request of an elevation.
 - A request that brings its own credentials, such as a token or a Basic header, is never elevated.
 - A request that asks to upgrade to a WebSocket is never elevated, so a socket never holds the
