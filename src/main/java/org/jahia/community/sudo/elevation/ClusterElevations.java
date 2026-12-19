@@ -1,5 +1,6 @@
 package org.jahia.community.sudo.elevation;
 
+import org.jahia.community.sudo.audit.Silenced;
 import org.jahia.community.sudo.audit.SudoAudit;
 import org.jahia.community.sudo.cluster.ClusterListener;
 import org.jahia.community.sudo.cluster.ClusterMessage;
@@ -45,7 +46,6 @@ final class ClusterElevations implements ClusterListener {
      * a proof, so the nodes of a cluster never make that many. Each one costs a constant work.
      */
     static final int GRANTS_PER_SECOND = 10 * Revocation.MAX_GRANTS;
-    private static final String SILENCED = " silenced=";
     /** The timer tells the elevations ended one by one in this many messages at most. */
     static final int ENDED_MESSAGES_PER_HEARTBEAT = 8;
     private static final long MINUTE_MILLIS = 60_000L;
@@ -318,13 +318,12 @@ final class ClusterElevations implements ClusterListener {
         if (silenced == RateBudget.REFUSED) {
             return;
         }
-        String more = silenced > 0 ? SILENCED + silenced : "";
         if (message.getReason() == EpochReason.REVOKE) {
-            SudoAudit.warn("sudo: REVOKED_ALL via=cluster node={} every elevation granted before is ended{}",
-                    message.getNode(), more);
+            SudoAudit.warn(Silenced.format("sudo: REVOKED_ALL via=cluster node={} every elevation granted before is ended",
+                    silenced), Silenced.values(silenced, message.getNode()));
         } else {
-            SudoAudit.info("sudo: ELEVATIONS_ENDED via=cluster node={} reason={}{}", message.getNode(),
-                    message.getReason().label(), more);
+            SudoAudit.info(Silenced.format("sudo: ELEVATIONS_ENDED via=cluster node={} reason={}", silenced),
+                    Silenced.values(silenced, message.getNode(), message.getReason().label()));
         }
     }
 
@@ -374,8 +373,8 @@ final class ClusterElevations implements ClusterListener {
         }
         long silenced = endedOneByOneLines.admit();
         if (silenced != RateBudget.REFUSED) {
-            SudoAudit.info("sudo: ELEVATION_ENDED via=cluster node={} count={}{}", message.getNode(), added,
-                    silenced > 0 ? SILENCED + silenced : "");
+            SudoAudit.info(Silenced.format("sudo: ELEVATION_ENDED via=cluster node={} count={}", silenced),
+                    Silenced.values(silenced, message.getNode(), added));
         }
     }
 
@@ -389,8 +388,8 @@ final class ClusterElevations implements ClusterListener {
         // Each failure counts; the audit names at most a few in a minute, then how many it did not name.
         long silenced = failureLines.admit();
         if (silenced != RateBudget.REFUSED) {
-            SudoAudit.info("sudo: PROOF_FAILURE_COUNTED via=cluster node={} path={}{}", message.getNode(),
-                    message.getUser(), silenced > 0 ? SILENCED + silenced : "");
+            SudoAudit.info(Silenced.format("sudo: PROOF_FAILURE_COUNTED via=cluster node={} path={}", silenced),
+                    Silenced.values(silenced, message.getNode(), message.getUser()));
         }
     }
 }

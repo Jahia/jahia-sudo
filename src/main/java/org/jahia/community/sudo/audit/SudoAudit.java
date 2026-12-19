@@ -10,8 +10,8 @@ import java.util.List;
 
 /**
  * The audit trail of the module: one logger with a fixed name, so that an operator can send it to
- * a file of its own. Every value of an entry is cleaned before it is written, so a caller cannot
- * forget to do it.
+ * a file of its own. Every value of an entry is cleaned, cut with a marker and quoted when needed
+ * before it is written, so a caller cannot forget to do it. A client value cannot add a field to a line.
  *
  * <p>The values are cleaned before the logger is asked anything, and the logger is asked once for
  * each entry. A question about its level first would run the filters of the logging configuration
@@ -22,6 +22,11 @@ public final class SudoAudit {
     private static final Logger LOG = LoggerFactory.getLogger(SudoConstants.AUDIT_LOGGER);
 
     private static final int MAX_LENGTH = 200;
+    private static final String NULL_TEXT = "-";
+    /** A value that holds one of these is quoted. */
+    private static final String BARE_SPECIALS = "=\"\\";
+    /** A list item that holds one of these is quoted too. */
+    private static final String LIST_SPECIALS = ",[]";
 
     private SudoAudit() {
         // static helpers only
@@ -31,64 +36,65 @@ public final class SudoAudit {
      * Writes an entry about something that is expected, such as an elevation that is granted.
      *
      * @param format the entry, with one <code>{}</code> for each value
-     * @param values the values; each one is cleaned first
+     * @param values the values; each one is encoded first
      */
     public static void info(String format, Object... values) {
-        Object[] cleaned = cleaned(values);
-        LOG.info(format, cleaned);
+        Object[] encoded = encoded(values);
+        LOG.info(format, encoded);
     }
 
     /**
      * Writes an entry about something that an operator should look at, such as a refusal.
      *
      * @param format the entry, with one <code>{}</code> for each value
-     * @param values the values; each one is cleaned first
+     * @param values the values; each one is encoded first
      */
     public static void warn(String format, Object... values) {
-        Object[] cleaned = cleaned(values);
-        LOG.warn(format, cleaned);
+        Object[] encoded = encoded(values);
+        LOG.warn(format, encoded);
     }
 
     /**
      * Writes an entry about something that must not happen, such as a session that the module ends.
      *
      * @param format the entry, with one <code>{}</code> for each value
-     * @param values the values; each one is cleaned first
+     * @param values the values; each one is encoded first
      */
     public static void error(String format, Object... values) {
-        Object[] cleaned = cleaned(values);
-        LOG.error(format, cleaned);
+        Object[] encoded = encoded(values);
+        LOG.error(format, encoded);
     }
 
     /**
-     * Makes a value safe to write in a log line: a value that a client controls must not be able to
-     * start a new line, forge another entry, or reorder or hide the text of the entry.
+     * Makes a value safe for a text that is not an audit line, such as a message to an operator, a
+     * name in a request attribute or a field of a cluster message: unsafe characters are replaced and
+     * the value is cut at the limit, with the marker <code>(+N)</code> for the N characters that it
+     * leaves out. The value is not quoted: {@link #info} and its siblings quote a value when they write it.
      *
      * @param value the value, possibly null
-     * @return the value cut to a reasonable length, each character of {@link SafeText#isUnsafe(int)}
-     *         replaced by '_'
+     * @return the cleaned text, or "-" for null
      */
-    public static String clean(String value) {
+    public static String cleanText(String value) {
         if (value == null) {
-            return "-";
+            return NULL_TEXT;
         }
-        String cut = value.length() > MAX_LENGTH ? value.substring(0, MAX_LENGTH) : value;
-        return SafeText.replaceUnsafe(cut, '_');
+        return body(value) + cutMarker(value);
     }
 
     /**
      * Writes a list of items, such as the names of keys, so that it fits in one value of an entry.
-     * A list that does not fit says how many items it leaves out: an entry is never cut silently.
+     * An item is written like a value, and it is also quoted when it holds a comma or a bracket. A
+     * list that does not fit says how many items it leaves out: an entry is never cut silently.
      *
      * @param items the items, in the order to write them
-     * @return "[a, b]", or "[a, b, (+3 more)]" when the items do not all fit
+     * @return "[a, b]", or "[a, b, (+3 more)]" when the items do not all fit. An entry writes it as it is.
      */
-    public static String list(Collection<?> items) {
+    public static AuditList list(Collection<?> items) {
         List<String> texts = new ArrayList<>(items.size());
-        items.forEach(item -> texts.add(clean(item == null ? null : item.toString())));
+        items.forEach(item -> texts.add(encode(item == null ? null : item.toString(), LIST_SPECIALS)));
         String whole = "[" + String.join(", ", texts) + "]";
         if (whole.length() <= MAX_LENGTH) {
-            return whole;
+            return new AuditList(whole);
         }
         StringBuilder shown = new StringBuilder("[");
         int count = 0;
@@ -100,15 +106,60 @@ public final class SudoAudit {
             shown.append(text).append(", ");
             count++;
         }
-        return shown.append("(+").append(texts.size() - count).append(" more)]").toString();
+        return new AuditList(shown.append("(+").append(texts.size() - count).append(" more)]").toString());
     }
 
-    /** The text of each value, cleaned: a number or a constant is written as its text. */
-    private static Object[] cleaned(Object[] values) {
-        Object[] cleaned = new Object[values.length];
-        for (int i = 0; i < values.length; i++) {
-            cleaned[i] = clean(values[i] == null ? null : values[i].toString());
+    /**
+     * The value as an audit line writes it: cleaned, cut with a marker, and quoted unless it is bare.
+     * A value is bare when it is not empty and holds no whitespace, no '=', no '"' and no '\'. A
+     * quoted value escapes '\' and '"' with a backslash. The empty text is written as two quotes.
+     */
+    private static String encode(String value, String extraSpecials) {
+        if (value == null) {
+            return NULL_TEXT;
         }
-        return cleaned;
+        String body = body(value);
+        return (needsQuotes(body, extraSpecials) ? quote(body) : body) + cutMarker(value);
+    }
+
+    /** The value cut at the limit, with each unsafe character replaced. */
+    private static String body(String value) {
+        String cut = value.length() > MAX_LENGTH ? value.substring(0, MAX_LENGTH) : value;
+        return SafeText.replaceUnsafe(cut, '_');
+    }
+
+    /** "(+N)" for the N characters that {@link #body} leaves out, else nothing. */
+    private static String cutMarker(String value) {
+        return value.length() > MAX_LENGTH ? "(+" + (value.length() - MAX_LENGTH) + ")" : "";
+    }
+
+    private static boolean needsQuotes(String text, String extraSpecials) {
+        return text.isEmpty() || text.codePoints().anyMatch(c -> Character.isWhitespace(c)
+                || Character.isSpaceChar(c) || BARE_SPECIALS.indexOf(c) >= 0 || extraSpecials.indexOf(c) >= 0);
+    }
+
+    private static String quote(String text) {
+        StringBuilder quoted = new StringBuilder(text.length() + 2).append('"');
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '"' || c == '\\') {
+                quoted.append('\\');
+            }
+            quoted.append(c);
+        }
+        return quoted.append('"').toString();
+    }
+
+    /**
+     * The text of each value, encoded: a number or a constant is written as its text. A list that
+     * {@link #list} wrote passes through as it is.
+     */
+    private static Object[] encoded(Object[] values) {
+        Object[] encoded = new Object[values.length];
+        for (int i = 0; i < values.length; i++) {
+            Object value = values[i];
+            encoded[i] = value instanceof AuditList ? value : encode(value == null ? null : value.toString(), "");
+        }
+        return encoded;
     }
 }

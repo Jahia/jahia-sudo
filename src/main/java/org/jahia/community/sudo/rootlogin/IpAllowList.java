@@ -95,10 +95,10 @@ public final class IpAllowList {
         Optional<Block> block = readBlock(entry);
         if (block.isEmpty()) {
             found.add(RootLoginSettings.KEY_ALLOWED_IPS, IssueCode.INVALID_ADDRESS, "Allowed address '"
-                    + SudoAudit.clean(entry) + "' ignored: write an IPv4 or IPv6 address, or a CIDR block such as 10.0.0.0/8");
+                    + SudoAudit.cleanText(entry) + "' ignored: write an IPv4 or IPv6 address, or a CIDR block such as 10.0.0.0/8");
         } else if (block.get().prefixBits == 0) {
             found.add(RootLoginSettings.KEY_ALLOWED_IPS, IssueCode.ADDRESS_TOO_WIDE,
-                    "Allowed address '" + SudoAudit.clean(entry) + "' matches every address of its family");
+                    "Allowed address '" + SudoAudit.cleanText(entry) + "' matches every address of its family");
         }
         return block;
     }

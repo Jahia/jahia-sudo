@@ -2,6 +2,7 @@ package org.jahia.community.sudo.elevation;
 
 import org.jahia.community.sudo.SudoConstants;
 import org.jahia.community.sudo.admin.ConfigProperties;
+import org.jahia.community.sudo.audit.Silenced;
 import org.jahia.community.sudo.audit.SudoAudit;
 import org.jahia.community.sudo.cluster.ClusterState;
 import org.jahia.community.sudo.cluster.EndedElevation;
@@ -15,6 +16,7 @@ import org.jahia.community.sudo.policy.SudoPolicy;
 import org.jahia.community.sudo.proof.ProofVerifier;
 import org.jahia.community.sudo.rootlogin.RootLoginSettings;
 import org.jahia.community.sudo.throttle.AttemptLimiter;
+import org.jahia.community.sudo.throttle.RateBudget;
 import org.jahia.services.content.decorator.JCRUserNode;
 import org.jahia.services.usermanager.JahiaGroupManagerService;
 import org.jahia.services.usermanager.JahiaUser;
@@ -78,10 +80,17 @@ public class ElevationService {
     private static final int MAX_PROOF_VALUE_LENGTH = 1024;
     private static final int MAX_TARGET_LENGTH = 255;
     private static final String SITES_ROOT = "/sites/";
+    /** The refusals of requests with no signed-in user that the audit writes in a minute, as for the lines of the cluster. */
+    static final int ANONYMOUS_REFUSALS_PER_MINUTE = 10;
+    private static final long MINUTE_MILLIS = 60_000L;
+    private static final String REFUSED_LINE = "sudo: REFUSED reason={} user={} path={} target={} proof={} ip={}";
 
     private final List<ProofVerifier> verifiers = new CopyOnWriteArrayList<>();
     private final AttemptLimiter limiter = new AttemptLimiter(this::now);
     private final GroupMembership membership = this::isMemberOfGroup;
+    /** A client with no session can call the elevation without limit: its refusals are bounded. */
+    private final RateBudget anonymousRefusalLines =
+            new RateBudget(this::now, ANONYMOUS_REFUSALS_PER_MINUTE, MINUTE_MILLIS);
 
     private final AtomicReference<LongSupplier> clock = new AtomicReference<>(System::currentTimeMillis);
     /** The settings and their revision change together, so they are read together. */
@@ -407,11 +416,27 @@ public class ElevationService {
     }
 
     private ElevationResult refuse(Attempt attempt, ElevationError error) {
-        JahiaUser user = attempt.user;
-        SudoAudit.warn("sudo: REFUSED reason={} user={} path={} target={} proof={} ip={}", error,
-                user == null ? null : user.getUsername(), user == null ? null : user.getLocalPath(),
-                attempt.targetName, attempt.proof, attempt.request.getRemoteAddr());
+        auditRefusal(attempt, error);
         return ElevationResult.refused(error, status(attempt.request));
+    }
+
+    /**
+     * A refusal of a signed-in user is always written. A refusal with no user is bounded, and the
+     * first line after the limit says how many the audit left out.
+     */
+    private void auditRefusal(Attempt attempt, ElevationError error) {
+        JahiaUser user = attempt.user;
+        Object[] values = {error, user == null ? null : user.getUsername(), user == null ? null : user.getLocalPath(),
+                attempt.targetName, attempt.proof, attempt.request.getRemoteAddr()};
+        if (user != null) {
+            SudoAudit.warn(REFUSED_LINE, values);
+            return;
+        }
+        long silenced = anonymousRefusalLines.admit();
+        if (silenced == RateBudget.REFUSED) {
+            return;
+        }
+        SudoAudit.warn(Silenced.format(REFUSED_LINE, silenced), Silenced.values(silenced, values));
     }
 
     private Optional<PolicyRule> findRule(SudoSettings current, Attempt attempt) {
@@ -589,7 +614,7 @@ public class ElevationService {
     private Optional<ActiveElevation> end(HttpSession session, JahiaUser sessionUser, Elevation elevation,
             String reason) {
         session.removeAttribute(SudoConstants.SESSION_ATTR_ELEVATION);
-        SudoAudit.info("sudo: ENDED reason=\"{}\" user={} target={}", reason, sessionUser.getUsername(),
+        SudoAudit.info("sudo: ENDED reason={} user={} target={}", reason, sessionUser.getUsername(),
                 elevation == null ? null : elevation.getTargetUserPath());
         return Optional.empty();
     }
@@ -698,17 +723,15 @@ public class ElevationService {
         synchronized (this) {
             epoch = revocation.revoke(state.get().revision);
             kept = revocation.isKept();
-            String notKept = kept ? "" : " kept=false";
             if (messages == null || !messages.isClusterOn()) {
-                SudoAudit.warn("sudo: REVOKED_ALL every elevation is ended{}", notKept);
+                auditRevokedHere(kept);
                 return new RevocationReport(RevocationReach.THIS_SERVER, kept, List.of(), List.of());
             }
             expected = messages.recentNodes();
             messages.expectAcks(epoch);
             announced = messages.announceEpoch(epoch, EpochReason.REVOKE);
             if (!announced) {
-                SudoAudit.warn("sudo: REVOKED_ALL via=command node={} every elevation of this node is ended; the other"
-                        + " nodes were not told{}", messages.nodeId(), notKept);
+                auditRevokedHereOnly(messages.nodeId(), kept);
                 return new RevocationReport(RevocationReach.THIS_NODE_ONLY, kept, List.of(), List.copyOf(expected));
             }
         }
@@ -716,9 +739,40 @@ public class ElevationService {
         List<String> acknowledged = messages.awaitAcks(expected);
         List<String> silent = new ArrayList<>(expected);
         silent.removeAll(acknowledged);
-        SudoAudit.warn("sudo: REVOKED_ALL via=command node={} every elevation is ended; the other nodes are told"
-                + " acknowledged={} silent={}{}", messages.nodeId(), acknowledged, silent, kept ? "" : " kept=false");
+        auditRevokedEverywhere(messages.nodeId(), acknowledged, silent, kept);
         return new RevocationReport(RevocationReach.EVERY_NODE, kept, acknowledged, silent);
+    }
+
+    private static final String KEPT_FIELD = " kept=false";
+
+    private static void auditRevokedHere(boolean kept) {
+        String line = "sudo: REVOKED_ALL every elevation is ended";
+        if (kept) {
+            SudoAudit.warn(line);
+        } else {
+            SudoAudit.warn(line + KEPT_FIELD);
+        }
+    }
+
+    private static void auditRevokedHereOnly(String node, boolean kept) {
+        String line = "sudo: REVOKED_ALL via=command node={} every elevation of this node is ended; the other nodes"
+                + " were not told";
+        if (kept) {
+            SudoAudit.warn(line, node);
+        } else {
+            SudoAudit.warn(line + KEPT_FIELD, node);
+        }
+    }
+
+    private static void auditRevokedEverywhere(String node, List<String> acknowledged, List<String> silent,
+            boolean kept) {
+        String line = "sudo: REVOKED_ALL via=command node={} every elevation is ended; the other nodes are told"
+                + " acknowledged={} silent={}";
+        if (kept) {
+            SudoAudit.warn(line, node, SudoAudit.list(acknowledged), SudoAudit.list(silent));
+        } else {
+            SudoAudit.warn(line + KEPT_FIELD, node, SudoAudit.list(acknowledged), SudoAudit.list(silent));
+        }
     }
 
     /** Replaces how long a revocation waits for the answers of the other nodes; for tests. */

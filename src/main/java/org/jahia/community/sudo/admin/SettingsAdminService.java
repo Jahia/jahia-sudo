@@ -1,6 +1,7 @@
 package org.jahia.community.sudo.admin;
 
 import org.jahia.community.sudo.SudoConstants;
+import org.jahia.community.sudo.audit.AuditList;
 import org.jahia.community.sudo.audit.SudoAudit;
 import org.jahia.community.sudo.cluster.ClusterState;
 import org.jahia.community.sudo.cluster.SudoCluster;
@@ -18,6 +19,7 @@ import org.slf4j.LoggerFactory;
 
 import javax.servlet.http.HttpServletRequest;
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -170,22 +172,36 @@ public class SettingsAdminService {
         SudoCluster messages = cluster.get();
         boolean isCluster = messages != null && messages.isActive();
         // A key that is not set any more takes its default: the audit names it apart, so that the change shows.
-        String removed = change.getRemovedKeys().isEmpty() ? "" : " removed=" + SudoAudit.list(change.getRemovedKeys());
+        boolean hasRemoved = !change.getRemovedKeys().isEmpty();
+        String removed = hasRemoved ? " removed={}" : "";
+        AuditList keys = SudoAudit.list(change.getKeys());
         if (change.getOrigin() == ConfigChange.Origin.CLUSTER) {
-            SudoAudit.info("sudo: SETTINGS_CHANGED via=cluster user={} node={} keys={}{}", change.getUser(),
-                    change.getNode(), SudoAudit.list(change.getKeys()), removed);
+            auditChanged("sudo: SETTINGS_CHANGED via=cluster user={} node={} keys={}" + removed, change, hasRemoved,
+                    change.getUser(), change.getNode(), keys);
         } else if (isCluster && change.getOrigin() != ConfigChange.Origin.PAGE) {
             // The module cannot tell a change of the file of this node from one that the cluster brought.
-            SudoAudit.info("sudo: SETTINGS_CHANGED via={} user={} keys={}{} file=\"this node or another node of the cluster\"",
-                    change.getOrigin().label(), change.getUser(), SudoAudit.list(change.getKeys()), removed);
+            auditChanged("sudo: SETTINGS_CHANGED via={} user={} keys={}" + removed
+                    + " file=\"this node or another node of the cluster\"", change, hasRemoved,
+                    change.getOrigin().label(), change.getUser(), keys);
         } else {
-            SudoAudit.info("sudo: SETTINGS_CHANGED via={} user={} keys={}{}", change.getOrigin().label(),
-                    change.getUser(), SudoAudit.list(change.getKeys()), removed);
+            auditChanged("sudo: SETTINGS_CHANGED via={} user={} keys={}" + removed, change, hasRemoved,
+                    change.getOrigin().label(), change.getUser(), keys);
         }
         ChangeNotifier current = notifier.get();
         if (current != null && (messages == null || messages.isProcessingServer())) {
             current.notify(change);
         }
+    }
+
+    /** Writes the line of a change: the removed keys are the last value when the format asks for them. */
+    private static void auditChanged(String format, ConfigChange change, boolean hasRemoved, Object... values) {
+        if (!hasRemoved) {
+            SudoAudit.info(format, values);
+            return;
+        }
+        Object[] all = Arrays.copyOf(values, values.length + 1);
+        all[values.length] = SudoAudit.list(change.getRemovedKeys());
+        SudoAudit.info(format, all);
     }
 
     /** A snapshot that cannot be kept is a warning: the module goes on. */
@@ -322,12 +338,13 @@ public class SettingsAdminService {
         if (validation.hasErrors()) {
             // The names of the fields only: a value that the module refuses is not written anywhere.
             SudoAudit.warn("sudo: SETTINGS_SAVE_REFUSED reason=INVALID user={} ip={} fields={}", user, ip,
-                    SudoAudit.list(validation.getErrors()));
+                    SudoAudit.list(validation.getErrors().stream()
+                            .map(error -> error.getField() + ":" + error.getCode()).collect(java.util.stream.Collectors.toList())));
             return SaveOutcome.refused(SaveOutcome.Status.INVALID, revision, validation);
         }
         if (!validation.getMissingConfirmations().isEmpty()) {
             SudoAudit.info("sudo: SETTINGS_SAVE_REFUSED reason=CONFIRMATION_REQUIRED user={} ip={} confirmations={}",
-                    user, ip, validation.getMissingConfirmations());
+                    user, ip, SudoAudit.list(validation.getMissingConfirmations()));
             return SaveOutcome.refused(SaveOutcome.Status.CONFIRMATION_REQUIRED, revision, validation);
         }
         return null;

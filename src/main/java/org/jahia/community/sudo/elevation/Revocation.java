@@ -1,5 +1,6 @@
 package org.jahia.community.sudo.elevation;
 
+import org.jahia.community.sudo.audit.Silenced;
 import org.jahia.community.sudo.audit.SudoAudit;
 import org.jahia.community.sudo.cluster.EndedElevation;
 import org.jahia.community.sudo.config.SudoSettings;
@@ -427,19 +428,29 @@ final class Revocation {
         long silenced = fullLines.admit();
         if (silenced != RateBudget.REFUSED) {
             LOGGER.warn("The list of the elevations ended one by one is full ({}): every elevation is ended", MAX_ENDED);
-            SudoAudit.warn("sudo: ENDED_LIST_FULL size={} every elevation is ended instead of forgetting an ended one{}{}",
-                    MAX_ENDED, largestGrants(now), silenced > 0 ? " silenced=" + silenced : "");
+            auditListFull(now, silenced);
         }
     }
 
-    /** @return the users with the most grants that an ended elevation of the list can come from, for the audit */
+    private void auditListFull(long now, long silenced) {
+        String largest = largestGrants(now);
+        String line = "sudo: ENDED_LIST_FULL size={} every elevation is ended instead of forgetting an ended one";
+        if (largest == null) {
+            SudoAudit.warn(Silenced.format(line, silenced), Silenced.values(silenced, MAX_ENDED));
+        } else {
+            SudoAudit.warn(Silenced.format(line + " largest-grants={}", silenced),
+                    Silenced.values(silenced, MAX_ENDED, largest));
+        }
+    }
+
+    /** @return the users with the most grants that an ended elevation of the list can come from, for the audit, or null when none */
     private String largestGrants(long now) {
         List<Map.Entry<String, Integer>> largest = grants.largest(now - MAX_ENDED_LIFE_MILLIS, LARGEST_IN_THE_AUDIT);
         if (largest.isEmpty()) {
-            return "";
+            return null;
         }
-        StringBuilder text = new StringBuilder(" largest-grants=");
-        largest.forEach(entry -> text.append(text.charAt(text.length() - 1) == '=' ? "" : ",").append(entry.getKey())
+        StringBuilder text = new StringBuilder();
+        largest.forEach(entry -> text.append(text.length() == 0 ? "" : ",").append(entry.getKey())
                 .append(':').append(entry.getValue()));
         return text.toString();
     }

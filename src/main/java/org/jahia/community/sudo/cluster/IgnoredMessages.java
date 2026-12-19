@@ -45,12 +45,16 @@ final class IgnoredMessages {
                 return;
             }
             count = silenced + 1;
-            reasons = count > 1 ? " reasons=" + describe(reason) : "";
+            reasons = count > 1 ? describe(reason) : null;
             silenced = 0;
             silencedByReason.clear();
             nextWarningAt = now + WARNING_INTERVAL_MILLIS;
         }
-        SudoAudit.warn("sudo: CLUSTER_MESSAGE_IGNORED reason={} count={}{}", reason, count, reasons);
+        if (reasons == null) {
+            SudoAudit.warn("sudo: CLUSTER_MESSAGE_IGNORED reason={} count={}", reason, count);
+        } else {
+            SudoAudit.warn("sudo: CLUSTER_MESSAGE_IGNORED reason={} count={} reasons={}", reason, count, reasons);
+        }
     }
 
     private void count(String reason) {

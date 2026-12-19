@@ -198,12 +198,13 @@ public class SudoFilter extends AbstractServletFilter {
 
     private void runAs(HttpServletRequest request, ServletResponse response, FilterChain chain, JahiaUser realUser,
             JahiaUser targetUser) throws IOException, ServletException {
-        String realName = SudoAudit.clean(realUser.getUsername());
-        String targetName = SudoAudit.clean(targetUser.getUsername());
+        String realName = SudoAudit.cleanText(realUser.getUsername());
+        String targetName = SudoAudit.cleanText(targetUser.getUsername());
         request.setAttribute(SudoConstants.REQUEST_ATTR_REAL_USER, realName);
         request.setAttribute(SudoConstants.REQUEST_ATTR_TARGET_USER, targetName);
-        SudoAudit.info("sudo: REQUEST user={} target={} method={} uri={} ip={}", realName, targetName,
-                request.getMethod(), request.getRequestURI(), request.getRemoteAddr());
+        SudoAudit.info("sudo: REQUEST user={} target={} method={} uri={} path={} ip={}", realUser.getUsername(),
+                targetUser.getUsername(), request.getMethod(), request.getRequestURI(), mappedPath(request),
+                request.getRemoteAddr());
         Collection<ScopeDefinition> scopesOfRealUser = copyOfCurrentScopes();
         try {
             sessionFactory.setCurrentUser(targetUser);
@@ -216,6 +217,13 @@ public class SudoFilter extends AbstractServletFilter {
         } finally {
             endElevatedRequest(request, realUser, targetUser, scopesOfRealUser);
         }
+    }
+
+    /** @return the path that the container maps the request on: the servlet path, then the path info if any */
+    static String mappedPath(HttpServletRequest request) {
+        String servletPath = request.getServletPath();
+        String pathInfo = request.getPathInfo();
+        return (servletPath == null ? "" : servletPath) + (pathInfo == null ? "" : pathInfo);
     }
 
     /** @return the API scopes that Jahia chose for the real user, or null when it chose none */

@@ -17,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -509,12 +510,17 @@ public class SudoCluster {
             wasUnavailable = true;
             sendFailingSince = NO_FAILURE;
         }
-        String rootLogin = listeners.stream().map(SudoCluster::rootLoginWhileUnavailable).filter(Objects::nonNull)
-                .findFirst().map(value -> " root-login=" + value).orElse("");
+        Optional<String> rootLogin = listeners.stream().map(SudoCluster::rootLoginWhileUnavailable)
+                .filter(Objects::nonNull).findFirst();
         LOGGER.warn("The sudo module cannot talk to the other nodes of the cluster ({}): every elevation is suspended"
                 + " on this node until it hears them again", reason);
-        SudoAudit.warn("sudo: CLUSTER_UNAVAILABLE reason={}{} every elevation is suspended on this node until it hears"
-                + " the other nodes again", reason, rootLogin);
+        if (rootLogin.isPresent()) {
+            SudoAudit.warn("sudo: CLUSTER_UNAVAILABLE reason={} root-login={} every elevation is suspended on this node"
+                    + " until it hears the other nodes again", reason, rootLogin.get());
+        } else {
+            SudoAudit.warn("sudo: CLUSTER_UNAVAILABLE reason={} every elevation is suspended on this node until it"
+                    + " hears the other nodes again", reason);
+        }
     }
 
     private static String rootLoginWhileUnavailable(ClusterListener listener) {

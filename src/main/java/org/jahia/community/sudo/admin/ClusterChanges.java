@@ -53,7 +53,7 @@ final class ClusterChanges implements ClusterListener {
         tracker.expect(revision, user);
         if (isCluster()) {
             try {
-                cluster.publish(ClusterMessage.saved(cluster.nodeId(), SudoAudit.clean(user), revision));
+                cluster.publish(ClusterMessage.saved(cluster.nodeId(), SudoAudit.cleanText(user), revision));
             } catch (IllegalArgumentException e) {
                 // A name whose message would pass the limit of its length: the message is not cut,
                 // and the other nodes report the change as a change of the file.
