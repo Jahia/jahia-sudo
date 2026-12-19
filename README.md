@@ -54,7 +54,10 @@ The module is a community module, so it has no Jahia module signature.
 - Jahia 8.2.3.0 or later.
 - The module `graphql-dxm-provider`.
 - For the `totp` proof only: the MFA modules `mfa-factors-extensions` and `mfa-factors-totp`, in a
-  version that provides the service `MfaStepUpVerifier`.
+  version that provides the service `MfaStepUpVerifier`. The build of this module uses
+  `org.jahia.community:mfa-factors-extensions:0.4.2-SNAPSHOT`, with the scope `provided`. This is a
+  snapshot: the `totp` proof needs a released version of the MFA modules that provides
+  `MfaStepUpVerifier`.
 - For the mail about a change: the mail settings of Jahia, with the mail service switched on.
 - In a cluster: the replication of the configuration by Jahia, and clocks that are synchronized. See
   [Cluster](#cluster).
@@ -138,8 +141,31 @@ A restart of the module or of the node keeps each elevation that is still valid.
 revocation state in the file `karaf/data/jahia-sudo/revocation.properties`. The state holds the
 revocation epoch and the revision of the settings that the module read last. It also holds the
 elevations that the module ended one by one, until they expire. See
-[An elevation that ends alone](#an-elevation-that-ends-alone). The file is outside the JCR, outside
-`karaf/etc` and outside the data of the bundle, so an upgrade of the module keeps it.
+[An elevation that ends alone](#an-elevation-that-ends-alone).
+
+The state also holds the recent grants of each user, so a restart does not give a user the budget
+back. See [Budget of grants](#budget-of-grants). The file is outside the JCR, outside `karaf/etc` and
+outside the data of the bundle, so an upgrade of the module keeps it.
+
+A request never waits for this file. The module writes it outside the lock that the requests take.
+A revocation and a change of the settings are in the file before the command or the save ends. A
+thread of the module writes the other changes one second later at most. These are an end of one
+elevation, an epoch of another node and a grant.
+
+Many changes in one second give one write. When the module stops, it writes what waits.
+
+A crash of the node within this second loses these changes from the file of this node:
+
+- In a cluster, the other nodes still hold the identifier of an ended elevation: they got the
+  message `ended` at the time of the end. They send it back to the node after its start, with the
+  answer to its question and with their timer. See
+  [An elevation that ends alone](#an-elevation-that-ends-alone). The node can lose the grants of the
+  last second for its own count, and the other nodes keep them.
+- On a single server, the elevation lives in the HTTP session, in the memory of Tomcat. Jahia keeps
+  no session across a restart of Tomcat: its web application sets `<Manager pathname="" />`. A crash
+  therefore ends the HTTP session, with its elevation, and an ended elevation that the file lost
+  cannot come back. A server can keep its sessions in a store. On such a server, only the epoch
+  is sure to be in the file, because a revocation never waits.
 
 A restart ends every elevation in these cases:
 
@@ -382,6 +408,10 @@ A save works in this order:
 4. The module asks for a confirmation of a risky change. The page shows a dialog for each one:
    - `rootLogin = deny`, when the configuration does not deny root yet.
    - No rule, when the configuration holds a rule now.
+   - Another address for the allowed addresses of root. Root is denied with allowed addresses, and
+     the save changes or removes the header of the client address, its place, or
+     `rootLogin.trustContainerAddress`. The dialog says why: the change sets which address the
+     module compares with the allowed addresses. A header name in another case is the same header.
 5. The module refuses a save that would turn a value that the module refuses into its default. The
    file can hold a key with an empty value, for example `rule.ops.target =`. The module refuses
    such a value, and the page shows it as an empty field with the error `EMPTY_IN_FILE`. A save of
@@ -554,6 +584,36 @@ its epoch at its start. It does the same as the answer to a node that asks for i
 node sends its whole list in turn, 160 ended elevations at a time. A node keeps its list in its file
 of revocation state, so a restart of the node keeps it.
 
+### Budget of grants
+
+Each ended elevation comes from one grant. A user who may elevate could fill the list alone, with a
+loop that elevates and ends again and again. A full list ends every elevation of every user. So
+each real user has a budget of grants:
+
+- A user gets 10 grants at most in a window. The window is the duration of an elevation plus 120
+  seconds, 1020 seconds with the default duration of 900 seconds.
+- An administrator who elevates, ends and elevates again a few times in a few minutes never meets
+  the budget.
+- The 11th elevation in the window gets the error `ELEVATION_LIMIT`, and the audit line
+  `REFUSED reason=ELEVATION_LIMIT`. The module checks no proof for it, and counts no attempt.
+- A proof that fails, or an HTTP session that ends during the grant, gives its grant back.
+- In a cluster, each node tells the other nodes each grant, with the message `granted`. Each node
+  counts the grants of every node, so a user who goes from node to node meets the same budget. A
+  message that the cluster loses lets a user get 10 more grants on another node, at most once for
+  each node. The file of revocation state keeps the grants, so a restart does not give the budget
+  back.
+- A node counts the grants of 4096 users at most. When the table is full, the user whose last grant
+  is the oldest leaves the table first.
+
+An ended elevation stays in the list until its expiry plus 60 seconds. The clocks of the nodes can
+differ by up to 60 seconds more. So the list never holds more than 10 ended elevations of one user.
+A full list of 4096 elevations needs at least 410 users, and each of them needs a rule and a valid
+proof. The direct login of root has no budget: the budget counts elevations only.
+
+When the list is full all the same, the module still ends every elevation instead of forgetting an
+end. The audit line `ENDED_LIST_FULL` then names the 3 users with the most recent grants, as
+`largest-grants=<path>:<count>,...`.
+
 ### End of every elevation in a cluster
 
 The command `sudo:revoke-all` ends every elevation of the node, and it tells the other nodes. Each
@@ -597,7 +657,10 @@ It grants and honours no elevation in these cases:
   35 seconds. This wait is longer than the timer of the other nodes, so a node that misses the
   answers still hears an epoch before it starts.
 - When the topic service of the cluster is missing 60 seconds after the start, or goes away.
-- When the node cannot listen to the topic, or cannot send a message.
+- When the node cannot listen to the topic.
+- When a message cannot leave. The node fails closed at once: it honours no elevation and asks the
+  other nodes again every 5 seconds. If the messages still fail after 15 seconds, the node is
+  unavailable.
 - When `cluster.node.serverId` cannot name the node in a message.
 
 The elevation stays in the session meanwhile: the other nodes honour it, and so does this node once it
@@ -607,10 +670,35 @@ tries again every 5 seconds.
 The audit has one line when this state starts, `CLUSTER_UNAVAILABLE`, and one when it ends,
 `CLUSTER_AVAILABLE`. The command `sudo:status` and the settings page show a warning while it lasts.
 
-With `rootLogin = deny`, root is reached through an elevation only. While the node cannot hear the
-others, it grants no elevation. So it ignores `deny` and lets root sign in directly, as when no rule
-reaches root. The administrator is never locked out because the cluster is down. At the start, the
-node keeps `deny` while it waits, at most 60 seconds.
+While the node cannot hear the others, it grants no elevation. What it does with the direct login of
+root depends on the configuration. The audit line `CLUSTER_UNAVAILABLE`, the command `sudo:status`
+and the warning of the settings page name the case:
+
+| Configuration | Direct login of root on this node | Name in the audit |
+| -- | -- | -- |
+| `rootLogin = allow` | Allowed, as always. | `root-login=allowed` |
+| `rootLogin = deny` with allowed addresses | Deny is kept: root signs in from the allowed addresses only. | `root-login=deny-kept` |
+| `rootLogin = deny` with no allowed address | Deny is ignored: root can sign in directly from any address. | `root-login=open-while-unavailable` |
+
+With deny and no allowed address, root is reached through an elevation only. Without the exception,
+a node that grants no elevation would lock root out. With allowed addresses, root can still sign in
+from them, so deny stays. At the start, the node keeps `deny` while it waits, at most 60 seconds.
+
+A user, even a user who may elevate, cannot make a node unavailable. The listener of the topic
+service is the main signal, and no request of a user changes it.
+
+A message fails to leave only when
+the Hazelcast instance of the node stops. Hazelcast drops a message that its queue of events cannot
+hold, and it throws no error for that message. The timer of the nodes repairs a dropped message
+within 30 seconds. The node is unavailable only after a failure of 15 seconds. Only then does it open
+the login of root, with deny and no allowed address. During these 15 seconds, the node already
+honours no elevation.
+
+A node knows that it cannot hear the others only in the cases above. In a partition of the network,
+each side can still have a working topic: each node then honours what its own state allows. A
+revocation that happened while a node was cut off reaches that node at the first message that it
+hears after the link returns. The module does not ask Hazelcast for the number of members, because
+in a partition each side sees only its own members.
 
 
 The first start of a new node ends every elevation of the cluster. The new node has no saved state,
@@ -655,7 +743,7 @@ for every change.
 The nodes talk on the cluster topic of Jahia, named `org.jahia.community.sudo`. The topic exists only
 when the clustering of Jahia is installed and on. A message is one line of text that starts with
 `sudo1`, so a node of another version of the module can read it. A node ignores the messages that it
-sent itself. There are six kinds:
+sent itself. There are seven kinds:
 
 | Kind | Fields | What the other nodes may do with it |
 | -- | -- | -- |
@@ -665,9 +753,10 @@ sent itself. There are six kinds:
 | `failure` | `user`: the JCR path of the real user | The node counts one failed proof for this user. |
 | `saved` | `user`: the name of the user, and `revision` | The node names this user as the author of the change that has this revision. |
 | `ended` | `elevations`: from 1 to 20 items `<identifier>:<expiry>:<epoch>`, separated by commas | The node refuses these elevations until they expire. A node sends it when it ends one elevation, and with each epoch that it sends. |
+| `granted` | `user`: the JCR path of the real user | The node counts one grant in the budget of this user. See [Budget of grants](#budget-of-grants). |
 
 No message can grant, extend or unlock anything. A message can end elevations, count a failed proof,
-name the author of a change or acknowledge a revocation, and nothing else. A message never changes
+count a grant, name the author of a change or acknowledge a revocation, and nothing else. A message never changes
 the settings.
 
 A message is input, so the module validates it before any component reads it:
@@ -685,24 +774,28 @@ A message is input, so the module validates it before any component reads it:
   or paragraphs.
 - The module keeps its tables bounded. It tracks 64 nodes that ask for an epoch and 64 nodes that it
   heard. At most 16 changes wait for an announcement. It remembers 4096 ended elevations, each one
-  for the longest duration of an elevation at most.
+  for the longest duration of an elevation at most. It counts the grants of 4096 users, 10 grants
+  each at most.
 - What the messages of other nodes cost a node is bounded too. In a minute, a node writes 10 audit
   lines at most for each kind of line. In a second, it writes the file of revocation state once, and
   sends 10 answers and 5 acknowledgements at most. A write that waits happens at most 5 seconds later.
 
 The module ignores a message that is not valid. It writes the audit line
 `CLUSTER_MESSAGE_IGNORED reason=<code> count=<number>` once a minute at most, and the number counts the
-messages that it ignored meanwhile. The codes are `NOT_TEXT`, `TOO_LONG`, `NOT_A_SUDO_MESSAGE`,
+messages that it ignored meanwhile. When the number is more than 1, the line adds
+`reasons=<code>:<number>,...`, the count of each code. It names 16 codes at most, and counts the
+others as `OTHER`. The codes are `NOT_TEXT`, `TOO_LONG`, `NOT_A_SUDO_MESSAGE`,
 `UNKNOWN_KIND`, `BAD_FIELD`, `BAD_ENCODING`, `DUPLICATE_FIELD` and `EPOCH_IN_THE_FUTURE`.
 
 Other audit lines come from the cluster:
 
 - `CLUSTER_SEND_FAILED kind=<kind> reason=<class>`: a message could not leave. The other nodes do not
   learn the fact. The node then stops granting and honouring elevations until a message leaves
-  again.
-- `CLUSTER_UNAVAILABLE reason=<reason>`: the node cannot hear the others, and suspends every
-  elevation. The reason is `NO_TOPIC_SERVICE`, `SEND_FAILED`, `INVALID_NODE_ID` when
-  `cluster.node.serverId` cannot name the node, or the class of the error. See
+  again. If the messages still fail after 15 seconds, the node writes `CLUSTER_UNAVAILABLE`.
+- `CLUSTER_UNAVAILABLE reason=<reason> root-login=<case>`: the node cannot hear the others, and
+  suspends every elevation. The reason is `NO_TOPIC_SERVICE`, `SEND_FAILED`, `INVALID_NODE_ID` when
+  `cluster.node.serverId` cannot name the node, or the class of the error. The case is `allowed`,
+  `deny-kept` or `open-while-unavailable`. See
   [A node that cannot hear the others](#a-node-that-cannot-hear-the-others).
 - `CLUSTER_AVAILABLE`: the node hears the others again, and honours elevations again.
 - `REVOCATION_STATE_FAILED operation=<read|write> reason=<reason>`: the module could not read or write
@@ -783,6 +876,7 @@ When `success` is `false`, the field `error` holds one of these values:
 | `THROTTLED` | The user tried too many proofs in the window. |
 | `TARGET_UNAVAILABLE` | The target account does not exist or is locked. |
 | `CLUSTER_UNAVAILABLE` | This node of a cluster cannot hear the other nodes, so it grants no elevation. See [A node that cannot hear the others](#a-node-that-cannot-hear-the-others). |
+| `ELEVATION_LIMIT` | The user started too many elevations in a short time. See [Budget of grants](#budget-of-grants). |
 
 The module looks for a rule before it checks a proof. A user that no rule names always gets
 `NOT_ALLOWED`, and the module never checks a proof for such a user. Such a user also does not learn
@@ -842,14 +936,20 @@ also lists a rule that the module skips. The field `fileBacked` is `false` when 
 `karaf/etc` holds the configuration. The field `notificationStatus` is `READY`,
 `MAIL_NOT_CONFIGURED` or `LAST_SEND_FAILED`.
 
-The mutation `sudo.saveSettings` takes the whole form: every field of `settings`, except the three
-read-only fields `revision`, `warnings` and `fileBacked`. It takes the revision that the caller read
-too. A rule that is not in the list is removed.
+The mutation `sudo.saveSettings` takes the fields of `settings`, except the read-only fields
+`revision`, `warnings` and `fileBacked`. It takes the revision that the caller read too. The fields
+`enabled`, `rootLogin`, `trustContainerAddress` and `notifyOnConfigChange` are required. A field that
+the request omits keeps the value of the configuration.
+
+A removal is always explicit: a field with `null` or an empty value removes its key, so the module
+uses its default. A rule that is not in a given list `rules` is removed. The settings page sends
+every field.
 
 ```graphql
 mutation Save($settings: SudoSettingsForm!, $revision: String!) {
   sudo {
-    saveSettings(settings: $settings, revision: $revision, confirmRootLoginDeny: false, confirmNoRule: false) {
+    saveSettings(settings: $settings, revision: $revision, confirmRootLoginDeny: false, confirmNoRule: false,
+        confirmClientAddress: false) {
       success status revision applied
       fieldErrors { field code message }
       confirmations
@@ -871,8 +971,15 @@ The field `status` holds one of these values:
 | `FAILED` | The module could not write the configuration. |
 
 The field `success` is `true` for `SAVED` and `UNCHANGED`. The field `applied` is `true` when the
-module read the new configuration before the answer. The field `confirmations` holds `ROOT_LOGIN_DENY`
-or `NO_RULE`. The arguments `confirmRootLoginDeny` and `confirmNoRule` confirm them.
+module read the new configuration before the answer. The field `confirmations` holds
+`ROOT_LOGIN_DENY`, `NO_RULE` or `CLIENT_ADDRESS`. The arguments `confirmRootLoginDeny`,
+`confirmNoRule` and `confirmClientAddress` confirm them.
+
+The module checks the permission before it reads the arguments. A caller without the permission
+gets `Access denied` for any arguments, and the audit line `SETTINGS_SAVE_REFUSED reason=FORBIDDEN`.
+For a caller with the permission, a list with a `null` item or with more than 1000 items is refused.
+The save ends with the status `INVALID` and the code `INVALID_INPUT`. This covers `removeKeys`, `rules`,
+`allowedIps`, and the users, groups and proofs of a rule.
 
 The field `warnings` of a save holds what the module tells about a value that it keeps. The code
 `DENY_IGNORED` is one of them: the module keeps `rootLogin = deny`, and ignores it while no rule has
@@ -907,6 +1014,7 @@ Each entry of `fieldErrors` names a field and a code. For a rule, the field is
 | `PLACEHOLDER` | The value holds `${`. |
 | `FILE_PLACEHOLDER` | The file writes this key with a placeholder, and the form changes it. |
 | `VALUE_TOO_LONG` | The value holds more than 2000 characters. |
+| `INVALID_INPUT` | A list holds a `null` item, or more than 1000 items. The field names the list, for example `rules.0.users`. |
 
 The page checks a number in the browser too. It then shows the code `NOT_A_NUMBER`, which the
 server never sends.
@@ -915,7 +1023,7 @@ server never sends.
 
 | Command | Effect |
 | -- | -- |
-| `sudo:status` | The command shows the settings, the rules, the state of the mail and the configuration warnings of the node. In a cluster, it also says whether the node hears the other nodes. |
+| `sudo:status` | The command shows the settings, the rules, the state of the mail and the configuration warnings of the node. In a cluster, it also says whether the node hears the other nodes. While it cannot hear them, the command names the case of the direct login of root, such as `root-login=deny-kept`. The line `Direct login of root` then shows the login that applies on this node. |
 | `sudo:revoke-all` | The command ends every elevation, on every node of a cluster, and names the nodes that acknowledged it. |
 
 Both commands need the role `admin` of the Karaf console.
@@ -946,7 +1054,7 @@ logger to a file of its own in `log4j2.xml` to keep the events apart from the se
 | `ELEVATIONS_ENDED` | INFO | A node ends its elevations because another node sent a newer epoch. The reason is a change of the settings, or the epoch that a node sends at its start and every 30 seconds. The reason `list_full` is for a full list of ended elevations. The event gives `via=cluster`, `node` and `reason`. |
 | `ELEVATION_ENDED` | INFO | A node learns from another node that elevations ended one by one. The event gives `via=cluster`, `node` and `count`. 10 lines a minute at most; then `silenced` gives the number of lines left out. |
 | `ENDED_ELEVATION_REFUSED` | INFO | A request carried an elevation that the module ended before. The request read the HTTP session before the end, or a write of the session brought the elevation back. The module refuses the elevation and removes it again. The event names the real user and the target account, once for each elevation on each node. A page that sends requests in parallel during a drop causes this line. |
-| `ENDED_LIST_FULL` | WARN | The list of the ended elevations is full. The node ends every elevation instead of forgetting one. |
+| `ENDED_LIST_FULL` | WARN | The list of the ended elevations is full. The node ends every elevation instead of forgetting one. The event adds `largest-grants`, the 3 users with the most recent grants and their counts. |
 | `PROOF_FAILURE_COUNTED` | INFO | A node counts a failed proof that another node told. The event gives `via=cluster`, `node` and the `path` of the user. 10 lines a minute at most; then `silenced` gives the number of lines left out. |
 | `ROOT_LOGIN_REFUSED` | WARN | The module refuses root, because the direct login of root is denied. The event shows the address that the module compared, and the address that Tomcat gives. |
 | `WEBSOCKET_NOT_ELEVATED` | INFO | An elevated session opens a WebSocket. The event names the real user, the target account, the method, the URI and the address. |
@@ -959,9 +1067,9 @@ logger to a file of its own in `log4j2.xml` to keep the events apart from the se
 | `SETTINGS_SNAPSHOT_FAILED` | WARN | The module could not read or write the file of the last settings. The event gives the `operation` and the class of the error. |
 | `CONFIG_FILE_UNREADABLE` | WARN | The module could not read the configuration file again to find its placeholders. The event gives the `file` and the `reason`. The module still refuses each empty value. |
 | `REVOCATION_STATE_FAILED` | WARN | The module could not read or write the file of its revocation state. The event gives the `operation` and the `reason`. A failed write adds `next-start`. |
-| `CLUSTER_MESSAGE_IGNORED` | WARN | The module ignored a message of another node. The event gives the `reason` and the `count`, once a minute at most. |
-| `CLUSTER_SEND_FAILED` | WARN | A message could not leave for the other nodes. The event gives the `kind` and the `reason`. |
-| `CLUSTER_UNAVAILABLE` | WARN | The node cannot hear the other nodes, and suspends every elevation. The event gives the `reason`. |
+| `CLUSTER_MESSAGE_IGNORED` | WARN | The module ignored a message of another node. The event gives the `reason` and the `count`, once a minute at most. When the count is more than 1, it adds `reasons`, the count of each reason. |
+| `CLUSTER_SEND_FAILED` | WARN | A message could not leave for the other nodes. The event gives the `kind` and the `reason`. The node honours no elevation until a message leaves again. |
+| `CLUSTER_UNAVAILABLE` | WARN | The node cannot hear the other nodes, and suspends every elevation. The event gives the `reason` and `root-login`: `allowed`, `deny-kept` or `open-while-unavailable`. |
 | `CLUSTER_AVAILABLE` | INFO | The node hears the other nodes again, and honours elevations again. |
 
 The event `ROOT_LOGIN_REFUSED` has a field `via`. It shows which check refused root:
@@ -990,7 +1098,7 @@ The event `SETTINGS_SAVE_REFUSED` has one of these values in `reason`:
 | -- | -- |
 | `FORBIDDEN` | The user has no permission `adminSudo`. |
 | `CONFLICT` | The configuration changed after the page read it. |
-| `INVALID` | A value would be ignored or replaced. The event names the fields, never their values. |
+| `INVALID` | A value would be ignored or replaced, or the arguments hold a `null` item or a list that is too long. The event names the fields, never their values. |
 | `CONFIRMATION_REQUIRED` | A risky change was not confirmed. The event names the confirmations. |
 | `FAILED` | The module could not write the configuration. |
 
@@ -1047,6 +1155,10 @@ The module ignores `rootLogin = deny`, and writes a warning in the log, in each 
 
 - The module is switched off.
 - No rule has root as its target account.
+- A node of a cluster cannot hear the other nodes, and `rootLogin.allowedIps` is empty. The audit
+  line `CLUSTER_UNAVAILABLE` then names `root-login=open-while-unavailable`. With allowed addresses,
+  the node keeps deny, and the line names `root-login=deny-kept`. See
+  [A node that cannot hear the others](#a-node-that-cannot-hear-the-others).
 
 The module cannot know whether a group of a rule has members, or whether those members can give a
 proof. Check that one user can start an elevation to root before you set `rootLogin = deny`.
@@ -1210,6 +1322,8 @@ is 0 only if every spec passed.
 | `10-settings-validation.cy.ts` | The page and the API refuse an invalid value or a placeholder, with the name of the field. The page asks to confirm `deny`. An empty target in the file skips its rule, and a save removes the key of an empty field. |
 | `11-settings-conflict.cy.ts` | A save with an old revision is refused, from the page and from the API. |
 | `12-settings-mail.cy.ts` | The mail names a change of the file with no author. It names the entries that a list gained or lost. The last mail comes when the notifications are turned off. |
+| `13-elevation-budget.cy.ts` | A few elevations of an administrator pass. A loop of elevations and ends of one user meets the budget: `ELEVATION_LIMIT` and its audit line. The elevation of another user stays valid. |
+| `14-settings-input.cy.ts` | A user without the permission gets `Access denied` for a `null` item or a list too long, and a user with it gets `INVALID_INPUT`. A field that a save omits keeps its value. Under deny with addresses, a change of the header or of its place needs `CLIENT_ADDRESS`. The page asks in a dialog that holds the focus. |
 
 Each spec acts as a user who is not a privileged user, and as a visitor, not only as root.
 
@@ -1342,6 +1456,7 @@ The values for the database are fixtures of a throwaway stack. Never use them el
 | `live-01-elevation.cy.ts` | An elevation that one node granted works on the other node, and a drop on the other node ends it. The elevation ends on both nodes at its expiry. The command `sudo:revoke-all` on one node ends the elevation on the other node. Wrong proofs on both nodes count together toward the limit. |
 | `live-03-cluster-link.cy.ts` | A node that loses the topic of the cluster honours and grants no elevation. The node honours the elevations again once it links again. A node that missed a revocation ends the elevation within the timer of the other node, and `sudo:revoke-all` names that node as silent. A Groovy script of the tests cuts the link: the module ships no hook for it. |
 | `live-02-settings.cy.ts` | A save on the browsing node reaches both nodes and their files, and sends one mail with its author. An edit of the file on the processing node reaches the other node, and sends one mail with no author. |
+| `live-05-budget-and-deny.cy.ts` | A user who elevates on one node and then on the other meets one budget of grants. A node cut off from the topic keeps deny with its allowed addresses: root from outside is refused, and the audit names `root-login=deny-kept`. |
 | `restart-before.cy.ts` | A save from the page of the browsing node reaches the settings and the file of both nodes. |
 | `restart-check.cy.ts` | After the restart of a node, the settings and the file keep the saved values, and both nodes give the same revision. |
 | `down-before.cy.ts` | With the processing node stopped, a save on the browsing node is audited, and no mail leaves. |
@@ -1366,9 +1481,20 @@ The cluster suite does not cover these cases:
   a wrong proof on one node counts on every node, but a valid proof clears the count on one node only.
 - If `sudo:revoke-all` fails because the other nodes could not be told, it ended the elevations of one
   node only. Run it on each node.
-- A node of a cluster that cannot hear the other nodes grants and honours no elevation, and ignores
-  `rootLogin = deny` meanwhile. A node that starts honours no elevation until another node answered
-  it, or for 35 seconds when it is alone.
+- A node of a cluster that knows that it cannot hear the other nodes grants and honours no
+  elevation. With `rootLogin = deny` and no allowed address, such a node ignores deny meanwhile. A
+  node that starts honours no elevation until another node answered it, or for 35 seconds when the
+  node is alone.
+- A node knows that it cannot hear the others in three cases. The topic service is gone, the node
+  cannot listen, or its messages fail for 15 seconds. In a partition of the network, each side can
+  still have a working topic. A revocation that happened while a node was cut off reaches that node
+  at the first message that it hears after the link returns. Until then, the node honours what its
+  own state allows.
+- A user has a budget of 10 grants in the duration of an elevation plus 120 seconds. A message
+  `granted` that the cluster loses lets a user get 10 more grants on another node, once for each
+  node. See [Budget of grants](#budget-of-grants).
+- A crash of a node can lose the ends and the grants of its last second from its file. In a cluster,
+  the other nodes still hold them. See [Restart of the module](#restart-of-the-module).
 - The first start of a new node, or of a node whose Karaf data directory is empty, ends every
   elevation of the cluster. A node that cannot read its state file does the same at its start.
 - If the module cannot write its file of revocation state, it removes the old file, so a restart ends
@@ -1479,8 +1605,18 @@ The cluster suite does not cover these cases:
 - A message of another node never grants, extends or unlocks anything. It is input: the module
   validates it, bounds it and writes a line in the audit log when it ignores it. What the messages
   cost a node, in audit lines, writes and answers, is bounded.
-- A node of a cluster that cannot hear the revocations of the other nodes grants and honours no
-  elevation. It never locks root out for it.
+- A node of a cluster that knows that it cannot hear the revocations of the other nodes grants and
+  honours no elevation. A node knows this in three cases: the topic service is gone, the node cannot
+  listen, or its messages fail for 15 seconds. A revocation that happened while a node was cut off
+  reaches that node at the first message that the node hears after the link returns. Until then,
+  the node honours what its own state allows.
+- A node that cannot hear the others never locks root out. With deny and no allowed address, the
+  node opens the direct login of root, and the audit says so. With allowed addresses, the node keeps
+  deny.
+- No user, and no small group of users, can end the elevations of other users by filling the list of
+  ended elevations. A user gets 10 grants at most in the window of the budget, on every node and
+  across a restart. See [Budget of grants](#budget-of-grants).
+- A request never waits for a write of the file of revocation state.
 - Only the processing node sends the mail about a change. A single server is its own processing node.
 - The module writes no state in the JCR. It keeps two small files in `karaf/data/jahia-sudo`.
 - The module checks the rule again at each request of an elevation.
@@ -1496,14 +1632,15 @@ The cluster suite does not cover these cases:
   Unicode separators of lines and paragraphs from each value that it writes in the audit log.
 - A proof must show more than the HTTP session shows. The module refuses an authenticator that the
   user enrolled during the current HTTP session, or too recently.
-- The settings API checks the permission `adminSudo` before it reads the configuration. A refusal
-  reveals nothing: the answer is `Access denied`, with no setting, no rule and no warning.
+- The settings API checks the permission `adminSudo` before it reads the configuration and before it
+  reads the arguments of a save. A refusal reveals nothing: the answer is `Access denied`, with no
+  setting, no rule and no warning, whatever the arguments.
 - A value that the module cannot use never gives more access. This includes an empty value and a
   value with a placeholder `${`. An empty target or an empty list of proofs skips the rule, so the
   rule never gives root or the `password` proof by mistake.
 - The settings page and the file use the same validation. The page refuses what the module would
   ignore or replace.
 - A save needs the revision that the page read, so it never overwrites a change that the page did not
-  show. A risky change needs a confirmation.
+  show. A field that a save omits keeps its value. A risky change needs a confirmation.
 - The audit log and the mail never cut a value or a list without saying so. The audit log names the
   keys that changed, and never holds a value or a proof.
