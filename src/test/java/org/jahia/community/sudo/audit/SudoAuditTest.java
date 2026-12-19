@@ -27,35 +27,36 @@ public class SudoAuditTest {
 
     @Test
     public void keepsAnOrdinaryValue() {
-        assertEquals("alice", SudoAudit.clean("alice"));
-        assertEquals("/sites/acme/users/bob", SudoAudit.clean("/sites/acme/users/bob"));
+        assertEquals("alice", SudoAudit.cleanText("alice"));
+        assertEquals("/sites/acme/users/bob", SudoAudit.cleanText("/sites/acme/users/bob"));
     }
 
     @Test
     public void showsAMissingValueAsADash() {
-        assertEquals("-", SudoAudit.clean(null));
+        assertEquals("-", SudoAudit.cleanText(null));
     }
 
     @Test
     public void replacesEveryCharacterThatCouldForgeALogLine() {
-        assertEquals("a__b_c_", SudoAudit.clean("a\r\nb\tc\u0000"));
+        assertEquals("a__b_c_", SudoAudit.cleanText("a\r\nb\tc\u0000"));
     }
 
     @Test
     public void replacesTheUnicodeLineSeparatorsThatSomeLogViewersBreakOn() {
-        assertEquals("a_b_c_d", SudoAudit.clean("a\u2028b\u2029c\u0085d"));
+        assertEquals("a_b_c_d", SudoAudit.cleanText("a\u2028b\u2029c\u0085d"));
     }
 
     @Test
     public void replacesTheCharactersThatReorderOrHideText() {
-        assertEquals("a_b_c_d_e_f_g", SudoAudit.clean("a\u202Eb\u2066c\u200Bd\u200Fe\uFEFFf\u2069g"));
-        assertEquals("a_b", SudoAudit.clean("a\uDB40\uDC01b"));
-        assertEquals("\u00e9lodie \u5f20\u4f1f", SudoAudit.clean("\u00e9lodie \u5f20\u4f1f"));
+        assertEquals("a_b_c_d_e_f_g", SudoAudit.cleanText("a\u202Eb\u2066c\u200Bd\u200Fe\uFEFFf\u2069g"));
+        assertEquals("a_b", SudoAudit.cleanText("a\uDB40\uDC01b"));
+        assertEquals("\u00e9lodie \u5f20\u4f1f", SudoAudit.cleanText("\u00e9lodie \u5f20\u4f1f"));
     }
 
     @Test
-    public void cutsAValueThatIsTooLong() {
-        assertEquals(200, SudoAudit.clean("x".repeat(5000)).length());
+    public void cutsAValueThatIsTooLongAndSaysHowManyCharactersItLeavesOut() {
+        assertEquals("x".repeat(200) + "(+4800)", SudoAudit.cleanText("x".repeat(5000)));
+        assertEquals("x".repeat(200), SudoAudit.cleanText("x".repeat(200)));
     }
 
     @Test
@@ -116,8 +117,8 @@ public class SudoAuditTest {
 
     @Test
     public void aShortListIsWrittenWhole() {
-        assertEquals("[a, b]", SudoAudit.list(List.of("a", "b")));
-        assertEquals("[]", SudoAudit.list(List.of()));
+        assertEquals("[a, b]", SudoAudit.list(List.of("a", "b")).toString());
+        assertEquals("[]", SudoAudit.list(List.of()).toString());
     }
 
     @Test
@@ -127,17 +128,106 @@ public class SudoAuditTest {
             keys.add("rule.platform-emergency-access-" + i + ".users");
         }
 
-        String list = SudoAudit.list(keys);
+        String list = SudoAudit.list(keys).toString();
 
         assertTrue(list, list.length() <= 200);
         assertTrue(list, list.startsWith("[rule.platform-emergency-access-0.users, "));
         int shown = list.split(", ").length - 1;
         assertTrue(list, list.endsWith(", (+" + (30 - shown) + " more)]"));
-        assertEquals(list, SudoAudit.clean(list));
+        assertEquals(list, SudoAudit.cleanText(list.toString()));
     }
 
     @Test
     public void anItemThatIsLongerThanTheLineIsCountedNotCut() {
-        assertEquals("[(+1 more)]", SudoAudit.list(List.of("x".repeat(500))));
+        assertEquals("[(+1 more)]", SudoAudit.list(List.of("x".repeat(500))).toString());
+    }
+
+    private String written(Object value) {
+        SudoAudit.info("v={}", value);
+        return trail.lines().get(trail.lines().size() - 1).substring("INFO v=".length());
+    }
+
+    @Test
+    public void writesAValueWithoutSpaceEqualOrQuoteBare() {
+        assertEquals("alice", written("alice"));
+        assertEquals("/sites/acme/users/bob", written("/sites/acme/users/bob"));
+        assertEquals("a_b", written("a\tb"));
+    }
+
+    @Test
+    public void writesAMissingValueAsADashAndAnEmptyValueAsTwoQuotes() {
+        assertEquals("-", written(null));
+        assertEquals("\"\"", written(""));
+    }
+
+    @Test
+    public void quotesAValueThatHoldsASpaceAnEqualSignAQuoteOrABackslash() {
+        assertEquals("\"a b\"", written("a b"));
+        assertEquals("\"a=b\"", written("a=b"));
+        assertEquals("\"a\\\"b\"", written("a\"b"));
+        assertEquals("\"a\\\\b\"", written("a\\b"));
+        assertEquals("\"a\\\\\\\"b\"", written("a\\\"b"));
+    }
+
+    @Test
+    public void quotesAValueWithANoBreakSpaceOrAnotherUnicodeSpace() {
+        assertEquals("\"a\u00a0b\"", written("a\u00a0b"));
+        assertEquals("\"a\u2003b\"", written("a\u2003b"));
+        assertEquals("\" \"", written(" "));
+    }
+
+    @Test
+    public void aClientCannotAddFieldsToATrueLine() {
+        SudoAudit.warn("sudo: REFUSED reason={} user={} target={} proof={} ip={}", "UNKNOWN_TARGET", "alice",
+                "root proof=totp ip=203.0.113.9", "password", "198.51.100.1");
+
+        assertEquals(List.of("WARN sudo: REFUSED reason=UNKNOWN_TARGET user=alice "
+                + "target=\"root proof=totp ip=203.0.113.9\" proof=password ip=198.51.100.1"), trail.lines());
+    }
+
+    @Test
+    public void aQuoteCannotCloseTheValueEarly() {
+        assertEquals("\"root\\\" proof=totp\"", written("root\" proof=totp"));
+    }
+
+    @Test
+    public void marksTheCutOfABareValueAfterTheValue() {
+        assertEquals("x".repeat(200) + "(+5)", written("x".repeat(205)));
+    }
+
+    @Test
+    public void marksTheCutOfAQuotedValueAfterTheClosingQuote() {
+        assertEquals("\"" + "x ".repeat(100) + "\"(+3)", written("x ".repeat(100) + "abc"));
+    }
+
+    @Test
+    public void aValueOfExactlyTheLimitIsNotMarked() {
+        assertEquals("x".repeat(200), written("x".repeat(200)));
+    }
+
+    @Test
+    public void aPaddedUriShowsWhatWasLeftOut() {
+        String uri = "/a/../".repeat(40) + "admin";
+
+        String text = written(uri);
+
+        assertTrue(text, text.endsWith("(+" + (uri.length() - 200) + ")"));
+    }
+
+    @Test
+    public void quotesAListItemThatHoldsACommaOrABracket() {
+        assertEquals("[a, \"b,c\", \"d[1]\", \"e]\"]", SudoAudit.list(List.of("a", "b,c", "d[1]", "e]")).toString());
+    }
+
+    @Test
+    public void quotesAListItemLikeAValue() {
+        assertEquals("[\"a b\", \"\", -, \"x=y\"]", SudoAudit.list(java.util.Arrays.asList("a b", "", null, "x=y")).toString());
+    }
+
+    @Test
+    public void aListPassedAsAValueIsNotQuotedAgain() {
+        SudoAudit.info("sudo: CHANGED keys={} user={}", SudoAudit.list(List.of("a", "b c")), "x");
+
+        assertEquals(List.of("INFO sudo: CHANGED keys=[a, \"b c\"] user=x"), trail.lines());
     }
 }

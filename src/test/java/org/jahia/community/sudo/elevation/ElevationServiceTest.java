@@ -486,13 +486,103 @@ public class ElevationServiceTest {
     }
 
     @Test
+    public void aTargetThatBringsFalseFieldsComesOutAsOneQuotedValue() {
+        AuditTrail trail = AuditTrail.open();
+        try {
+            service.elevate(request, "password", "s3cret", "root proof=totp ip=203.0.113.9");
+
+            assertEquals(List.of("WARN sudo: REFUSED reason=NOT_ALLOWED user=alice path=" + ALICE_PATH
+                    + " target=\"root proof=totp ip=203.0.113.9\" proof=password ip=192.0.2.10"), trail.lines());
+        } finally {
+            trail.close();
+        }
+    }
+
+    // ---------------------------------------------------------- the refusals of a request with no signed-in user
+
+    private void refusalsWithNoUser(int count) {
+        when(request.getAttribute(SudoConstants.REQUEST_ATTR_SESSION_USER)).thenReturn(null);
+        for (int i = 0; i < count; i++) {
+            service.elevate(request, "password", "x", null);
+        }
+    }
+
+    @Test
+    public void writesAtMostTenRefusalsAMinuteForRequestsWithNoUser() {
+        AuditTrail trail = AuditTrail.open();
+        try {
+            refusalsWithNoUser(25);
+
+            assertEquals(10, trail.lines().size());
+            assertTrue(trail.lines().get(0), trail.lines().get(0).startsWith(
+                    "WARN sudo: REFUSED reason=NOT_SESSION_AUTHENTICATED user=- path=- target=root proof=password ip="));
+            assertFalse(trail.lines().get(9), trail.lines().get(9).contains("silenced="));
+        } finally {
+            trail.close();
+        }
+    }
+
+    @Test
+    public void saysHowManyRefusalsWithNoUserItLeftOutInTheNextMinute() {
+        AuditTrail trail = AuditTrail.open();
+        try {
+            refusalsWithNoUser(25);
+            now += 60_000L;
+            service.elevate(request, "password", "x", null);
+
+            assertEquals(11, trail.lines().size());
+            assertTrue(trail.lines().get(10), trail.lines().get(10).endsWith(" ip=192.0.2.10 silenced=15"));
+        } finally {
+            trail.close();
+        }
+    }
+
+    @Test
+    public void stillRefusesARequestWithNoUserWhenItsLineIsLeftOut() {
+        refusalsWithNoUser(12);
+
+        ElevationResult result = service.elevate(request, "password", "x", null);
+
+        assertEquals(ElevationError.NOT_SESSION_AUTHENTICATED, result.getError());
+    }
+
+    @Test
+    public void writesEveryRefusalOfASignedInUser() {
+        AuditTrail trail = AuditTrail.open();
+        try {
+            for (int i = 0; i < 25; i++) {
+                service.elevate(request, "password", "s3cret", "nobody");
+            }
+
+            assertEquals(25, trail.lines().size());
+            assertTrue(trail.lines().get(24), trail.lines().get(24).startsWith("WARN sudo: REFUSED reason=NOT_ALLOWED user=alice"));
+        } finally {
+            trail.close();
+        }
+    }
+
+    @Test
+    public void aSignedInRefusalIsWrittenWhileTheBudgetOfTheAnonymousOneIsSpent() {
+        refusalsWithNoUser(25);
+        when(request.getAttribute(SudoConstants.REQUEST_ATTR_SESSION_USER)).thenReturn(alice);
+        AuditTrail trail = AuditTrail.open();
+        try {
+            service.elevate(request, "password", "s3cret", "nobody");
+
+            assertEquals(1, trail.lines().size());
+        } finally {
+            trail.close();
+        }
+    }
+
+    @Test
     public void cleansTheNameOfTheTargetInTheEntryOfARefusal() {
         AuditTrail trail = AuditTrail.open();
         try {
             service.elevate(request, "password", "s3cret", "nobody\r\nsudo: GRANTED");
 
             assertEquals(List.of("WARN sudo: REFUSED reason=NOT_ALLOWED user=alice path=" + ALICE_PATH
-                    + " target=nobody__sudo: GRANTED proof=password ip=192.0.2.10"), trail.lines());
+                    + " target=\"nobody__sudo: GRANTED\" proof=password ip=192.0.2.10"), trail.lines());
         } finally {
             trail.close();
         }

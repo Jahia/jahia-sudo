@@ -2,6 +2,7 @@ package org.jahia.community.sudo.filter;
 
 import org.jahia.api.Constants;
 import org.jahia.community.sudo.SudoConstants;
+import org.jahia.community.sudo.audit.AuditTrail;
 import org.jahia.community.sudo.config.SudoSettings;
 import org.jahia.community.sudo.elevation.ActiveElevation;
 import org.jahia.community.sudo.elevation.Elevation;
@@ -165,6 +166,38 @@ public class SudoFilterTest {
         order.verify(sessionFactory).setCurrentUser(alice);
         verify(request).setAttribute(SudoConstants.REQUEST_ATTR_REAL_USER, "alice");
         verify(request).setAttribute(SudoConstants.REQUEST_ATTR_TARGET_USER, "root");
+    }
+
+    @Test
+    public void theRequestLineHoldsTheRawUriAndThePathThatTheContainerMaps() throws Exception {
+        elevateAliceToRoot();
+        when(request.getRequestURI()).thenReturn("/a/../a/../modules/graphql");
+        when(request.getServletPath()).thenReturn("/modules");
+        when(request.getPathInfo()).thenReturn("/graphql");
+        AuditTrail trail = AuditTrail.open();
+        try {
+            filter.doFilter(request, response, chain);
+        } finally {
+            trail.close();
+        }
+
+        assertEquals(java.util.List.of("INFO sudo: REQUEST user=alice target=root method=POST "
+                + "uri=/a/../a/../modules/graphql path=/modules/graphql ip=203.0.113.7"), trail.lines());
+    }
+
+    @Test
+    public void theRequestLineHoldsTheServletPathAloneWhenThereIsNoPathInfo() throws Exception {
+        elevateAliceToRoot();
+        when(request.getServletPath()).thenReturn("/modules/graphql");
+        when(request.getPathInfo()).thenReturn(null);
+        AuditTrail trail = AuditTrail.open();
+        try {
+            filter.doFilter(request, response, chain);
+        } finally {
+            trail.close();
+        }
+
+        assertTrue(trail.lines().toString(), trail.lines().get(0).contains(" path=/modules/graphql ip="));
     }
 
     @Test

@@ -239,7 +239,7 @@ public class SettingsAdminServiceTest {
         assertEquals("OUT_OF_RANGE", outcome.getErrors().get(0).getCode());
         assertEquals(0, store.writes);
         assertEquals(List.of("WARN sudo: SETTINGS_SAVE_REFUSED reason=INVALID user=root ip=192.0.2.10"
-                + " fields=[elevation.durationSeconds OUT_OF_RANGE]"), audit.lines());
+                + " fields=[elevation.durationSeconds:OUT_OF_RANGE]"), audit.lines());
     }
 
     @Test
@@ -430,7 +430,7 @@ public class SettingsAdminServiceTest {
         assertEquals("removeKeys INVALID_INPUT", outcome.getErrors().get(0).toString());
         assertEquals(0, store.writes);
         assertEquals(List.of("WARN sudo: SETTINGS_SAVE_REFUSED reason=INVALID user=root ip=192.0.2.10"
-                + " fields=[removeKeys INVALID_INPUT]"), audit.lines());
+                + " fields=[removeKeys:INVALID_INPUT]"), audit.lines());
     }
 
     // ---------------------------------------------------------------- C2-6: omitted fields and the address of a client

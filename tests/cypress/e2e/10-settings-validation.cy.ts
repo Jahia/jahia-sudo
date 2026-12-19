@@ -151,7 +151,7 @@ describe('Sudo for Jahia - the checks of the page of the settings', () => {
             auditLines(INVALID_SAVE).then(after => {
                 expect(after.count).to.be.greaterThan(countBefore);
                 expect(after.lines[after.lines.length - 1], 'the audit names the field, never the value').to.contain(
-                    'fields=[elevation.durationSeconds OUT_OF_RANGE]'
+                    'fields=[elevation.durationSeconds:OUT_OF_RANGE]'
                 );
             })
         );
