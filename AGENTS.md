@@ -11,7 +11,7 @@ The Java sources are in `src/main/java/org/jahia/community/sudo/`.
 | Package | Role |
 | -- | -- |
 | `admin` | The settings API: `SettingsAdminService` reads and saves the settings. `SettingsValidator` checks a form, and `JcrAccessCheck` checks the permission `adminSudo`. `ConfigChangeTracker`, `ChangeNotifier`, `ChangeMail` and `SettingsSnapshot` follow each change and send its mail. `ClusterChanges` and `UnannouncedChanges` name the author of a change that another node saved. `ConfigChange` holds one change and its origin. |
-| `audit` | `SudoAudit` writes each audit event with cleaned values. `SafeText` names the characters that the audit and the mail replace. |
+| `audit` | `SudoAudit` writes each audit event with cleaned, quoted values. `AuditList` holds a list that is already written, and `Silenced` adds the count of lines left out. `SafeText` names the characters that the audit and the mail replace. |
 | `cluster` | The messages between the nodes of a cluster. `SudoCluster` sends and receives them on the cluster topic of Jahia. `ClusterMessage`, `MessageKind`, `EpochReason` and `MessageFields` define and validate them. `IgnoredMessages` limits the audit of the messages that the module ignores. `ClusterRole` tells the node and the processing node. |
 | `command` | The Karaf commands `sudo:status` and `sudo:revoke-all`. |
 | `config` | `SudoSettings` reads the configuration and gathers the warnings, which `IssueCode` names. `FilePlaceholders` finds the placeholders that the file writes, and audits a file that it cannot read. `KarafDataFile` keeps a small file in the data directory of Karaf. |
@@ -106,7 +106,16 @@ A change must keep each of these rules.
 - For this reason a WebSocket handshake is not elevated.
 - A proof is always about the real user. The module looks for a rule before it checks a proof.
 - A request that brings its own credentials is never elevated.
-- Every refusal and every grant goes through `SudoAudit`, with cleaned values.
+- Every refusal and every grant goes through `SudoAudit`, with cleaned values. `SudoAudit` writes a
+  value bare only when it is not empty and holds no white space, no `=`, no `"` and no `\`. It quotes
+  any other value, with a backslash before `\` and `"`. A caller cannot skip this. A module-built text
+  with spaces or `=` is never one value: write separate `{}` fields, with the key in the format. Use
+  `SudoAudit.list` for a list: its result is not quoted again. Use `SudoAudit.cleanText` outside an
+  audit line.
+- The audit never cuts a value without saying so: a value over 200 characters ends with `(+N)`, after
+  the closing quote when it is quoted. The line `REQUEST` has the raw `uri` and the mapped `path`.
+- The audit writes at most 10 refusals a minute for requests with no signed-in user. The next line adds
+  `silenced`. The refusal of a signed-in user is always written.
 - The audit log never holds a proof.
 - The rules of the root login apply in the valve and in the servlet filter.
 - A value that the module cannot use never gives more access. A value with a placeholder `${` is

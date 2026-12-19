@@ -1124,8 +1124,8 @@ logger to a file of its own in `log4j2.xml` to keep the events apart from the se
 | Event | Level | When the module writes it |
 | -- | -- | -- |
 | `GRANTED` | INFO | An elevation starts. The event names the real user, the target account, the rule and the type of proof. |
-| `REFUSED` | WARN | The module refuses an elevation. The event gives the reason. |
-| `REQUEST` | INFO | A request runs as the target account. The event names the real user, the method and the URI. |
+| `REFUSED` | WARN | The module refuses an elevation. The event gives the reason. The module always writes the refusal of a signed-in user. It writes 10 refusals a minute at most for requests with no signed-in user (`user=-`). The next line after a pause adds `silenced=<number>`, the number of lines that it did not write. |
+| `REQUEST` | INFO | A request runs as the target account. The event names the real user, the method, the URI and the path. `uri` is the raw URI of the request. `path` is the path that the container maps the request on: the servlet path, then the path info if there is one. A long `uri` that starts with padding is cut, so read `path` too. |
 | `ACCESS_CHECK` | INFO | The access check of the system tools runs as the target account. |
 | `ENDED` | INFO | An elevation ends before the user asks for it. The event gives the reason, such as an elevation granted more than 60 seconds in the future of the clock of the node. |
 | `DROPPED` | INFO | The user ends the elevation. |
@@ -1191,6 +1191,24 @@ The event `NOTIFICATION_NOT_SENT` has one of these values in `reason`:
 
 The audit log names the changed keys, never their values. The mail holds the values. A list of names
 that does not fit in one value ends with `(+N more)`, so the log never cuts a list without saying so.
+
+### Form of a value
+
+Each event is a line of fields, `name=value`, that a person or a tool can split. A client can choose
+some values, such as the target account of an elevation or an address. The module writes each value so
+that a client cannot add a field to a line.
+
+- The module replaces each control, format and separator character with `_`.
+- A value is bare when it is not empty and holds no space, no `=`, no `"` and no `\`. A space is any
+  character that Java counts as white space or as a space, such as U+00A0.
+- Any other value is written between double quotes. A `\` and a `"` inside it each get a backslash.
+  A target `root proof=totp` is written `target="root proof=totp"`: one value, not two fields.
+- The empty text is written `""`. A missing value is written `-`.
+- A value that is longer than 200 characters is cut. The marker `(+N)` follows it, with no space,
+  and N is the number of characters left out. A quoted value has the marker after the closing quote:
+  `uri="/a b/c"(+35)`. The log never cuts a value without saying so.
+- A list is written `[a, b]`. An item follows the same rules, and an item that holds `,`, `[` or `]` is
+  quoted too. A list that does not fit ends with `(+N more)`. The line does not quote the list again.
 
 During an elevated request, each line of the server log can also show the real user. The module
 sets the logging context key `sudo` to a value such as `alice as root`. Add `%X{sudo}` to the
