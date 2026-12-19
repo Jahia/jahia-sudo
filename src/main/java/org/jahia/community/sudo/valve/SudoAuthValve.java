@@ -1,5 +1,6 @@
 package org.jahia.community.sudo.valve;
 
+import org.jahia.community.sudo.audit.RequestPaths;
 import org.jahia.community.sudo.audit.SudoAudit;
 import org.jahia.community.sudo.config.SudoSettings;
 import org.jahia.community.sudo.elevation.ElevationService;
@@ -216,9 +217,9 @@ public class SudoAuthValve extends BaseAuthValve {
     private static void auditRefusal(String via, HttpServletRequest request, RootLoginSettings rootLogin) {
         // "address" is what the allow-list was asked about, and "remote" what the container gives:
         // they differ behind a proxy, and "address=-" means that the module knows no address.
-        SudoAudit.warn("sudo: ROOT_LOGIN_REFUSED via={} address={} remote={} method={} uri={}", via,
+        SudoAudit.warn("sudo: ROOT_LOGIN_REFUSED via={} address={} remote={} method={} uri={} path={}", via,
                 rootLogin.getClientAddressSource().resolve(request), request.getRemoteAddr(),
-                request.getMethod(), request.getRequestURI());
+                request.getMethod(), request.getRequestURI(), RequestPaths.mappedPath(request));
     }
 
     /**
@@ -244,8 +245,9 @@ public class SudoAuthValve extends BaseAuthValve {
         }
         elevationService.resolve(request, user).ifPresent(active -> {
             authContext.getSessionFactory().setCurrentUser(active.getTargetUser());
-            SudoAudit.info("sudo: ACCESS_CHECK user={} target={} method={} uri={}", user.getUsername(),
-                    active.getTargetUser().getUsername(), request.getMethod(), request.getRequestURI());
+            SudoAudit.info("sudo: ACCESS_CHECK user={} target={} method={} uri={} path={}", user.getUsername(),
+                    active.getTargetUser().getUsername(), request.getMethod(), request.getRequestURI(),
+                    RequestPaths.mappedPath(request));
         });
     }
 }

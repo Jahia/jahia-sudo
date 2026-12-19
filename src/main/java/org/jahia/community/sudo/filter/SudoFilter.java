@@ -3,6 +3,7 @@ package org.jahia.community.sudo.filter;
 import org.jahia.api.Constants;
 import org.jahia.bin.filters.AbstractServletFilter;
 import org.jahia.community.sudo.SudoConstants;
+import org.jahia.community.sudo.audit.RequestPaths;
 import org.jahia.community.sudo.audit.SudoAudit;
 import org.jahia.community.sudo.elevation.ActiveElevation;
 import org.jahia.community.sudo.elevation.ElevationService;
@@ -178,8 +179,9 @@ public class SudoFilter extends AbstractServletFilter {
     }
 
     private static void auditWebSocketNotElevated(HttpServletRequest request, JahiaUser realUser, JahiaUser targetUser) {
-        SudoAudit.info("sudo: WEBSOCKET_NOT_ELEVATED user={} target={} method={} uri={} ip={}", realUser.getUsername(),
-                targetUser.getUsername(), request.getMethod(), request.getRequestURI(), request.getRemoteAddr());
+        SudoAudit.info("sudo: WEBSOCKET_NOT_ELEVATED user={} target={} method={} uri={} path={} ip={}",
+                realUser.getUsername(), targetUser.getUsername(), request.getMethod(), request.getRequestURI(),
+                RequestPaths.mappedPath(request), request.getRemoteAddr());
     }
 
     /**
@@ -203,7 +205,7 @@ public class SudoFilter extends AbstractServletFilter {
         request.setAttribute(SudoConstants.REQUEST_ATTR_REAL_USER, realName);
         request.setAttribute(SudoConstants.REQUEST_ATTR_TARGET_USER, targetName);
         SudoAudit.info("sudo: REQUEST user={} target={} method={} uri={} path={} ip={}", realUser.getUsername(),
-                targetUser.getUsername(), request.getMethod(), request.getRequestURI(), mappedPath(request),
+                targetUser.getUsername(), request.getMethod(), request.getRequestURI(), RequestPaths.mappedPath(request),
                 request.getRemoteAddr());
         Collection<ScopeDefinition> scopesOfRealUser = copyOfCurrentScopes();
         try {
@@ -217,13 +219,6 @@ public class SudoFilter extends AbstractServletFilter {
         } finally {
             endElevatedRequest(request, realUser, targetUser, scopesOfRealUser);
         }
-    }
-
-    /** @return the path that the container maps the request on: the servlet path, then the path info if any */
-    static String mappedPath(HttpServletRequest request) {
-        String servletPath = request.getServletPath();
-        String pathInfo = request.getPathInfo();
-        return (servletPath == null ? "" : servletPath) + (pathInfo == null ? "" : pathInfo);
     }
 
     /** @return the API scopes that Jahia chose for the real user, or null when it chose none */
@@ -336,9 +331,9 @@ public class SudoFilter extends AbstractServletFilter {
     }
 
     private static void auditRootRefusal(String via, HttpServletRequest request, RootLoginSettings rootLogin) {
-        SudoAudit.warn("sudo: ROOT_LOGIN_REFUSED via={} address={} remote={} method={} uri={}", via,
+        SudoAudit.warn("sudo: ROOT_LOGIN_REFUSED via={} address={} remote={} method={} uri={} path={}", via,
                 rootLogin.getClientAddressSource().resolve(request), request.getRemoteAddr(),
-                request.getMethod(), request.getRequestURI());
+                request.getMethod(), request.getRequestURI(), RequestPaths.mappedPath(request));
     }
 
     /**
