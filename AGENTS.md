@@ -130,7 +130,8 @@ A change must keep each of these rules.
 - The page and the file use the same validation: `SettingsValidator` reads the form with
   `SudoSettings`.
 - A save needs the revision that the page read, and a risky change needs a confirmation. A change of
-  the address that the allowed addresses of root are compared with is a risky change.
+  the address that the allowed addresses of root are compared with is a risky change. Compare the
+  address that `ClientAddressSource` reads before and after the save, never the text of the keys.
 - The file `karaf/etc/org.jahia.community.sudo.cfg` stays the source of truth. A save goes through
   the ConfigurationAdmin and keeps what the module does not know.
 - A key that the file writes with a placeholder stays as the file writes it.
@@ -144,21 +145,30 @@ A change must keep each of these rules.
   expiry, for a reason that a later request may not see again. Every node then remembers the
   identifier until the expiry. A node refuses the record if a write of the session brings it back. A
   full list moves the epoch: the list never forgets an end.
-- A user gets 10 grants at most in the duration of an elevation plus 120 seconds, on every node and
-  across a restart. So one user never adds more than 10 ends to the list, and a full list needs at
-  least 410 users. The direct login of root has no budget.
+- A user gets 10 grants at most on each node in the duration of an elevation plus 120 seconds, also
+  across a restart. Each node checks the budget before the other nodes hear the grant, so the bound
+  is for each node. One user adds at most 10 ends to the list for each node. With N nodes, a full list
+  needs at least 4096 / (10 × N) users, rounded up. This is 410 users on a single server, and 205
+  users with 2 nodes.
+  The direct login of root has no budget. Only a revocation gives the budgets back.
+- The state file and the messages name a user of the budget by the SHA-256 digest of its path. Every
+  line that `RevocationStore` writes, and every field of every message, reads back whole. A message
+  that would pass 2048 characters is not built, and never cut.
 - A request never waits for a write of the file of revocation state. No file is written under the
   lock of `Revocation`.
 - State that the module cannot read ends every elevation. This covers a missing file, a file that is
   not valid and a Karaf with no data directory. It also covers an epoch more than one day in the
   future. A state that the module cannot write is removed, and `sudo:revoke-all` fails.
 - A cluster message never grants, extends or unlocks anything. It ends elevations, counts a failed
-  proof, counts a grant, names the author of a change or acknowledges a revocation.
+  proof, counts a grant, names the author of a change or acknowledges a revocation. A revocation
+  also gives the budgets of grants back.
 - A node of a cluster that cannot hear the revocations of the other nodes grants and honours no
   elevation. This holds from its start until another node answered, while it cannot listen, and
   while its messages fail. Messages that fail for 15 seconds make the node unavailable. With
-  `rootLogin = deny` and no allowed address, an unavailable node then ignores deny, so root is never
-  locked out. With allowed addresses, deny is kept. The audit line names the case.
+  `rootLogin = deny` and no key `rootLogin.allowedIps`, an unavailable node then ignores deny, so
+  root is never locked out. With the key, even empty or with addresses that the module refuses,
+  deny is kept. `RootLoginSettings.namesAllowedIps` is the only test of this. The audit line names
+  the case.
 - What the messages of other nodes cost a node is bounded: audit lines, writes of the state file and
   answers.
 - A cluster message is input: validate it, bound it and clean it before any component reads it. A
