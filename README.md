@@ -71,8 +71,8 @@ The module is a community module, so it has no Jahia module signature.
 - **Proof**: what the real user gives to prove their identity again.
 - **Rule**: one entry of the configuration that names who may act as which target account.
 - **Revision**: a hash of the values that the module reads. Every node computes the same revision
-  from the same settings. The settings page sends it back with a save, so that a save never
-  overwrites a change that the page did not show.
+  from the same settings. The settings page sends it back with a save. On one node, a save then never
+  overwrites a change that the page did not show. A cluster adds a limit: see [Limits](#limits).
 - **Revocation epoch**: a number that each node keeps. A revocation or a change of the settings moves
   it forward, and an elevation that carries an older epoch ends.
 - **Processing node**: the node of a cluster that Jahia names for the background work. It is the
@@ -254,10 +254,21 @@ The module also reads the file again to find the placeholder and to name it in t
 If the module cannot read the file again, the empty value stays, and the module still refuses it.
 The audit log then shows the line `CONFIG_FILE_UNREADABLE`.
 
-A user name, a group name and a target account cannot hold `|` or a control character. They cannot
-hold a format character or a Unicode separator of lines or paragraphs either. Format characters include the characters
-that change the direction of the text, and the characters of zero width. Such a name is refused as a
-name that holds characters that are not allowed.
+A user name, a group name and a target account cannot hold `|`. They cannot hold a character of one of
+these four Unicode categories either:
+
+- `Cc`: the control characters.
+- `Cf`: the format characters. They include the characters that change the direction of the text
+  and the soft hyphen (U+00AD). They also include the zero-width space (U+200B), the zero-width
+  joiners (U+200C and U+200D), the word joiner (U+2060) and the byte order mark (U+FEFF).
+- `Zl`: the line separator (U+2028).
+- `Zp`: the paragraph separator (U+2029).
+
+Such a name is refused as a name that holds characters that are not allowed. The module does not
+refuse other characters that look empty or look like another character. Examples are the space
+U+00A0, the Hangul filler U+3164 and a letter of another script. The audit log and the mail replace
+the four categories, and also each half of a surrogate pair. The categories come from the Unicode
+data of the JVM, so two JVMs of different versions can class a recent character in a different way.
 
 A key that the file writes with a placeholder that resolves to a value is used. A save of the
 settings page keeps such a key as it is, and the page cannot change it. Change it in the file.
@@ -278,6 +289,13 @@ Without a rule, nobody can start an elevation.
   site `acme`.
 - The module ignores the groups `guest`, `users` and `site-users`, because these groups hold every
   user.
+
+A rule that names a group gives its target account to whoever manages that group. A site
+administrator manages the groups of a site. A rule with `editors:acme` therefore gives its target
+account to each person that a site administrator of `acme` adds to the group `editors`. The module writes no
+audit line when the members of a group change, so its log does not show such a change. Name a group
+in a rule only when each person who manages it may also act as the target account. Review the members
+of such a group often.
 
 The members of the global group `sudoers` may act as root with their own password:
 
@@ -495,7 +513,13 @@ The module sends a mail in each of these cases:
   change happened while the module was not running.
 
 The module keeps the last settings that it saw in `karaf/data/jahia-sudo/last-settings.properties`.
-Each node keeps its own file. The first start after the installation sends no mail.
+Each node keeps its own file. The first start after the installation sends no mail and writes no line
+`SETTINGS_CHANGED`.
+
+On a first installation, Jahia can start the module before it installs the file that the module
+ships. A module may start with no configuration and find no file of the last settings. The first file
+that reaches it then is the start of the module, and not a change. Each later change is reported,
+also the removal of the file and the next file after it.
 
 A change that does not alter a key that the module reads sends no mail.
 
@@ -592,7 +616,9 @@ epoch that the granting node knew. A node honours the elevation when both condit
 - The epoch of the elevation is not older than the epoch of the node.
 
 The nodes keep the highest epoch that they hear of, so a node never compares an elevation with the
-clock of another node. The expiry time is the only value that depends on the clocks.
+clock of another node. Two values depend on the clocks: the expiry time, and the minimum age of a `totp` proof. The module
+compares the date of enrollment that the MFA modules wrote with the clock of the node that checks the
+proof. See [Age of an authenticator](#age-of-an-authenticator).
 
 ### An elevation that ends alone
 
@@ -651,13 +677,13 @@ each real user has a budget of grants:
   second at most. It ignores the others, and writes the audit line
   `CLUSTER_MESSAGE_IGNORED reason=GRANTED_OVER_BUDGET`.
 - The message and the file name a user by the SHA-256 digest of the JCR path, so a path of any
-  length fits. The file also keeps the path of a user that this node granted, cut to 200 characters,
-  with `_` for each control or format character.
+  length fits. The file also keeps the path of a user that this node granted, with `_` for each control
+  or format character. A path of more than 200 characters is cut there and ends with the marker `(+N)`.
 
-The command `sudo:revoke-all` gives every user the budget back. Each node that hears the revocation
-does the same. A node that learns the new epoch another way first keeps its budgets until the end of
-their window. Such a node missed the message, or got the epoch that a node sends every 30 seconds
-before it. The elevations end on that node too.
+The command `sudo:revoke-all` gives every user the budget back on the node of the command. Each other
+node does the same when the revocation moves its epoch. A node that learns the new epoch another way
+first keeps its budgets until the end of their window. Such a node missed the message, or got the
+epoch that a node sends every 30 seconds before it. The elevations end on that node too.
 
 An administrator who gets `ELEVATION_LIMIT` waits for the end of the window, or runs
 `sudo:revoke-all`, which also ends every elevation. A change of the settings keeps the budgets, and
@@ -677,13 +703,15 @@ The direct login of root has no budget: the budget counts elevations only.
 
 When the list is full all the same, the module still ends every elevation instead of forgetting an
 end. The audit line `ENDED_LIST_FULL` then names the 3 users with the most recent grants, as
-`largest-grants=<path>:<count>,...`. A user that only other nodes granted shows as
-`sha256:<first 16 characters of the digest>`.
+`largest-grants=[<path>:<count>, ...]`. A user that only other nodes granted shows as
+`sha256:<first 16 characters of the digest>`. The list writes each item whole. An item that does not
+fit in 200 characters is not cut: the list ends with `(+N more)` for the items that it leaves out.
 
 ### End of every elevation in a cluster
 
 The command `sudo:revoke-all` ends every elevation of the node, and it tells the other nodes. It also
-gives every user the budget of grants back, on each node that hears it.
+gives every user the budget of grants back on the node of the command. Another node does the same when
+the revocation moves its epoch. See [Budget of grants](#budget-of-grants).
 
 Each change of the settings reaches every node too: Jahia replicates the configuration, and the node that
 read the change also sends its epoch. Each node also sends its epoch every 30 seconds. A node that
@@ -794,6 +822,9 @@ writes 10 such lines a minute at most. The next line after a pause adds `silence
 - The count only refuses elevations. It never locks an account, and it never blocks root, because
   root cannot elevate.
 - A node tracks at most 10000 users. Past this number, a failure of another node adds no new user.
+- A failure for a user counts on the node that checked the proof only in two cases. The JCR path of
+  the user is longer than 512 characters, or it holds a format character. The message would not pass
+  the limits of a message.
 
 ### Mail about a change in a cluster
 
@@ -832,7 +863,8 @@ sent itself. There are seven kinds:
 
 No message can grant, extend or unlock anything. A message can end elevations, count a failed proof,
 count a grant, name the author of a change or acknowledge a revocation, and nothing else. An epoch
-with the reason `revoke` also gives the budgets of grants back. A message never changes the
+with the reason `revoke` also gives the budgets of grants back, on a node whose epoch it moves. A
+message never changes the
 settings.
 
 A message is input, so the module validates it before any component reads it:
@@ -880,8 +912,8 @@ Other audit lines come from the cluster:
   its file of revocation state. See [Restart of the module](#restart-of-the-module).
 
 A hostile member of the cluster can send false messages. A false message can end every elevation, and
-a false revocation gives every budget back. It can make the module refuse the elevations of a user
-for one window. It can put a false author on a
+a false revocation gives the budgets back on each node whose epoch it moves. A false message can also
+make the module refuse the elevations of a user for one window. It can put a false author on a
 change in the audit log and in the mail. No message can grant an elevation. A hostile member gains no
 power from this: it can already change the replicated configuration, which also ends every elevation
 and can add a rule.
@@ -946,16 +978,16 @@ When `success` is `false`, the field `error` holds one of these values:
 
 | Error | Meaning |
 | -- | -- |
-| `DISABLED` | The module is switched off. |
-| `NOT_SESSION_AUTHENTICATED` | The request is anonymous, or it did not sign in through an HTTP session. |
+| `DISABLED` | The module is switched off. A caller who is not signed in does not get this error: see the next line. |
+| `NOT_SESSION_AUTHENTICATED` | The request is anonymous, or it did not sign in through an HTTP session. This is the first test, so a caller who is not signed in gets this error whether the module is switched on or off. |
 | `ALREADY_ROOT` | The real user is the root account. |
 | `NOT_ALLOWED` | No rule lets this user act as this target account with this type of proof. |
 | `PROOF_UNAVAILABLE` | The server cannot check this type of proof, for example `totp` without the MFA modules. |
-| `PROOF_FAILED` | The proof is wrong, or the module does not accept it, for example an authenticator that is too recent. |
+| `PROOF_FAILED` | The proof is wrong, or the module does not accept it, for example an authenticator that is too recent. A verifier that fails, or that cannot load a class, also gives this error. |
 | `THROTTLED` | The user tried too many proofs in the window. |
 | `TARGET_UNAVAILABLE` | The target account does not exist or is locked. |
 | `CLUSTER_UNAVAILABLE` | This node of a cluster cannot hear the other nodes, so it grants no elevation. See [A node that cannot hear the others](#a-node-that-cannot-hear-the-others). |
-| `ELEVATION_LIMIT` | The user started too many elevations in a short time. The user waits for the end of the window. An administrator can run `sudo:revoke-all`, which ends every elevation and gives every budget back. See [Budget of grants](#budget-of-grants). |
+| `ELEVATION_LIMIT` | The user started too many elevations in a short time. The user waits for the end of the window. An administrator can run `sudo:revoke-all`, which ends every elevation. It gives the budgets back on the node of the command, and on each node whose epoch the revocation moves. See [Budget of grants](#budget-of-grants). |
 
 The module looks for a rule before it checks a proof. A user that no rule names always gets
 `NOT_ALLOWED`, and the module never checks a proof for such a user. Such a user also does not learn
@@ -1103,7 +1135,7 @@ server never sends.
 | Command | Effect |
 | -- | -- |
 | `sudo:status` | The command shows the settings, the rules, the state of the mail and the configuration warnings of the node. In a cluster, it also says whether the node hears the other nodes. While it cannot hear them, the command names the case of the direct login of root, such as `root-login=deny-kept`. The line `Direct login of root` then shows the login that applies on this node. |
-| `sudo:revoke-all` | The command ends every elevation, on every node of a cluster, and names the nodes that acknowledged it. It gives every user the budget of grants back. |
+| `sudo:revoke-all` | The command ends every elevation, on every node of a cluster, and names the nodes that acknowledged it. It gives every user the budget of grants back on the node of the command, and on each node whose epoch the revocation moves. |
 
 Both commands need the role `admin` of the Karaf console.
 
@@ -1126,17 +1158,19 @@ logger to a file of its own in `log4j2.xml` to keep the events apart from the se
 | `GRANTED` | INFO | An elevation starts. The event names the real user, the target account, the rule and the type of proof. |
 | `REFUSED` | WARN | The module refuses an elevation. The event gives the reason. The module always writes the refusal of a signed-in user. It writes 10 refusals a minute at most for requests with no signed-in user (`user=-`). The next line after a pause adds `silenced=<number>`, the number of lines that it did not write. |
 | `REQUEST` | INFO | A request runs as the target account. The event names the real user, the method, the URI and the path. `uri` is the raw URI of the request. `path` is the path that the container maps the request on: the servlet path, then the path info if there is one. A long `uri` that starts with padding is cut, so read `path` too. |
-| `ACCESS_CHECK` | INFO | The access check of the system tools runs as the target account. |
+| `ACCESS_CHECK` | INFO | The access check of the system tools runs as the target account. The event names the real user, the target account, the method, the `uri` and the `path`, as `REQUEST` does. |
 | `ENDED` | INFO | An elevation ends before the user asks for it. The event gives the reason, such as an elevation granted more than 60 seconds in the future of the clock of the node. |
 | `DROPPED` | INFO | The user ends the elevation. |
 | `REVOKED_ALL` | WARN | An operator runs `sudo:revoke-all`. In a cluster, the node of the command writes `via=command`, `node`, `acknowledged` and `silent`. The other nodes write `via=cluster` and `node`. The event adds `kept=false` when the node could not keep the revocation. |
 | `ELEVATIONS_ENDED` | INFO | A node ends its elevations because another node sent a newer epoch. The reason is a change of the settings, or the epoch that a node sends at its start and every 30 seconds. The reason `list_full` is for a full list of ended elevations. The event gives `via=cluster`, `node` and `reason`. |
 | `ELEVATION_ENDED` | INFO | A node learns from another node that elevations ended one by one. The event gives `via=cluster`, `node` and `count`. 10 lines a minute at most; then `silenced` gives the number of lines left out. |
 | `ENDED_ELEVATION_REFUSED` | INFO | A request carried an elevation that the module ended before. The request read the HTTP session before the end, or a write of the session brought the elevation back. The module refuses the elevation and removes it again. The event names the real user and the target account, once for each elevation on each node. A page that sends requests in parallel during a drop causes this line. |
-| `ENDED_LIST_FULL` | WARN | The list of the ended elevations is full. The node ends every elevation instead of forgetting one. The event adds `largest-grants`, the 3 users with the most recent grants and their counts. |
+| `ENDED_LIST_FULL` | WARN | The list of the ended elevations is full. The node ends every elevation instead of forgetting one. The event adds `largest-grants`, the 3 users with the most recent grants and their counts, as a list: `[<path>:<count>, ...]`. A user that does not fit whole is counted in `(+N more)`. |
 | `PROOF_FAILURE_COUNTED` | INFO | A node counts a failed proof that another node told. The event gives `via=cluster`, `node` and the `path` of the user. 10 lines a minute at most; then `silenced` gives the number of lines left out. |
-| `ROOT_LOGIN_REFUSED` | WARN | The module refuses root, because the direct login of root is denied. The event shows the address that the module compared, and the address that Tomcat gives. |
-| `WEBSOCKET_NOT_ELEVATED` | INFO | An elevated session opens a WebSocket. The event names the real user, the target account, the method, the URI and the address. |
+| `ROOT_LOGIN_REFUSED` | WARN | The module refuses root, because the direct login of root is denied. The event shows the address that the module compared, the address that Tomcat gives, the method, the `uri` and the `path`. |
+| `GRANT_NOT_STORABLE` | WARN | The proof was valid, but the elevation cannot be written in the HTTP session, because a path holds `\|`, the separator of the record. The event names the user and the target account. A `REFUSED reason=NOT_ALLOWED` line follows it, and such a user cannot elevate. |
+| `ENDED_NOT_ANNOUNCED` | WARN | A node of a cluster ended one elevation, and the message that tells the other nodes did not leave. The event names the path of the user and the target account. The other nodes can honour the elevation until they hear its end. See [An elevation that ends alone](#an-elevation-that-ends-alone). |
+| `WEBSOCKET_NOT_ELEVATED` | INFO | An elevated session opens a WebSocket. The event names the real user, the target account, the method, the `uri`, the `path` and the address. |
 | `SESSION_INVALIDATED` | ERROR | The module ends an HTTP session that holds the target account of its own elevation. |
 | `SETTINGS_CHANGED` | INFO | The configuration changed. The event gives `via`, `user` and the names of the changed keys. |
 | `SETTINGS_SAVE_REFUSED` | WARN, or INFO for `CONFIRMATION_REQUIRED` | The settings API refuses a save. The event gives `reason`, `user` and `ip`. |
@@ -1239,7 +1273,9 @@ access check of the system tools guards, the answer is a redirect. The target of
 `<context>/cms/login`.
 
 The module refuses a login form or a Basic header that names root before Jahia checks the password.
-The answer is the same as the answer for a wrong password. The module reads a Basic header with the
+The answer is the same as the answer for a wrong password. This needs `SudoAuthValve` in front of the
+valve that checks the password. Another module can ask for the first place of the pipeline too, and
+the MFA modules do. See [Limits](#limits). The module reads a Basic header with the
 decoder of the Jahia core, so the module and Jahia read the same user name.
 
 When the module reads the name, it ignores the case of the letters and the spaces around the name.
@@ -1363,6 +1399,8 @@ The Karaf command `sudo:status` shows where the module reads the address.
   `yarn build:production`. Webpack builds the front end with Module Federation, and writes it to
   `src/main/resources/javascript/apps`. Git ignores this folder.
 - `-DskipTests` skips the Java tests and the front-end tests.
+- The production build writes no source map: the jar holds no file `.map`. The development build
+  writes them.
 - Vitest writes its coverage report to `target/coverage/lcov.info`, and JaCoCo writes
   `target/site/jacoco/jacoco.xml`. The properties `sonar.*` of `pom.xml` give both reports and the
   source folders to SonarQube.
@@ -1623,6 +1661,31 @@ The cluster suite does not cover these cases:
   the elevation on time in any case, because it checks the time at each request.
 - A save of the settings ends every elevation, also the elevation of the user who saves. If the
   elevation gave the user the access to the page, the user must elevate again.
+- A save of the settings takes a lock on the node where it runs. It compares the revision with the
+  configuration that this node reads. In a cluster, two users can save on two nodes at the same time,
+  and both saves can pass. A node can also accept a save of a page that was read before the node
+  received a change of another node. The later write wins, and the page did not show the change that
+  the write overwrites. The audit log shows both changes.
+- A failed save on one node of a cluster leaves its author announced on the other nodes for 60
+  seconds. A change of the file with the same revision, made in this time, would show this author
+  instead of an unknown author. The node that failed forgets the announcement at once. A message that
+  tells the other nodes would change the format of the cluster messages, so the module does not send it.
+- A message `saved` can be ignored in a cluster whose nodes run JVMs of different versions. The module
+  checks the text of a message with the Unicode data of the JVM of the node that receives it. A
+  character that a newer JVM classes as a format character can pass on an older JVM. A message that
+  holds it is then not valid on the newer node, which reports the change as a change of the file.
+- A failure of a proof counts on one node only for some users. Their JCR path is longer than 512
+  characters, or it holds a format character. See [Failed proofs](#failed-proofs).
+- A user whose JCR path holds `|` cannot elevate: the record of an elevation uses `|` as its
+  separator. The module refuses the elevation after the proof and writes `GRANT_NOT_STORABLE`.
+- A rule that names a group trusts whoever manages the group. A site administrator manages the groups
+  of a site, and the module writes no audit line when a membership changes. See [Rules](#rules).
+- The refusal of the login of root before Jahia checks the password needs `SudoAuthValve` in front
+  of the valve that checks the password. The valve asks for the first place of the pipeline, and
+  another module can ask for the same place: the MFA modules do. This module does not set the order
+  of two valves at the same place. If another valve runs first, the module refuses root after the
+  pipeline, when the password was already checked. The check of the servlet filter does not depend on
+  this order.
 - The settings page edits the file through the ConfigurationAdmin of OSGi. If no file of `karaf/etc`
   holds the configuration, Karaf alone keeps the change, and it can lose the change when the module
   is installed again.
@@ -1704,6 +1767,8 @@ The cluster suite does not cover these cases:
 ## Security properties
 
 - A proof is always about the real user. The password of the target account is never used.
+- A rule that names a group gives its target account to whoever manages that group. The module
+  writes no audit line when a membership changes. See [Rules](#rules).
 - The module looks for a rule before it checks a proof.
 - The module never stores the target account in the HTTP session. If other code stores it there, the
   module ends the HTTP session.
@@ -1727,7 +1792,8 @@ The cluster suite does not cover these cases:
   key, the node keeps deny.
 - No user, and no small group of users, can end the elevations of other users by filling the list of
   ended elevations. A user gets 10 grants at most on each node in the window of the budget, also
-  across a restart. Only `sudo:revoke-all` gives the budgets back. See
+  across a restart. Only a revocation gives the budgets back: the command `sudo:revoke-all`, or the message of
+  another node that revokes. See
   [Budget of grants](#budget-of-grants).
 - A request never waits for a write of the file of revocation state.
 - Only the processing node sends the mail about a change. A single server is its own processing node.
@@ -1740,7 +1806,8 @@ The cluster suite does not cover these cases:
   restores it. `SudoShiroSessionFilter` keeps the login of the access check of the system tools out
   of the HTTP session, so this login never outlives an elevation.
 - The module applies the rules of the root login in the valve and in the servlet filter. The check
-  of the filter does not depend on the place of the valve.
+  of the filter does not depend on the place of the valve. The check of the valve before the password
+  does: see [Limits](#limits).
 - The audit log never holds a proof. The module removes control characters, format characters and
   Unicode separators of lines and paragraphs from each value that it writes in the audit log.
 - A proof must show more than the HTTP session shows. The module refuses an authenticator that the
@@ -1753,7 +1820,8 @@ The cluster suite does not cover these cases:
   rule never gives root or the `password` proof by mistake.
 - The settings page and the file use the same validation. The page refuses what the module would
   ignore or replace.
-- A save needs the revision that the page read, so it never overwrites a change that the page did not
-  show. A field that a save omits keeps its value. A risky change needs a confirmation.
+- A save needs the revision that the page read, so on one node it never overwrites a change that the
+  page did not show. In a cluster, two saves on two nodes at the same time can both pass: see
+  [Limits](#limits). A field that a save omits keeps its value. A risky change needs a confirmation.
 - The audit log and the mail never cut a value or a list without saying so. The audit log names the
   keys that changed, and never holds a value or a proof.

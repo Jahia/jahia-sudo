@@ -28,7 +28,8 @@ import java.util.function.Supplier;
  * <p>
  * A message of another node can only end elevations, count a failed proof or count a grant: it
  * never starts nor extends an elevation, and it never changes the settings. A revocation of every
- * elevation also gives each user its budget of grants back, as sudo:revoke-all does on its node. A
+ * elevation also gives each user its budget of grants back on a node whose epoch it moves, as
+ * sudo:revoke-all does on its own node. A
  * node that sends false messages can end every elevation, or refuse the elevations of a user for
  * one window: an operator of a node can already do both with sudo:revoke-all and with wrong
  * proofs. What such messages cost this node is bounded: a few audit lines a minute, one write of

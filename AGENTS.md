@@ -113,7 +113,8 @@ A change must keep each of these rules.
   `SudoAudit.list` for a list: its result is not quoted again. Use `SudoAudit.cleanText` outside an
   audit line.
 - The audit never cuts a value without saying so: a value over 200 characters ends with `(+N)`, after
-  the closing quote when it is quoted. The line `REQUEST` has the raw `uri` and the mapped `path`.
+  the closing quote when it is quoted. The lines `REQUEST`, `ACCESS_CHECK`, `WEBSOCKET_NOT_ELEVATED` and
+  `ROOT_LOGIN_REFUSED` have the raw `uri` and the mapped `path`, which `RequestPaths` builds. A list that `SudoAudit.list` writes holds each item whole or counts it in `(+N more)`.
 - The audit writes at most 10 refusals a minute for requests with no signed-in user. The next line adds
   `silenced`. The refusal of a signed-in user is always written.
 - The audit log never holds a proof.
@@ -170,7 +171,7 @@ A change must keep each of these rules.
   future. A state that the module cannot write is removed, and `sudo:revoke-all` fails.
 - A cluster message never grants, extends or unlocks anything. It ends elevations, counts a failed
   proof, counts a grant, names the author of a change or acknowledges a revocation. A revocation
-  also gives the budgets of grants back.
+  also gives the budgets of grants back, on each node whose epoch it moves.
 - A node of a cluster that cannot hear the revocations of the other nodes grants and honours no
   elevation. This holds from its start until another node answered, while it cannot listen, and
   while its messages fail. Messages that fail for 15 seconds make the node unavailable. With
@@ -186,6 +187,13 @@ A change must keep each of these rules.
 - A valid proof is never sent to the other nodes. A failed proof counts on every node, and it never
   blocks root.
 - Only the processing node sends the mail about a change. A single server is its own processing node.
+- The first file of a fresh installation is the start of the module, not a change: it writes no
+  `SETTINGS_CHANGED` and sends no mail. This holds only for a module that started with no key of its own
+  and found no `last-settings.properties`. Every later change is reported, also the removal of the file.
+- A caller who is not signed in gets `NOT_SESSION_AUTHENTICATED` before any other refusal, also when the
+  module is disabled.
+- A rule that names a group trusts whoever manages the group, and the module writes no audit line when a
+  membership changes. Say so wherever the docs describe such a rule.
 
 ## Conventions for tests
 
