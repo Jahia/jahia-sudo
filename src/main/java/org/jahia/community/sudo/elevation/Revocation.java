@@ -1,5 +1,6 @@
 package org.jahia.community.sudo.elevation;
 
+import org.jahia.community.sudo.audit.AuditList;
 import org.jahia.community.sudo.audit.Silenced;
 import org.jahia.community.sudo.audit.SudoAudit;
 import org.jahia.community.sudo.cluster.EndedElevation;
@@ -433,7 +434,7 @@ final class Revocation {
     }
 
     private void auditListFull(long now, long silenced) {
-        String largest = largestGrants(now);
+        AuditList largest = largestGrants(now);
         String line = "sudo: ENDED_LIST_FULL size={} every elevation is ended instead of forgetting an ended one";
         if (largest == null) {
             SudoAudit.warn(Silenced.format(line, silenced), Silenced.values(silenced, MAX_ENDED));
@@ -443,16 +444,18 @@ final class Revocation {
         }
     }
 
-    /** @return the users with the most grants that an ended elevation of the list can come from, for the audit, or null when none */
-    private String largestGrants(long now) {
+    /**
+     * @return the users with the most grants that an ended elevation of the list can come from, as
+     *         "path:count" items; an item that does not fit whole is counted in "(+N more)", never cut. Null when none.
+     */
+    private AuditList largestGrants(long now) {
         List<Map.Entry<String, Integer>> largest = grants.largest(now - MAX_ENDED_LIFE_MILLIS, LARGEST_IN_THE_AUDIT);
         if (largest.isEmpty()) {
             return null;
         }
-        StringBuilder text = new StringBuilder();
-        largest.forEach(entry -> text.append(text.length() == 0 ? "" : ",").append(entry.getKey())
-                .append(':').append(entry.getValue()));
-        return text.toString();
+        List<String> items = new ArrayList<>(largest.size());
+        largest.forEach(entry -> items.add(entry.getKey() + ':' + entry.getValue()));
+        return SudoAudit.list(items);
     }
 
     /** @return when the node forgets an ended elevation: after its expiry and a margin, and never later than the longest elevation */

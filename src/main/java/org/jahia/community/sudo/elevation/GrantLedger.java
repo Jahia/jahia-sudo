@@ -1,6 +1,7 @@
 package org.jahia.community.sudo.elevation;
 
 import org.jahia.community.sudo.audit.SafeText;
+import org.jahia.community.sudo.audit.SudoAudit;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -31,8 +32,10 @@ import java.util.regex.Pattern;
  */
 final class GrantLedger {
 
-    /** The longest path that the ledger keeps for the audit, in characters. */
+    /** The longest part of a path that the ledger keeps for the audit, in characters. */
     static final int MAX_LABEL_LENGTH = 200;
+    /** A label that leaves characters out ends with "(+N)", and N has at most this many digits. */
+    private static final Pattern CUT_MARKER = Pattern.compile("\\(\\+[0-9]{1,10}\\)");
     private static final Pattern DIGEST = Pattern.compile("[0-9a-f]{64}");
     private static final char[] HEX = "0123456789abcdef".toCharArray();
     private static final int NIBBLE_BITS = 4;
@@ -72,15 +75,23 @@ final class GrantLedger {
         return value != null && DIGEST.matcher(value).matches();
     }
 
-    /** @return the path for the audit: cut to {@link #MAX_LABEL_LENGTH}, each character that hides text replaced */
+    /**
+     * @return the path for the audit: each character that hides text replaced, and a path over
+     *         {@link #MAX_LABEL_LENGTH} cut there and ended with the marker "(+N)" for the N characters left out
+     */
     static String label(String path) {
-        String cut = path.length() > MAX_LABEL_LENGTH ? path.substring(0, MAX_LABEL_LENGTH) : path;
-        return SafeText.replaceUnsafe(cut, '_');
+        return SudoAudit.cleanText(path);
     }
 
     /** @return true if the value is a path that {@link #label(String)} gives: the file holds no other */
     static boolean isLabel(String value) {
-        return value != null && value.length() <= MAX_LABEL_LENGTH && value.codePoints().noneMatch(SafeText::isUnsafe);
+        if (value == null || value.codePoints().anyMatch(SafeText::isUnsafe)) {
+            return false;
+        }
+        if (value.length() <= MAX_LABEL_LENGTH) {
+            return true;
+        }
+        return CUT_MARKER.matcher(value.substring(MAX_LABEL_LENGTH)).matches();
     }
 
     /**

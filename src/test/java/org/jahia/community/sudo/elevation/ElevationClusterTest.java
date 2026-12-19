@@ -425,7 +425,7 @@ public class ElevationClusterTest {
         // The line names the users with the most grants: alice elevated once, and both nodes heard of it.
         assertTrue(audit.lines().toString(), audit.lines().contains("WARN sudo: ENDED_LIST_FULL size="
                 + Revocation.MAX_ENDED + " every elevation is ended instead of forgetting an ended one"
-                + " largest-grants=" + ALICE_PATH + ":1"));
+                + " largest-grants=[" + ALICE_PATH + ":1]"));
         assertTrue(audit.lines().toString(), audit.lines().stream().anyMatch(line ->
                 line.startsWith("INFO sudo: ELEVATIONS_ENDED via=cluster node=node-") && line.contains("reason=list_full")));
         assertTrue("a new elevation works", nodeA.elevate(request, "password", "s3cret", null).isSuccess());

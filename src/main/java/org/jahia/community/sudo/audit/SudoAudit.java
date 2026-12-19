@@ -96,15 +96,16 @@ public final class SudoAudit {
         if (whole.length() <= MAX_LENGTH) {
             return new AuditList(whole);
         }
+        // The room for "(+N more)" is the one of the worst case, N being every item.
+        int tailLength = (", (+" + texts.size() + " more)]").length();
         StringBuilder shown = new StringBuilder("[");
         int count = 0;
         for (String text : texts) {
-            String tail = ", (+" + (texts.size() - count - 1) + " more)]";
-            if (shown.length() + text.length() + tail.length() > MAX_LENGTH) {
-                break;
+            // An item that does not fit whole is left out and counted: it never hides the shorter ones after it.
+            if (shown.length() + text.length() + tailLength <= MAX_LENGTH) {
+                shown.append(text).append(", ");
+                count++;
             }
-            shown.append(text).append(", ");
-            count++;
         }
         return new AuditList(shown.append("(+").append(texts.size() - count).append(" more)]").toString());
     }

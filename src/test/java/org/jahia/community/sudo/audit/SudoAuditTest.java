@@ -142,6 +142,11 @@ public class SudoAuditTest {
         assertEquals("[(+1 more)]", SudoAudit.list(List.of("x".repeat(500))).toString());
     }
 
+    @Test
+    public void anItemThatDoesNotFitDoesNotHideTheShorterOnesAfterIt() {
+        assertEquals("[a, b, (+1 more)]", SudoAudit.list(List.of("a", "x".repeat(500), "b")).toString());
+    }
+
     private String written(Object value) {
         SudoAudit.info("v={}", value);
         return trail.lines().get(trail.lines().size() - 1).substring("INFO v=".length());

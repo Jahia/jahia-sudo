@@ -549,8 +549,8 @@ public class RevocationTest {
         }
 
         assertEquals(List.of("WARN sudo: ENDED_LIST_FULL size=" + Revocation.MAX_ENDED
-                + " every elevation is ended instead of forgetting an ended one largest-grants=" + ALICE + ":"
-                + Revocation.MAX_GRANTS + ",/users/ab/ops_admin_:1"), audit.lines());
+                + " every elevation is ended instead of forgetting an ended one largest-grants=[" + ALICE + ":"
+                + Revocation.MAX_GRANTS + ", /users/ab/ops_admin_:1]"), audit.lines());
     }
 
     @Test
@@ -562,8 +562,8 @@ public class RevocationTest {
         }
 
         assertEquals(List.of("WARN sudo: ENDED_LIST_FULL size=" + Revocation.MAX_ENDED
-                + " every elevation is ended instead of forgetting an ended one largest-grants=sha256:"
-                + GrantLedger.digest(BOB).substring(0, 16) + ":1"), audit.lines());
+                + " every elevation is ended instead of forgetting an ended one largest-grants=[sha256:"
+                + GrantLedger.digest(BOB).substring(0, 16) + ":1]"), audit.lines());
     }
 
     @Test
@@ -669,8 +669,44 @@ public class RevocationTest {
         }
 
         assertEquals(List.of("WARN sudo: ENDED_LIST_FULL size=" + Revocation.MAX_ENDED
-                + " every elevation is ended instead of forgetting an ended one largest-grants=" + ALICE + ":"
-                + Revocation.MAX_GRANTS + "," + BOB + ":3"), audit.lines());
+                + " every elevation is ended instead of forgetting an ended one largest-grants=[" + ALICE + ":"
+                + Revocation.MAX_GRANTS + ", " + BOB + ":3]"), audit.lines());
+    }
+
+    @Test
+    public void aLongPathIsCutWithAMarkerAndTheStoreReadsItBack() throws IOException {
+        String longPath = "/users/" + "x".repeat(300);
+
+        String label = GrantLedger.label(longPath);
+
+        assertEquals(longPath.substring(0, 200) + "(+107)", label);
+        assertTrue(GrantLedger.isLabel(label));
+        assertFalse("a cut without a marker", GrantLedger.isLabel("a".repeat(201)));
+        assertFalse("a marker that is not a number", GrantLedger.isLabel("a".repeat(200) + "(+x)"));
+        Map<String, GrantLedger.Kept> grants = Map.of(GrantLedger.digest(longPath), new GrantLedger.Kept(List.of(5L), label));
+        store.write(new RevocationStore.Kept(7L, SETTINGS, List.of(), grants));
+        assertEquals(label, store.read().orElseThrow().getGrants().get(GrantLedger.digest(longPath)).getLabel());
+    }
+
+    @Test
+    public void aFullListNamesEachUserWholeOrCountsItOut() {
+        revocation.load();
+        String longPath = "/users/" + "x".repeat(300);
+        for (int i = 0; i < 5; i++) {
+            revocation.reserveGrant(longPath, WINDOW);
+        }
+        for (int i = 0; i < 2; i++) {
+            revocation.reserveGrant(ALICE, WINDOW);
+        }
+        revocation.reserveGrant(BOB, WINDOW);
+        for (int i = 0; i <= Revocation.MAX_ENDED; i++) {
+            revocation.rememberEnded(new EndedElevation(id(i), now + 900_000L, revocation.current()), false);
+        }
+
+        // The user with the longest path does not fit whole: no item is cut in the middle, the others stay and the line counts it.
+        assertEquals(List.of("WARN sudo: ENDED_LIST_FULL size=" + Revocation.MAX_ENDED
+                + " every elevation is ended instead of forgetting an ended one largest-grants=[" + ALICE + ":2, " + BOB + ":1, (+1 more)]"),
+                audit.lines());
     }
 
     @Test
