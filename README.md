@@ -540,10 +540,48 @@ a single server, the module sends no message to other nodes and writes no line a
 - Sticky sessions are the recommended practice. They send the requests of a session to the same node.
 - The module `distributed-sessions` replicates the HTTP session. Jahia advises it for production.
   A request of the same session can then reach another node, at a failover at least.
+- A new user must reach the JCR of a node before a request names this user on that node. Jahia
+  copies a new user to the other nodes in a few seconds. In the test stack, this took 2.5 to 3.7
+  seconds. A request that is too early can sign the user out for 600 seconds. See
+  [A new user on another node](#a-new-user-on-another-node).
 - The clocks of the nodes must be synchronized. An elevation ends at a time that each node compares
   with its own clock. A node ends an elevation that another node granted more than 60 seconds in the
   future of its own clock. The audit line `ENDED` names the difference. A node that is behind by
   less than 60 seconds still extends an elevation by its difference.
+
+### A session on another node
+
+The module `distributed-sessions` 5.0.1 saves a session before the response leaves the node. The
+other node reads the session, and an elevation in it, at the next request. The tests measured no
+delay.
+
+The module changes the identifier of the session when an elevation starts. The old identifier ends
+at once on every node. A request that still sends the old cookie, for example a request in
+parallel, runs as guest. The next requests send the new cookie. An end of an elevation keeps the
+identifier.
+
+### A new user on another node
+
+This behaviour comes from the Jahia core: it is the same with the module stopped. Jahia keeps the
+path of each user in a cache, and it copies each new entry to the other nodes. The copies leave
+about once a second.
+
+A node that looks up a user that its JCR does not hold yet caches "no such user" for 600 seconds.
+Suppose that a user is created on node A, and that node B looks this user up within about a second.
+The two cache entries then cross:
+
+- Node B gets the entry of node A. It knows the user once its JCR holds the user.
+- Node A gets the entry "no such user" of node B, and keeps it for 600 seconds.
+
+Until then, node A does not know the user. A session of this user is guest on node A, and the user
+cannot sign in there. The session itself stays in the shared store. A call to
+`JahiaUserManagerService.clearNonExistingUsersCache()` on node A ends this state, and the session
+works again.
+
+A load balancer with sticky sessions sends the requests of one session to one node. Sticky sessions
+do not cover every case: another client or a failover can still name the new user on another node.
+A flow that creates a user and uses the user at once must keep its requests on the node that created
+the user. Such a flow can also wait until the other nodes find the user in their JCR.
 
 ### An elevation follows its session
 
@@ -617,7 +655,11 @@ each real user has a budget of grants:
   with `_` for each control or format character.
 
 The command `sudo:revoke-all` gives every user the budget back. Each node that hears the revocation
-does the same. An administrator who gets `ELEVATION_LIMIT` waits for the end of the window, or runs
+does the same. A node that learns the new epoch another way first keeps its budgets until the end of
+their window. Such a node missed the message, or got the epoch that a node sends every 30 seconds
+before it. The elevations end on that node too.
+
+An administrator who gets `ELEVATION_LIMIT` waits for the end of the window, or runs
 `sudo:revoke-all`, which also ends every elevation. A change of the settings keeps the budgets, and
 so do a full list and the epoch that a node sends every 30 seconds:
 
@@ -1441,7 +1483,12 @@ run one stack at a time: two Jahia nodes are heavy. The stack holds these parts:
   replicates the HTTP sessions, so one session cookie works on both nodes.
 
 The specs send each request to the node that they choose, with the same session cookie. No load
-balancer sits in front of the nodes. The files are `docker-compose.cluster.yml`, `set-env.cluster.sh`,
+balancer sits in front of the nodes. The specs create their users on the processing node. The helper
+`createAccounts` then waits until each node finds every user in its own JCR. It never looks a user
+up through the cache of Jahia, see [A new user on another node](#a-new-user-on-another-node).
+After this wait, the specs expect both nodes to see a new session at once.
+
+The files are `docker-compose.cluster.yml`, `set-env.cluster.sh`,
 `ci.startup.cluster.sh`, `env.run.cluster.sh` and `provisioning-manifest-cluster.yml` in `tests/`, and
 the specs are in `tests/cypress/cluster/`.
 
@@ -1516,6 +1563,12 @@ The cluster suite does not cover these cases:
 - In a cluster, another node honours an elevation only if it holds the same revision of the settings.
   Its epoch must not be newer. Jahia must replicate the configuration, and the clocks must be
   synchronized for the expiry. Use sticky sessions and the module `distributed-sessions`.
+- In a Jahia cluster, a new user can be unknown for 600 seconds on the node that created it. This
+  happens if another node looks the user up within about a second of the creation. A session of
+  this user is then guest on that node, with or without this module. See
+  [A new user on another node](#a-new-user-on-another-node).
+- A grant gives the session a new identifier. A request that still sends the old cookie, such as a
+  request in parallel with the grant, runs as guest.
 - The count of attempts is in the memory of each node. A restart of the node clears it. In a cluster,
   a wrong proof on one node counts on every node, but a valid proof clears the count on one node only.
 - If `sudo:revoke-all` fails because the other nodes could not be told, it ended the elevations of one

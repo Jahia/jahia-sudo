@@ -682,8 +682,10 @@ public class ElevationService {
     /**
      * Ends every elevation, on every node of a cluster: the other nodes get the new epoch of this
      * node. Each record is removed from its session at the next request of that session. Each user
-     * gets its budget of grants back, on every node that the new epoch reaches. In a cluster, it
-     * waits a few seconds for the nodes that this node heard lately to acknowledge it.
+     * gets its budget of grants back, on this node and on every node that hears the revocation
+     * itself. A node that learns the new epoch another way first, from the periodic epoch for
+     * example, ends the elevations and keeps its budgets until the end of their window. In a
+     * cluster, it waits a few seconds for the nodes that this node heard lately to acknowledge it.
      *
      * @return which nodes the revocation reached, and whether this node kept it for its next start
      */
