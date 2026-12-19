@@ -78,6 +78,9 @@ mkdir -p "${RESULTS}"
 
 echo "$(stamp) == Start of the cluster"
 # Each run starts from a new cluster: a run before can leave a configuration that refuses root.
+# Every container of a run before goes first. A browsing node that still runs would join the new
+# processing node, and Cellar would give it the state of the old cluster.
+docker compose down --volumes --remove-orphans || exit 1
 docker compose up --detach --force-recreate --renew-anon-volumes mariadb mailpit jahia || exit 1
 wait_node "${CLUSTER_PROCESSING_PORT}" || exit 1
 # The browsing node joins once the processing node runs.

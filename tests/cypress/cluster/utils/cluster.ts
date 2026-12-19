@@ -91,35 +91,10 @@ const send = <T>(node: JahiaNode, session: Session, options: Partial<Cypress.Req
         });
 };
 
-/** How long distributed-sessions may take to show a new session to the other node. */
-const SESSION_SHARING_PATIENCE_MS = 20000;
-
-/** Waits until the node sees the user for the session. */
-const waitForIdentityOn = (node: JahiaNode, session: Session, expected: string): void => {
-    const deadline = Date.now() + SESSION_SHARING_PATIENCE_MS;
-    const attempt = (): void => {
-        whoAmIOn(node, session).then(name => {
-            if (name === expected) {
-                return;
-            }
-
-            if (Date.now() > deadline) {
-                throw new Error(`The ${node.label} still sees ${name} instead of ${expected}`);
-            }
-
-            // eslint-disable-next-line cypress/no-unnecessary-waiting
-            cy.wait(POLL_MS, {log: false});
-            attempt();
-        });
-    };
-
-    attempt();
-};
-
 /**
- * Signs the user in on the node, through the login form. It checks that the node knows the user,
- * then waits until the other node knows the session too: distributed-sessions can take a moment
- * to show a new session to the other node. Every later check of the specs is immediate.
+ * Signs the user in on the node, through the login form. Both nodes must see the user at once:
+ * distributed-sessions saves the session before the response leaves the node. The user must exist
+ * on every node first, see waitForUserOnEveryNode.
  *
  * @param otherNode the node that must know the session too; null when it is stopped
  */
@@ -135,7 +110,7 @@ export const signIn = (
     );
     expectIdentityOn(node, session, account.user);
     if (otherNode !== null) {
-        waitForIdentityOn(otherNode, session, account.user);
+        expectIdentityOn(otherNode, session, account.user);
     }
 };
 
@@ -247,6 +222,67 @@ export const groovyOn = (
         expect(output, `result of ${scriptFile} on the ${node.label}`).not.to.contain('SCRIPT_ERROR');
         return output;
     });
+
+/** What a node knows of a user, read by groovy/userOnNode.groovy. */
+interface UserOnNode {
+    /** The path of the user in the JCR of the node, or "none". */
+    jcr: string;
+    /** The entry of the user path cache of Jahia: "absent", "found" or "missing". */
+    cache: string;
+}
+
+const valueIn = (output: string, name: string): string => {
+    const match = new RegExp(`^${name}=(.*)$`, 'm').exec(output);
+    if (match === null) {
+        throw new Error(`No ${name} in the result of groovy/userOnNode.groovy: ${output}`);
+    }
+
+    return match[1];
+};
+
+const userOn = (node: JahiaNode, user: string): Cypress.Chainable<UserOnNode> =>
+    groovyOn(node, 'groovy/userOnNode.groovy', {USER_NAME: user}).then(output => ({
+        jcr: valueIn(output, 'JCR'),
+        cache: valueIn(output, 'CACHE')
+    }));
+
+/**
+ * Waits until every node finds the user in its own JCR. A new user reaches the JCR of the other node
+ * a few seconds after its creation. Until then, a lookup of the user on that node caches "no such
+ * user" for 600 seconds, and Jahia copies this entry to the other nodes. The node that created the
+ * user can keep it: the user is then unknown there, and each session of the user is guest. So no
+ * request may name a new user before this wait ends, and the wait never looks the user up through
+ * the cache.
+ */
+export const waitForUserOnEveryNode = (user: string, patienceMs: number = REPLICATION_PATIENCE_MS): void => {
+    [PROCESSING, BROWSING].forEach(node => {
+        let deadline = 0;
+        const attempt = (): void => {
+            userOn(node, user).then(known => {
+                if (known.jcr !== 'none' && known.cache !== 'missing') {
+                    return;
+                }
+
+                if (Date.now() > deadline) {
+                    throw new Error(
+                        `The ${node.label} does not know the user ${user}: JCR ${known.jcr}, cache ${known.cache}`
+                    );
+                }
+
+                // The JCR of a node has no event that Cypress could wait for: the spec asks again a bit later.
+                // eslint-disable-next-line cypress/no-unnecessary-waiting
+                cy.wait(POLL_MS, {log: false});
+                attempt();
+            });
+        };
+
+        // The patience starts when Cypress runs the wait, after the creation of the user.
+        cy.then(() => {
+            deadline = Date.now() + patienceMs;
+            attempt();
+        });
+    });
+};
 
 /** Runs a command of the Karaf console of one node, such as sudo:revoke-all. */
 export const karafOn = (node: JahiaNode, command: string): Cypress.Chainable<string> =>

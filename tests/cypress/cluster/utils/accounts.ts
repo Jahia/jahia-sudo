@@ -6,6 +6,7 @@
 import {grantRoles} from '@jahia/cypress';
 import {runGroovy, USER_PASSWORD, withRootHelpers} from '../../e2e/utils/sudo';
 import {serverRole, SETTINGS_PERMISSION} from '../../e2e/utils/settings';
+import {waitForUserOnEveryNode} from './cluster';
 
 /** A rule names this user: it may elevate to root. */
 export const OPERATOR = 'sudo-cluster-operator';
@@ -23,13 +24,19 @@ export const RULES: Record<string, string> = {
     'rule.operators.users': OPERATOR
 };
 
-/** Creates the accounts that do not exist yet. The phases of the cluster run share them. */
+/**
+ * Creates the accounts that do not exist yet, on the processing node. The phases of the cluster run
+ * share them. It returns once both nodes know every account: see waitForUserOnEveryNode.
+ */
 export const createAccounts = (users: string[] = []): void => {
-    [OPERATOR, EDITOR, ...users].forEach(user =>
+    const accounts = [OPERATOR, EDITOR, ...users];
+    accounts.forEach(user =>
         runGroovy('groovy/ensureUser.groovy', {USER_NAME: user, USER_SECRET: PASSWORD}).then(output =>
             expect(output, `account ${user}`).to.contain('EXISTS=true')
         )
     );
+    // The wait comes before the role: the browsing node may look up the user that the role names.
+    accounts.forEach(user => waitForUserOnEveryNode(user));
     serverRole('create', EDITOR_ROLE, [SETTINGS_PERMISSION, 'administrationAccess']);
     withRootHelpers(() => grantRoles('/', [EDITOR_ROLE], EDITOR, 'USER'));
 };

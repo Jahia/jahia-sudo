@@ -3,8 +3,8 @@ import {
     configureCluster,
     dropOn,
     elevateOn,
-    eventuallyIdentityOn,
     expectAuditOn,
+    expectIdentityOn,
     groovyOn,
     JahiaNode,
     karafOn,
@@ -85,8 +85,8 @@ describe('Sudo in a cluster - the budget of grants and the login of root while a
         signIn(PROCESSING, session, {user: TRAVELLER, pass: PASSWORD});
         for (let round = 1; round <= MAX_GRANTS; round++) {
             const node = round % 2 === 0 ? BROWSING : PROCESSING;
-            // An elevation and its end give the session a new identifier, which the other node learns a bit later.
-            eventuallyIdentityOn(node, session, TRAVELLER);
+            // An elevation gives the session a new identifier, which the other node reads at once.
+            expectIdentityOn(node, session, TRAVELLER);
             elevateOn(node, session, PASSWORD).then(result => {
                 expect(result.error, `error of the elevation ${round} on the ${node.label}`).to.eq(null);
                 expect(result.success, `elevation ${round} on the ${node.label}`).to.eq(true);
@@ -95,7 +95,7 @@ describe('Sudo in a cluster - the budget of grants and the login of root while a
         }
 
         [PROCESSING, BROWSING].forEach(node => {
-            eventuallyIdentityOn(node, session, TRAVELLER);
+            expectIdentityOn(node, session, TRAVELLER);
             elevateOn(node, session, PASSWORD).then(result => {
                 expect(result.success, `elevation beyond the budget on the ${node.label}`).to.eq(false);
                 expect(result.error, `error beyond the budget on the ${node.label}`).to.eq('ELEVATION_LIMIT');
@@ -107,7 +107,7 @@ describe('Sudo in a cluster - the budget of grants and the login of root while a
         karafOn(PROCESSING, 'sudo:revoke-all');
         expectAuditOn(BROWSING, `REVOKED_ALL via=cluster node=${PROCESSING.id}`);
         [BROWSING, PROCESSING].forEach(node => {
-            eventuallyIdentityOn(node, session, TRAVELLER);
+            expectIdentityOn(node, session, TRAVELLER);
             elevateOn(node, session, PASSWORD).then(result => {
                 expect(result.error, `error of the elevation after revoke-all on the ${node.label}`).to.eq(null);
                 expect(result.success, `elevation after revoke-all on the ${node.label}`).to.eq(true);
