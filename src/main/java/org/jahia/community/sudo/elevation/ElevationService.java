@@ -394,8 +394,17 @@ public class ElevationService {
         SudoSettings current = granting.state.settings;
         long grantedAt = now();
         long expiresAt = grantedAt + current.getDurationSeconds() * MILLIS_PER_SECOND;
-        Elevation elevation = new Elevation(user.getLocalPath(), target.path, grantedAt, expiresAt, rule.getId(),
-                attempt.proof, new Elevation.Stamp(granting.state.revision, granting.epoch));
+        Elevation elevation;
+        try {
+            elevation = new Elevation(user.getLocalPath(), target.path, grantedAt, expiresAt, rule.getId(),
+                    attempt.proof, new Elevation.Stamp(granting.state.revision, granting.epoch));
+        } catch (IllegalArgumentException e) {
+            // A path with the separator of the record, for example: the record cannot hold it.
+            LOGGER.debug("The elevation cannot be stored", e);
+            SudoAudit.warn("sudo: GRANT_NOT_STORABLE user={} path={} target={} the elevation cannot be written in a"
+                    + " session record", user.getUsername(), user.getLocalPath(), target.user.getUsername());
+            return refuse(attempt, ElevationError.NOT_ALLOWED);
+        }
         try {
             // New privileges, new session identifier: an identifier that leaked before the
             // elevation gives no access to the elevated session. The attribute is set as a whole
