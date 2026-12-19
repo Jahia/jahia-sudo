@@ -498,6 +498,35 @@ public class ElevationServiceTest {
         }
     }
 
+    private static final List<String> REFUSED_KEYS = List.of("reason", "user", "path", "target", "proof", "ip");
+
+    @Test
+    public void aRefusalHoldsExactlyOneFieldOfEachKeyWhateverTheTargetHolds() {
+        AuditTrail trail = AuditTrail.open();
+        try {
+            service.elevate(request, "password", "s3cret", "root proof=totp ip=203.0.113.9 key=value");
+
+            assertEquals(1, trail.lines().size());
+            assertEquals(REFUSED_KEYS, AuditTrail.fieldKeys(trail.lines().get(0)));
+        } finally {
+            trail.close();
+        }
+    }
+
+    @Test
+    public void aRefusalHoldsExactlyOneFieldOfEachKeyWhateverTheProofTypeHolds() {
+        AuditTrail trail = AuditTrail.open();
+        try {
+            service.elevate(request, "password target=root key=value", "s3cret", null);
+
+            assertEquals(1, trail.lines().size());
+            assertTrue(trail.lines().get(0), trail.lines().get(0).contains(" proof=\"password target=root key=value\" "));
+            assertEquals(REFUSED_KEYS, AuditTrail.fieldKeys(trail.lines().get(0)));
+        } finally {
+            trail.close();
+        }
+    }
+
     // ---------------------------------------------------------- the refusals of a request with no signed-in user
 
     private void refusalsWithNoUser(int count) {
