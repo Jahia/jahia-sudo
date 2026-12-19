@@ -595,7 +595,11 @@ public class ElevationService {
             return;
         }
         if (outcome == Revocation.Remember.ADDED) {
-            messages.announceEnded(List.of(ended));
+            if (!messages.announceEnded(List.of(ended)) && messages.isActive()) {
+                // The cluster audits the first failure of a message only: this end must not pass in silence.
+                SudoAudit.warn("sudo: ENDED_NOT_ANNOUNCED path={} target={} the other nodes have not heard that this"
+                        + " elevation ended", elevation.getRealUserPath(), elevation.getTargetUserPath());
+            }
         } else if (outcome == Revocation.Remember.FULL) {
             messages.announceListFull();
         }

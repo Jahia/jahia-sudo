@@ -165,6 +165,11 @@ final class ClusterElevations implements ClusterListener {
         return cluster.isActive() && cluster.publish(ClusterMessage.epoch(cluster.nodeId(), epoch, reason));
     }
 
+    /** @return true if this node is in a cluster: only then does an announcement exist that can fail */
+    boolean isActive() {
+        return cluster.isActive();
+    }
+
     /**
      * Tells the other nodes the elevations that this node ended one by one. Nothing leaves when
      * there is none, or when the node cannot send.

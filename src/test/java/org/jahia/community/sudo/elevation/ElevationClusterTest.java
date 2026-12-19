@@ -898,6 +898,33 @@ public class ElevationClusterTest {
     }
 
     @Test
+    public void anElevationEndedOnANodeThatCannotPublishLeavesALineWithNoOtherNodeTold() {
+        nodeA.elevate(request, "password", "s3cret", null);
+        topic.failSends();
+        // The first failure is audited by the cluster; a later end finds the node failing already.
+        clusters.get("node-a").publish(ClusterMessage.sync("node-a"));
+        int before = audit.lines().size();
+
+        nodeA.drop(request);
+
+        List<String> lines = audit.lines().subList(before, audit.lines().size());
+        assertEquals(lines.toString(), List.of("WARN sudo: ENDED_NOT_ANNOUNCED path=" + ALICE_PATH + " target="
+                + ROOT_PATH + " the other nodes have not heard that this elevation ended",
+                "INFO sudo: DROPPED user=alice ip=192.0.2.10"), lines);
+    }
+
+    @Test
+    public void anElevationEndedWhileTheMessagesLeaveWritesNoLineAboutAFailedAnnouncement() {
+        nodeA.elevate(request, "password", "s3cret", null);
+        int before = audit.lines().size();
+
+        nodeA.drop(request);
+
+        assertTrue(audit.lines().toString(), audit.lines().subList(before, audit.lines().size()).stream()
+                .noneMatch(line -> line.contains("ENDED_NOT_ANNOUNCED")));
+    }
+
+    @Test
     public void aNodeThatComesBackTellsTheEpochThatTheOthersMissed() {
         nodeA.elevate(request, "password", "s3cret", null);
         topic.hold();
