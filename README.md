@@ -136,8 +136,10 @@ user therefore gets the GraphQL API of the target account during an elevation.
 
 A restart of the module or of the node keeps each elevation that is still valid. The module keeps its
 revocation state in the file `karaf/data/jahia-sudo/revocation.properties`. The state holds the
-revocation epoch and the revision of the settings that the module read last. The file is outside the
-JCR, outside `karaf/etc` and outside the data of the bundle, so an upgrade of the module keeps it.
+revocation epoch and the revision of the settings that the module read last. It also holds the
+elevations that the module ended one by one, until they expire. See
+[An elevation that ends alone](#an-elevation-that-ends-alone). The file is outside the JCR, outside
+`karaf/etc` and outside the data of the bundle, so an upgrade of the module keeps it.
 
 A restart ends every elevation in these cases:
 
@@ -520,6 +522,38 @@ epoch that the granting node knew. A node honours the elevation when both condit
 The nodes keep the highest epoch that they hear of, so a node never compares an elevation with the
 clock of another node. The expiry time is the only value that depends on the clocks.
 
+### An elevation that ends alone
+
+The module `distributed-sessions` writes each changed attribute of a session, and the last write of an
+attribute wins. A request can read the session before the user ends the elevation on another node,
+and write the session after it. The module therefore does not trust the absence of the elevation in
+the session.
+
+Each elevation has its own random identifier of 128 bits. When the module ends one elevation before
+its expiry, the node remembers this identifier and tells the other nodes. This covers these ends:
+
+- The user calls `sudo.drop`.
+- The real user does not match the rule any more, or the real user or the target account is locked or
+  gone.
+- Another user signs in to the HTTP session, or root signs in.
+- The elevation was granted more than 60 seconds in the future of the clock of the node.
+
+Each node refuses a remembered elevation until its expiry, plus 60 seconds. If a later write of the
+session brings the elevation back, the node removes it again, and writes the audit line
+`ENDED_ELEVATION_REFUSED` once. A request that read the session before the end gets the same
+refusal. An elevation that expired or that a revocation ended needs no list:
+its expiry, its epoch and its revision refuse it again.
+
+A node remembers 4096 such elevations at most. When the list is full, the node does not forget an
+elevation. It moves its epoch instead, which ends every elevation on every node. It then writes the
+audit line `ENDED_LIST_FULL`, and the other nodes write `ELEVATIONS_ENDED` with the reason
+`list_full`.
+
+A node that missed the message learns the end later. A node sends its 20 newest ended elevations with
+its epoch at its start. It does the same as the answer to a node that asks for its epoch. Every 30 seconds, a
+node sends its whole list in turn, 160 ended elevations at a time. A node keeps its list in its file
+of revocation state, so a restart of the node keeps it.
+
 ### End of every elevation in a cluster
 
 The command `sudo:revoke-all` ends every elevation of the node, and it tells the other nodes. Each
@@ -547,8 +581,9 @@ A node ends its elevations when it gets the epoch of another node, and it writes
 lines:
 
 - `REVOKED_ALL via=cluster node=<node>` when an operator ran the command on that node.
-- `ELEVATIONS_ENDED via=cluster node=<node> reason=<reason>` for a change of the settings
-  (`settings`), or for the epoch that a node sends at its start and every 30 seconds (`sync`).
+- `ELEVATIONS_ENDED via=cluster node=<node> reason=<reason>`. The reason `settings` is for a change of
+  the settings. The reason `sync` is for the epoch that a node sends at its start and every 30
+  seconds. The reason `list_full` is for a full list of ended elevations.
 
 An epoch that the node already knows writes no line. The node writes 10 such lines a minute at most.
 The next line after a pause adds `silenced=<number>`, the number of lines that it did not write.
@@ -620,15 +655,16 @@ for every change.
 The nodes talk on the cluster topic of Jahia, named `org.jahia.community.sudo`. The topic exists only
 when the clustering of Jahia is installed and on. A message is one line of text that starts with
 `sudo1`, so a node of another version of the module can read it. A node ignores the messages that it
-sent itself. There are five kinds:
+sent itself. There are six kinds:
 
 | Kind | Fields | What the other nodes may do with it |
 | -- | -- | -- |
 | `epoch` | `epoch`, `reason` (`revoke`, `settings` or `sync`) | The node ends every elevation granted before this epoch. Each node sends one every 30 seconds. |
-| `sync` | none | The node answers with its own epoch. A node that starts sends it. |
+| `sync` | none | The node answers with the newest elevations that it ended alone, and then with its own epoch. A node that starts sends it. |
 | `ack` | `epoch` | Nothing. The node that revoked counts the nodes that ended their elevations. A node answers a `revoke` with it. |
 | `failure` | `user`: the JCR path of the real user | The node counts one failed proof for this user. |
 | `saved` | `user`: the name of the user, and `revision` | The node names this user as the author of the change that has this revision. |
+| `ended` | `elevations`: from 1 to 20 items `<identifier>:<expiry>:<epoch>`, separated by commas | The node refuses these elevations until they expire. A node sends it when it ends one elevation, and with each epoch that it sends. |
 
 No message can grant, extend or unlock anything. A message can end elevations, count a failed proof,
 name the author of a change or acknowledge a revocation, and nothing else. A message never changes
@@ -642,11 +678,14 @@ A message is input, so the module validates it before any component reads it:
 - An epoch is a positive whole number. A node refuses an epoch that is more than 24 hours ahead of
   its own clock.
 - A revision is 64 hexadecimal characters.
+- An identifier of an elevation is 32 hexadecimal characters in lower case. An expiry is a positive
+  whole number, and an epoch is a whole number. A list names an elevation once.
 - A path holds 512 characters at most and starts with `/`. A name holds 255 characters at most and is
   not blank. Neither holds a control character, a format character or a Unicode separator of lines
   or paragraphs.
 - The module keeps its tables bounded. It tracks 64 nodes that ask for an epoch and 64 nodes that it
-  heard. At most 16 changes wait for an announcement.
+  heard. At most 16 changes wait for an announcement. It remembers 4096 ended elevations, each one
+  for the longest duration of an elevation at most.
 - What the messages of other nodes cost a node is bounded too. In a minute, a node writes 10 audit
   lines at most for each kind of line. In a second, it writes the file of revocation state once, and
   sends 10 answers and 5 acknowledgements at most. A write that waits happens at most 5 seconds later.
@@ -674,6 +713,9 @@ can make the module refuse the elevations of a user for one window. It can put a
 change in the audit log and in the mail. No message can grant an elevation. A hostile member gains no
 power from this: it can already change the replicated configuration, which also ends every elevation
 and can add a rule.
+
+A false `ended` message cannot end one chosen elevation, because the identifier of each elevation is
+random. Many false `ended` messages fill the list, and a full list ends every elevation.
 
 ## GraphQL API
 
@@ -901,7 +943,10 @@ logger to a file of its own in `log4j2.xml` to keep the events apart from the se
 | `ENDED` | INFO | An elevation ends before the user asks for it. The event gives the reason, such as an elevation granted more than 60 seconds in the future of the clock of the node. |
 | `DROPPED` | INFO | The user ends the elevation. |
 | `REVOKED_ALL` | WARN | An operator runs `sudo:revoke-all`. In a cluster, the node of the command writes `via=command`, `node`, `acknowledged` and `silent`. The other nodes write `via=cluster` and `node`. The event adds `kept=false` when the node could not keep the revocation. |
-| `ELEVATIONS_ENDED` | INFO | A node ends its elevations because another node sent a newer epoch. The reason is a change of the settings, or the epoch that a node sends at its start and every 30 seconds. The event gives `via=cluster`, `node` and `reason`. |
+| `ELEVATIONS_ENDED` | INFO | A node ends its elevations because another node sent a newer epoch. The reason is a change of the settings, or the epoch that a node sends at its start and every 30 seconds. The reason `list_full` is for a full list of ended elevations. The event gives `via=cluster`, `node` and `reason`. |
+| `ELEVATION_ENDED` | INFO | A node learns from another node that elevations ended one by one. The event gives `via=cluster`, `node` and `count`. 10 lines a minute at most; then `silenced` gives the number of lines left out. |
+| `ENDED_ELEVATION_REFUSED` | INFO | A request carried an elevation that the module ended before. The request read the HTTP session before the end, or a write of the session brought the elevation back. The module refuses the elevation and removes it again. The event names the real user and the target account, once for each elevation on each node. A page that sends requests in parallel during a drop causes this line. |
+| `ENDED_LIST_FULL` | WARN | The list of the ended elevations is full. The node ends every elevation instead of forgetting one. |
 | `PROOF_FAILURE_COUNTED` | INFO | A node counts a failed proof that another node told. The event gives `via=cluster`, `node` and the `path` of the user. 10 lines a minute at most; then `silenced` gives the number of lines left out. |
 | `ROOT_LOGIN_REFUSED` | WARN | The module refuses root, because the direct login of root is denied. The event shows the address that the module compared, and the address that Tomcat gives. |
 | `WEBSOCKET_NOT_ELEVATED` | INFO | An elevated session opens a WebSocket. The event names the real user, the target account, the method, the URI and the address. |
@@ -1358,6 +1403,20 @@ The cluster suite does not cover these cases:
 - A member of the cluster that sends false messages can end every elevation. It can make the module
   refuse the elevations of a user for one window, and name a false author for a change. It cannot
   grant an elevation. Such a member can already change the replicated configuration.
+- A node refuses an elevation that ended alone only if the node knows the end. The message reaches
+  the other nodes within milliseconds. A write of the session before the message arrives can bring
+  the elevation back on a node for these milliseconds. The next request on a node that knows the end
+  removes the elevation.
+- A node that was stopped or cut off gets the 20 newest ended elevations at once. It gets the older
+  ones with the timer of the other nodes, 160 every 30 seconds. Until then, a write of the session
+  can bring back one of these older elevations, and this node honours the elevation.
+- The module `distributed-sessions` saves the sessions of a node in a file when the node stops. The
+  module restores the sessions at the next start of a cluster with no session. A node refuses a
+  restored elevation that the node ended alone, because its file of revocation state keeps the list.
+  A node that never knew the end honours the elevation until another node tells the end.
+- A cluster can hold nodes of two versions of the module. A node of the earlier version does not read
+  an elevation of the later version, and ends the elevation. Such a node also ignores the `ended`
+  messages.
 - The cluster suite runs two nodes, with no load balancer. It does not cover a partition, unsynchronized
   clocks, or the survival of an elevation across a restart of a node. See
   [Tests in a cluster](#tests-in-a-cluster).

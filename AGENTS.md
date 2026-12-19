@@ -15,7 +15,7 @@ The Java sources are in `src/main/java/org/jahia/community/sudo/`.
 | `cluster` | The messages between the nodes of a cluster. `SudoCluster` sends and receives them on the cluster topic of Jahia. `ClusterMessage`, `MessageKind`, `EpochReason` and `MessageFields` define and validate them. `IgnoredMessages` limits the audit of the messages that the module ignores. `ClusterRole` tells the node and the processing node. |
 | `command` | The Karaf commands `sudo:status` and `sudo:revoke-all`. |
 | `config` | `SudoSettings` reads the configuration and gathers the warnings, which `IssueCode` names. `FilePlaceholders` finds the placeholders that the file writes, and audits a file that it cannot read. `KarafDataFile` keeps a small file in the data directory of Karaf. |
-| `elevation` | `ElevationService` grants, resolves and ends an elevation. `Elevation` is the text in the HTTP session, with its revision and epoch. `Revocation` holds the epoch of the node, and `RevocationStore` keeps it in a file. `ClusterElevations` applies the messages of the other nodes. |
+| `elevation` | `ElevationService` grants, resolves and ends an elevation. `Elevation` is the text in the HTTP session, with its revision, epoch and random identifier. `Revocation` holds the epoch of the node and the elevations that ended one by one (`EndedElevations`), and `RevocationStore` keeps both in a file. `ClusterElevations` applies the messages of the other nodes. |
 | `filter` | `SudoFilter` switches the identity. `ShiroSessionFilter` clears the Shiro login. |
 | `graphql` | The field `sudo` of the query type and of the mutation type: the elevation, `targets`, `settings` and `saveSettings`. The `Gql*` classes are the types of the settings API. |
 | `policy` | The rules that name who may act as which target account. |
@@ -136,6 +136,10 @@ A change must keep each of these rules.
 - A default `.cfg` file starts with the line `# default configuration - won't be overridden`.
 - An elevation carries the revision of the settings and the revocation epoch. A node honours it only
   when the revision equals its own and the epoch is not older than its own.
+- An elevation carries a random identifier of 128 bits. The module can end one elevation before its
+  expiry, for a reason that a later request may not see again. Every node then remembers the
+  identifier until the expiry. A node refuses the record if a write of the session brings it back. A
+  full list moves the epoch: the list never forgets an end.
 - State that the module cannot read ends every elevation. This covers a missing file, a file that is
   not valid and a Karaf with no data directory. It also covers an epoch more than one day in the
   future. A state that the module cannot write is removed, and `sudo:revoke-all` fails.
