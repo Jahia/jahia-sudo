@@ -112,7 +112,14 @@ A change must keep each of these rules.
 - A value that the module cannot use never gives more access. A value with a placeholder `${` is
   such a value. An empty value of a key that is in the configuration is such a value too. Only a
   key that is not there takes its default. This rule must not depend on a second read of the file.
-- A save of the page writes no empty value. It removes the key instead.
+- A number that the module cannot use takes its strictest value: the shortest duration, the fewest
+  attempts, the longest window and the oldest minimum age.
+- A save of the page writes no empty value. A field that the user empties removes its key.
+- A save never turns a value that the module refuses into its default. A key that the file holds
+  with an empty value stays, and the save is refused. This lasts until the user gives a value,
+  removes its rule or names the key in `removeKeys`.
+- A save removes only a key that the page shows. The page always writes the target and the proofs
+  of a rule: an empty field never means `root` or `password`.
 - A name or a target account holds no character of the Unicode categories Cc, Cf, Zl and Zp. The
   audit and the mail replace these characters through `SafeText`.
 - The settings API checks the permission `adminSudo` before it reads the configuration.
@@ -130,9 +137,15 @@ A change must keep each of these rules.
 - An elevation carries the revision of the settings and the revocation epoch. A node honours it only
   when the revision equals its own and the epoch is not older than its own.
 - State that the module cannot read ends every elevation. This covers a missing file, a file that is
-  not valid, and a Karaf with no data directory.
+  not valid and a Karaf with no data directory. It also covers an epoch more than one day in the
+  future. A state that the module cannot write is removed, and `sudo:revoke-all` fails.
 - A cluster message never grants, extends or unlocks anything. It ends elevations, counts a failed
-  proof or names the author of a change.
+  proof, names the author of a change or acknowledges a revocation.
+- A node of a cluster that cannot hear the revocations of the other nodes grants and honours no
+  elevation. This holds from its start until another node answered, and while it cannot listen or
+  send. The node then ignores `rootLogin = deny`, so root is never locked out.
+- What the messages of other nodes cost a node is bounded: audit lines, writes of the state file and
+  answers.
 - A cluster message is input: validate it, bound it and clean it before any component reads it. A
   message that is not valid is ignored, with an audit line at most once a minute.
 - On a single server, the module sends no message and writes no line about the cluster.

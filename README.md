@@ -146,9 +146,23 @@ A restart ends every elevation in these cases:
   new node, and after someone emptied the Karaf data directory. It also happens when the file is not
   valid, and when Karaf names no data directory. The module writes a warning in the log.
 
+- The file holds an epoch that is not a number, or an epoch more than one day ahead of the clock of
+  the node. The largest number is such an epoch. The module treats the file as one that it cannot
+  read: every elevation ends, and the epoch starts again at the time of the start.
+
 An upgrade from the earlier format of an elevation ends the elevations once, because the module does
-not read the earlier format. If the module cannot write the file, it writes the audit line
-`REVOCATION_STATE_FAILED`. See [Audit log](#audit-log).
+not read the earlier format.
+
+If the module cannot write the file, it writes the audit line `REVOCATION_STATE_FAILED`, and
+`sudo:revoke-all` fails with an error. The module then removes the old file, so that the next start
+ends every elevation instead of reading an older epoch. The audit line says which case applies:
+`next-start=ends-every-elevation` when the old file is gone, `next-start=may-miss-this-change` when
+the module cannot remove it either. See [Audit log](#audit-log).
+
+Someone who can write in the Karaf data directory can put back an older copy of the file. The next
+start then reads an older epoch, and can honour an elevation that a revocation ended, until the
+elevation expires. This is within what such a person can already do: they can also change the
+configuration and the code of the server.
 
 ## Configuration
 
@@ -174,9 +188,16 @@ An administrator can also edit the settings on [a page of the server administrat
 | `rootLogin.trustContainerAddress` | `false` | The value `true` accepts the address that Tomcat gives for a request that its `RemoteIpValve` marked. |
 | `notification.configChange` | `true` | The value `true` sends a mail to the administrator when the configuration changes. See [Notification of a change](#notification-of-a-change). |
 
-A value that the module cannot use never gives more access. A number that is out of range becomes
-its default, and a rule that is not valid is left out. The module writes one warning in the log for
-each such value, and the Karaf command `sudo:status` and the settings page show the same warnings.
+A value that the module cannot use never gives more access. A number that the module cannot use is
+empty, is not a number, or is out of range. Such a number becomes its strictest value:
+
+- the shortest elevation, 30 seconds;
+- the fewest proofs, 1;
+- the longest window, 86400 seconds;
+- the oldest authenticator, 2592000 seconds.
+
+A rule that is not valid is left out. The module writes one warning in the log for each such value,
+and the Karaf command `sudo:status` and the settings page show the same warnings.
 
 The default of the table applies to a key that is not in the file. A key that is in the file with an
 empty value is a value that the module cannot use. To use the default, leave the key out. An empty
@@ -190,7 +211,7 @@ value has the same effect as a wrong value of the same key:
 - An empty `rootLogin.allowedIps` allows no address.
 - An empty `rootLogin.clientIpHeader`, or an empty `rootLogin.clientIpPosition` with a header, makes
   the address of each client unknown. Under `deny`, root is then refused from every address.
-- An empty `enabled` switches the module off, an empty number takes its default, an empty
+- An empty `enabled` switches the module off, an empty number takes its strictest value, an empty
   `rootLogin.trustContainerAddress` is `false`, and an empty `notification.configChange` is `true`.
 
 A value that holds `${` is a placeholder for Felix FileInstall, which resolves it when it reads the
@@ -338,8 +359,15 @@ Administration > Server > Users and Roles > Sudo. The address is
 
 The page edits every key of the configuration: the general settings, the rules, the direct login of
 root and the mail about a change. The page shows the settings as the configuration holds them, and
-the warnings of the module. The buttons "Save the settings" and "Undo my changes" are in the header
-of the page. The Enter key in a field saves too. The fields are frozen while a save runs.
+the warnings of the module. A value that the module refuses shows on its field as an error when the
+page opens, with the words of the module. The page never shows another value instead: an empty
+target stays empty, and a mode or a number that the module cannot read shows empty.
+
+Each rule names its target and its proofs. A new rule starts with `root` and `password`, written in
+its fields. A rule can have no `target` key or no `proofs` key in the file. The module then uses
+these defaults, and the page shows them.
+
+The buttons "Save the settings" and "Undo my changes" are in the header of the page. The Enter key in a field saves too. The fields are frozen while a save runs.
 
 A save works in this order:
 
@@ -352,11 +380,21 @@ A save works in this order:
 4. The module asks for a confirmation of a risky change. The page shows a dialog for each one:
    - `rootLogin = deny`, when the configuration does not deny root yet.
    - No rule, when the configuration holds a rule now.
-5. The module writes the configuration. It writes no key whose value is its default, unless the file
-   already holds the key. It writes no empty value: a field that the page leaves empty removes its
-   key from the file, so the module uses the default. A rule that the page removed loses its keys. A
-   key that the module does not know stays.
-6. The module waits at most 5 seconds until it has read the new configuration, then it answers.
+5. The module refuses a save that would turn a value that the module refuses into its default. The
+   file can hold a key with an empty value, for example `rule.ops.target =`. The module refuses
+   such a value, and the page shows it as an empty field with the error `EMPTY_IN_FILE`. A save of
+   any field then ends with the status `INVALID` and leaves the file as it is, until the user does
+   one of these:
+   - gives the field a value, for example `root` for a target;
+   - removes the rule that holds the key;
+   - for a list or for the header of the client address, checks the box "Remove the key from the
+     file". The module then uses the default of the key. The mail and the audit name the removed key.
+6. The module writes the configuration. It writes the target and the proofs of a new rule as the
+   page gives them. The module adds no other key whose value is its default. It writes no empty
+   value: a field that the user empties removes its key, so the module uses the default. A rule that the page
+   removed loses its keys. The module removes only a key that the page shows: a key that the module
+   does not know stays.
+7. The module waits at most 5 seconds until it has read the new configuration, then it answers.
 
 A save ends every elevation, also the elevation of the user who saves. The page says so. If the
 account of the user cannot open the page without the elevation, the user must elevate again.
@@ -467,7 +505,9 @@ a single server, the module sends no message to other nodes and writes no line a
 - The module `distributed-sessions` replicates the HTTP session. Jahia advises it for production.
   A request of the same session can then reach another node, at a failover at least.
 - The clocks of the nodes must be synchronized. An elevation ends at a time that each node compares
-  with its own clock.
+  with its own clock. A node ends an elevation that another node granted more than 60 seconds in the
+  future of its own clock. The audit line `ENDED` names the difference. A node that is behind by
+  less than 60 seconds still extends an elevation by its difference.
 
 ### An elevation follows its session
 
@@ -484,23 +524,59 @@ clock of another node. The expiry time is the only value that depends on the clo
 
 The command `sudo:revoke-all` ends every elevation of the node, and it tells the other nodes. Each
 change of the settings reaches every node too: Jahia replicates the configuration, and the node that
-read the change also sends its epoch. A node that is stopped learns the revocation when it starts. It
-asks the other nodes for their epoch, and each node answers a given node once in 10 seconds at most.
+read the change also sends its epoch. Each node also sends its epoch every 30 seconds. A node that
+missed a message therefore learns the revocation within 30 seconds once it hears the others again. A
+node that is stopped learns it when it starts: it asks the other nodes for their epoch. Each node
+answers a given node once in 10 seconds at most, and 10 nodes in a second at most.
 
-The command prints one of these texts:
+Each node that gets the revocation answers with a small acknowledgement. The command waits 3 seconds
+at most for the nodes that this node heard in the last 90 seconds. Jahia does not give the number of
+nodes of the cluster, so the command lists the nodes that it knows. It prints:
 
 - On a single server: `Every elevation is ended.`
-- In a cluster, when the message left: `Every elevation is ended.` and a note. The note says that the
-  other nodes end theirs when they get the message, and that a stopped node learns it at its start.
-- In a cluster, when the other nodes could not be told, the command says that it ended the elevations
-  of this node only. It asks you to run the command on each node.
+- In a cluster, when the message left: `Every elevation is ended on this node.` The command then
+  names the nodes that acknowledged within 3 seconds. It names the nodes heard in the last 90 seconds
+  that did not. A last sentence covers a node that the message did not reach. That node ends its
+  elevations within 30 seconds once it hears the other nodes again, or when it starts.
+- The command fails with an error when the other nodes could not be told. It ended the elevations of
+  this node only, and it asks you to run the command on each node.
+- The command also fails with an error when this node could not keep the revocation in its data
+  directory. See [Restart of the module](#restart-of-the-module).
 
 A node ends its elevations when it gets the epoch of another node, and it writes one of these audit
 lines:
 
 - `REVOKED_ALL via=cluster node=<node>` when an operator ran the command on that node.
 - `ELEVATIONS_ENDED via=cluster node=<node> reason=<reason>` for a change of the settings
-  (`settings`) or for a node that starts (`sync`).
+  (`settings`), or for the epoch that a node sends at its start and every 30 seconds (`sync`).
+
+An epoch that the node already knows writes no line. The node writes 10 such lines a minute at most.
+The next line after a pause adds `silenced=<number>`, the number of lines that it did not write.
+
+### A node that cannot hear the others
+
+A node of a cluster honours an elevation only while it can hear the revocations of the other nodes.
+It grants and honours no elevation in these cases:
+
+- From its start until another node answered its question. A node alone in its cluster starts after
+  35 seconds. This wait is longer than the timer of the other nodes, so a node that misses the
+  answers still hears an epoch before it starts.
+- When the topic service of the cluster is missing 60 seconds after the start, or goes away.
+- When the node cannot listen to the topic, or cannot send a message.
+- When `cluster.node.serverId` cannot name the node in a message.
+
+The elevation stays in the session meanwhile: the other nodes honour it, and so does this node once it
+hears them again. An elevation that this node refuses gets the error `CLUSTER_UNAVAILABLE`. The node
+tries again every 5 seconds.
+
+The audit has one line when this state starts, `CLUSTER_UNAVAILABLE`, and one when it ends,
+`CLUSTER_AVAILABLE`. The command `sudo:status` and the settings page show a warning while it lasts.
+
+With `rootLogin = deny`, root is reached through an elevation only. While the node cannot hear the
+others, it grants no elevation. So it ignores `deny` and lets root sign in directly, as when no rule
+reaches root. The administrator is never locked out because the cluster is down. At the start, the
+node keeps `deny` while it waits, at most 60 seconds.
+
 
 The first start of a new node ends every elevation of the cluster. The new node has no saved state,
 so its epoch is the time of its start. It tells this epoch to the others, which end every elevation
@@ -511,7 +587,8 @@ emptied data directory does the same.
 
 A wrong proof on one node counts on every node. The node tells the others the JCR path of the user,
 and each node adds one failure to the count of this user. The audit line is
-`PROOF_FAILURE_COUNTED via=cluster node=<node> path=<path>`.
+`PROOF_FAILURE_COUNTED via=cluster node=<node> path=<path>`. Each failure counts, but the node
+writes 10 such lines a minute at most. The next line after a pause adds `silenced=<number>`.
 
 - The count of a node stops at `elevation.maxAttempts`, and it uses the window of that node.
 - A node where the module is switched off counts nothing.
@@ -534,22 +611,28 @@ writes its own audit line for the change.
 - When the processing node is down at the time of a change, it reports the change at its next start,
   with the origin `offline`.
 
+The mail shows the net difference between the settings before and after the changes of its wait. A
+change that someone undid within the wait is not in the mail. The audit log of each node has a line
+for every change.
+
 ### Messages between the nodes
 
 The nodes talk on the cluster topic of Jahia, named `org.jahia.community.sudo`. The topic exists only
 when the clustering of Jahia is installed and on. A message is one line of text that starts with
 `sudo1`, so a node of another version of the module can read it. A node ignores the messages that it
-sent itself. There are four kinds:
+sent itself. There are five kinds:
 
 | Kind | Fields | What the other nodes may do with it |
 | -- | -- | -- |
-| `epoch` | `epoch`, `reason` (`revoke`, `settings` or `sync`) | The node ends every elevation granted before this epoch. |
+| `epoch` | `epoch`, `reason` (`revoke`, `settings` or `sync`) | The node ends every elevation granted before this epoch. Each node sends one every 30 seconds. |
 | `sync` | none | The node answers with its own epoch. A node that starts sends it. |
+| `ack` | `epoch` | Nothing. The node that revoked counts the nodes that ended their elevations. A node answers a `revoke` with it. |
 | `failure` | `user`: the JCR path of the real user | The node counts one failed proof for this user. |
 | `saved` | `user`: the name of the user, and `revision` | The node names this user as the author of the change that has this revision. |
 
-No message can grant, extend or unlock anything. A message can end elevations, count a failed proof
-or name the author of a change, and nothing else. A message never changes the settings.
+No message can grant, extend or unlock anything. A message can end elevations, count a failed proof,
+name the author of a change or acknowledge a revocation, and nothing else. A message never changes
+the settings.
 
 A message is input, so the module validates it before any component reads it:
 
@@ -562,22 +645,28 @@ A message is input, so the module validates it before any component reads it:
 - A path holds 512 characters at most and starts with `/`. A name holds 255 characters at most and is
   not blank. Neither holds a control character, a format character or a Unicode separator of lines
   or paragraphs.
-- The module keeps its tables bounded: 64 nodes that ask for an epoch, and 16 changes that wait for an
-  announcement.
+- The module keeps its tables bounded. It tracks 64 nodes that ask for an epoch and 64 nodes that it
+  heard. At most 16 changes wait for an announcement.
+- What the messages of other nodes cost a node is bounded too. In a minute, a node writes 10 audit
+  lines at most for each kind of line. In a second, it writes the file of revocation state once, and
+  sends 10 answers and 5 acknowledgements at most. A write that waits happens at most 5 seconds later.
 
 The module ignores a message that is not valid. It writes the audit line
 `CLUSTER_MESSAGE_IGNORED reason=<code> count=<number>` once a minute at most, and the number counts the
 messages that it ignored meanwhile. The codes are `NOT_TEXT`, `TOO_LONG`, `NOT_A_SUDO_MESSAGE`,
 `UNKNOWN_KIND`, `BAD_FIELD`, `BAD_ENCODING`, `DUPLICATE_FIELD` and `EPOCH_IN_THE_FUTURE`.
 
-Three other audit lines come from the cluster:
+Other audit lines come from the cluster:
 
 - `CLUSTER_SEND_FAILED kind=<kind> reason=<class>`: a message could not leave. The other nodes do not
-  learn the fact.
-- `CLUSTER_UNAVAILABLE reason=<reason>`: the node cannot listen to the others. The reason is
-  `INVALID_NODE_ID` when `cluster.node.serverId` cannot name the node, or the class of the error.
-  The node then tells the other nodes nothing.
-- `REVOCATION_STATE_FAILED operation=<read|write> reason=<class>`: the module could not read or write
+  learn the fact. The node then stops granting and honouring elevations until a message leaves
+  again.
+- `CLUSTER_UNAVAILABLE reason=<reason>`: the node cannot hear the others, and suspends every
+  elevation. The reason is `NO_TOPIC_SERVICE`, `SEND_FAILED`, `INVALID_NODE_ID` when
+  `cluster.node.serverId` cannot name the node, or the class of the error. See
+  [A node that cannot hear the others](#a-node-that-cannot-hear-the-others).
+- `CLUSTER_AVAILABLE`: the node hears the others again, and honours elevations again.
+- `REVOCATION_STATE_FAILED operation=<read|write> reason=<reason>`: the module could not read or write
   its file of revocation state. See [Restart of the module](#restart-of-the-module).
 
 A hostile member of the cluster can send false messages. A false message can end every elevation. It
@@ -651,6 +740,7 @@ When `success` is `false`, the field `error` holds one of these values:
 | `PROOF_FAILED` | The proof is wrong, or the module does not accept it, for example an authenticator that is too recent. |
 | `THROTTLED` | The user tried too many proofs in the window. |
 | `TARGET_UNAVAILABLE` | The target account does not exist or is locked. |
+| `CLUSTER_UNAVAILABLE` | This node of a cluster cannot hear the other nodes, so it grants no elevation. See [A node that cannot hear the others](#a-node-that-cannot-hear-the-others). |
 
 The module looks for a rule before it checks a proof. A user that no rule names always gets
 `NOT_ALLOWED`, and the module never checks a proof for such a user. Such a user also does not learn
@@ -783,14 +873,15 @@ server never sends.
 
 | Command | Effect |
 | -- | -- |
-| `sudo:status` | The command shows the settings, the rules, the state of the mail and the configuration warnings of the node. |
-| `sudo:revoke-all` | The command ends every elevation, on every node of a cluster. |
+| `sudo:status` | The command shows the settings, the rules, the state of the mail and the configuration warnings of the node. In a cluster, it also says whether the node hears the other nodes. |
+| `sudo:revoke-all` | The command ends every elevation, on every node of a cluster, and names the nodes that acknowledged it. |
 
 Both commands need the role `admin` of the Karaf console.
 
 In a cluster, the command `sudo:revoke-all` tells the other nodes. It prints what it could do: see
-[End of every elevation in a cluster](#end-of-every-elevation-in-a-cluster). If it prints that the
-other nodes could not be told, run the command on each node.
+[End of every elevation in a cluster](#end-of-every-elevation-in-a-cluster). It fails with an error
+when the other nodes could not be told, or when the node could not keep the revocation. If the other
+nodes could not be told, run the command on each node.
 
 The command `sudo:status` shows the state of the mail about a change on the line
 `Mail about a change of the configuration`. The line says `on` or `off`. It adds a warning in two cases. The mail service of Jahia is not set up, or the last
@@ -807,11 +898,11 @@ logger to a file of its own in `log4j2.xml` to keep the events apart from the se
 | `REFUSED` | WARN | The module refuses an elevation. The event gives the reason. |
 | `REQUEST` | INFO | A request runs as the target account. The event names the real user, the method and the URI. |
 | `ACCESS_CHECK` | INFO | The access check of the system tools runs as the target account. |
-| `ENDED` | INFO | An elevation ends before the user asks for it. The event gives the reason. |
+| `ENDED` | INFO | An elevation ends before the user asks for it. The event gives the reason, such as an elevation granted more than 60 seconds in the future of the clock of the node. |
 | `DROPPED` | INFO | The user ends the elevation. |
-| `REVOKED_ALL` | WARN | An operator runs `sudo:revoke-all`. In a cluster, the event has `via=command` and `node` on the node of the command, and `via=cluster` and `node` on the other nodes. |
-| `ELEVATIONS_ENDED` | INFO | A node ends its elevations because another node sent a newer epoch, for a change of the settings or for a node that starts. The event gives `via=cluster`, `node` and `reason`. |
-| `PROOF_FAILURE_COUNTED` | INFO | A node counts a failed proof that another node told. The event gives `via=cluster`, `node` and the `path` of the user. |
+| `REVOKED_ALL` | WARN | An operator runs `sudo:revoke-all`. In a cluster, the node of the command writes `via=command`, `node`, `acknowledged` and `silent`. The other nodes write `via=cluster` and `node`. The event adds `kept=false` when the node could not keep the revocation. |
+| `ELEVATIONS_ENDED` | INFO | A node ends its elevations because another node sent a newer epoch. The reason is a change of the settings, or the epoch that a node sends at its start and every 30 seconds. The event gives `via=cluster`, `node` and `reason`. |
+| `PROOF_FAILURE_COUNTED` | INFO | A node counts a failed proof that another node told. The event gives `via=cluster`, `node` and the `path` of the user. 10 lines a minute at most; then `silenced` gives the number of lines left out. |
 | `ROOT_LOGIN_REFUSED` | WARN | The module refuses root, because the direct login of root is denied. The event shows the address that the module compared, and the address that Tomcat gives. |
 | `WEBSOCKET_NOT_ELEVATED` | INFO | An elevated session opens a WebSocket. The event names the real user, the target account, the method, the URI and the address. |
 | `SESSION_INVALIDATED` | ERROR | The module ends an HTTP session that holds the target account of its own elevation. |
@@ -822,10 +913,11 @@ logger to a file of its own in `log4j2.xml` to keep the events apart from the se
 | `NOTIFICATION_NOT_SENT` | WARN | The module did not send the mail about a change. The event gives the `reason` and the keys. |
 | `SETTINGS_SNAPSHOT_FAILED` | WARN | The module could not read or write the file of the last settings. The event gives the `operation` and the class of the error. |
 | `CONFIG_FILE_UNREADABLE` | WARN | The module could not read the configuration file again to find its placeholders. The event gives the `file` and the `reason`. The module still refuses each empty value. |
-| `REVOCATION_STATE_FAILED` | WARN | The module could not read or write the file of its revocation state. The event gives the `operation` and the class of the error. |
+| `REVOCATION_STATE_FAILED` | WARN | The module could not read or write the file of its revocation state. The event gives the `operation` and the `reason`. A failed write adds `next-start`. |
 | `CLUSTER_MESSAGE_IGNORED` | WARN | The module ignored a message of another node. The event gives the `reason` and the `count`, once a minute at most. |
 | `CLUSTER_SEND_FAILED` | WARN | A message could not leave for the other nodes. The event gives the `kind` and the `reason`. |
-| `CLUSTER_UNAVAILABLE` | WARN | The node cannot listen to the other nodes. The event gives the `reason`. |
+| `CLUSTER_UNAVAILABLE` | WARN | The node cannot hear the other nodes, and suspends every elevation. The event gives the `reason`. |
+| `CLUSTER_AVAILABLE` | INFO | The node hears the other nodes again, and honours elevations again. |
 
 The event `ROOT_LOGIN_REFUSED` has a field `via`. It shows which check refused root:
 
@@ -1203,6 +1295,7 @@ The values for the database are fixtures of a throwaway stack. Never use them el
 | Spec | What the spec checks |
 |---|---|
 | `live-01-elevation.cy.ts` | An elevation that one node granted works on the other node, and a drop on the other node ends it. The elevation ends on both nodes at its expiry. The command `sudo:revoke-all` on one node ends the elevation on the other node. Wrong proofs on both nodes count together toward the limit. |
+| `live-03-cluster-link.cy.ts` | A node that loses the topic of the cluster honours and grants no elevation. The node honours the elevations again once it links again. A node that missed a revocation ends the elevation within the timer of the other node, and `sudo:revoke-all` names that node as silent. A Groovy script of the tests cuts the link: the module ships no hook for it. |
 | `live-02-settings.cy.ts` | A save on the browsing node reaches both nodes and their files, and sends one mail with its author. An edit of the file on the processing node reaches the other node, and sends one mail with no author. |
 | `restart-before.cy.ts` | A save from the page of the browsing node reaches the settings and the file of both nodes. |
 | `restart-check.cy.ts` | After the restart of a node, the settings and the file keep the saved values, and both nodes give the same revision. |
@@ -1213,8 +1306,8 @@ The cluster suite does not cover these cases:
 
 - a cluster of more than two nodes,
 - a real load balancer and sticky sessions: the specs choose the node of each request,
-- a network partition, and a node that is cut off and joins again,
-- clocks that are not synchronized,
+- a network partition. The specs cut the link of one node to the topic with a script instead,
+- clocks that are not synchronized. Only the unit tests cover them,
 - the survival of an elevation across a restart of a node. Only the unit tests cover it,
 - the first start of a new node, and a node with an emptied data directory,
 - the `totp` proof.
@@ -1226,13 +1319,17 @@ The cluster suite does not cover these cases:
   synchronized for the expiry. Use sticky sessions and the module `distributed-sessions`.
 - The count of attempts is in the memory of each node. A restart of the node clears it. In a cluster,
   a wrong proof on one node counts on every node, but a valid proof clears the count on one node only.
-- If `sudo:revoke-all` prints that the other nodes could not be told, it ended the elevations of one
+- If `sudo:revoke-all` fails because the other nodes could not be told, it ended the elevations of one
   node only. Run it on each node.
+- A node of a cluster that cannot hear the other nodes grants and honours no elevation, and ignores
+  `rootLogin = deny` meanwhile. A node that starts honours no elevation until another node answered
+  it, or for 35 seconds when it is alone.
 - The first start of a new node, or of a node whose Karaf data directory is empty, ends every
   elevation of the cluster. A node that cannot read its state file does the same at its start.
-- If the module cannot write its file of revocation state, a restart can honour an elevation that a
-  revocation ended. Another node can tell the revocation again. The audit line
-  `REVOCATION_STATE_FAILED` warns about it.
+- If the module cannot write its file of revocation state, it removes the old file, so a restart ends
+  every elevation. If the module cannot remove the file either, a restart can honour an elevation
+  that a revocation ended, until another node tells the revocation again. The audit line
+  `REVOCATION_STATE_FAILED` and the error of `sudo:revoke-all` warn about this case.
 - The provisioning API and the JCR commands API refuse a request that signed in through an HTTP
   session. An elevation does not apply to these two APIs.
 - The entry of the navigation bar reloads the page at the start, at the end and at the expiry of an
@@ -1321,7 +1418,10 @@ The cluster suite does not cover these cases:
 - State that the module cannot read ends every elevation. A restart keeps the elevations that are
   still valid, unless the settings changed.
 - A message of another node never grants, extends or unlocks anything. It is input: the module
-  validates it, bounds it and writes a line in the audit log when it ignores it.
+  validates it, bounds it and writes a line in the audit log when it ignores it. What the messages
+  cost a node, in audit lines, writes and answers, is bounded.
+- A node of a cluster that cannot hear the revocations of the other nodes grants and honours no
+  elevation. It never locks root out for it.
 - Only the processing node sends the mail about a change. A single server is its own processing node.
 - The module writes no state in the JCR. It keeps two small files in `karaf/data/jahia-sudo`.
 - The module checks the rule again at each request of an elevation.
