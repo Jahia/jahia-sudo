@@ -490,6 +490,54 @@ public class ElevationServiceTest {
     }
 
     @Test
+    public void refusesATargetNameOfMoreThan255CharactersBeforeAnyLookup() {
+        String tooLong = "t".repeat(256);
+
+        assertEquals(ElevationError.NOT_ALLOWED, service.elevate(request, "password", "s3cret", tooLong).getError());
+
+        verify(userManager, never()).lookupUser(tooLong);
+        verify(passwordVerifier, never()).verify(any(), anyString(), anyLong());
+    }
+
+    @Test
+    public void goesOnWithATargetNameOf255Characters() {
+        String longest = "t".repeat(255);
+        service.configure(rules("rule.long.users", "alice", "rule.long.target", longest));
+        JahiaUser target = user(longest, "/users/ab/" + longest, false);
+        JCRUserNode targetNode = mock(JCRUserNode.class);
+        when(targetNode.getPath()).thenReturn("/users/ab/" + longest);
+        when(targetNode.getJahiaUser()).thenReturn(target);
+        when(userManager.lookupUser(longest)).thenReturn(targetNode);
+
+        assertTrue(service.elevate(request, "password", "s3cret", longest).isSuccess());
+    }
+
+    @Test
+    public void refusesAProofTypeOfMoreThan32CharactersAndNeverAsksItsVerifier() {
+        String tooLong = "p".repeat(33);
+        ProofVerifier longVerifier = mock(ProofVerifier.class);
+        when(longVerifier.getType()).thenReturn(tooLong);
+        when(longVerifier.verify(any(), anyString(), anyLong())).thenReturn(true);
+        service.addVerifier(longVerifier);
+
+        assertEquals(ElevationError.NOT_ALLOWED, service.elevate(request, tooLong, "s3cret", null).getError());
+
+        verify(longVerifier, never()).verify(any(), anyString(), anyLong());
+    }
+
+    @Test
+    public void goesOnWithAProofTypeOf32Characters() {
+        String longest = "p".repeat(32);
+        ProofVerifier longVerifier = mock(ProofVerifier.class);
+        when(longVerifier.getType()).thenReturn(longest);
+        when(longVerifier.verify(any(), anyString(), anyLong())).thenReturn(true);
+        service.addVerifier(longVerifier);
+        service.configure(rules("rule.admins.users", "alice", "rule.admins.proofs", longest));
+
+        assertTrue(service.elevate(request, longest, "s3cret", null).isSuccess());
+    }
+
+    @Test
     public void aVerifierThatFailsCountsAsAWrongProof() {
         when(passwordVerifier.verify(eq(aliceNode), eq("s3cret"), anyLong())).thenThrow(new IllegalStateException("boom"));
 

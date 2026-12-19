@@ -154,4 +154,22 @@ public class SudoPolicyTest {
         assertFalse(SudoPolicy.grantsTarget(rules, "deployer"));
         assertFalse(SudoPolicy.grantsTarget(null, "root"));
     }
+
+    @Test
+    public void aUserWithNoPathMatchesNoBareNameAndNoPathEntry() {
+        List<PolicyRule> rules = List.of(rule("r1", set("alice", "/users/alice"), set(), "root", set("password")));
+        JahiaUser noPath = user("alice", null, null);
+
+        assertFalse(SudoPolicy.findRule(rules, noPath, "root", "password", NO_GROUP).isPresent());
+        assertFalse(SudoPolicy.matchesUser(rules.get(0), noPath, NO_GROUP));
+        assertTrue(SudoPolicy.grantsFor(rules, noPath, NO_GROUP).isEmpty());
+    }
+
+    @Test
+    public void aUserWithNoPathCanStillMatchThroughAGroup() {
+        List<PolicyRule> rules = List.of(rule("r1", set(), set("sudoers"), "root", set("password")));
+        GroupMembership membership = (user, group, site) -> "sudoers".equals(group);
+
+        assertTrue(SudoPolicy.findRule(rules, user("alice", null, null), "root", "password", membership).isPresent());
+    }
 }
