@@ -266,11 +266,12 @@ public class ElevationService {
 
     /** @return why this user cannot start an elevation, before any rule is read; null when nothing refuses it yet */
     private static ElevationError refusalOfTheUser(SudoSettings current, JahiaUser user, HttpSession session) {
-        if (!current.isEnabled()) {
-            return ElevationError.DISABLED;
-        }
+        // First: a caller who is not signed in gets this answer whether the module is on or off.
         if (user == null || session == null) {
             return ElevationError.NOT_SESSION_AUTHENTICATED;
+        }
+        if (!current.isEnabled()) {
+            return ElevationError.DISABLED;
         }
         if (user.isRoot()) {
             return ElevationError.ALREADY_ROOT;

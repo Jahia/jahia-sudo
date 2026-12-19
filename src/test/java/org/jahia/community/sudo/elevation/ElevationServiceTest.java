@@ -178,6 +178,28 @@ public class ElevationServiceTest {
     }
 
     @Test
+    public void aCallerWithNoSessionGetsTheSameAnswerWhetherTheModuleIsEnabledOrNot() {
+        when(request.getAttribute(SudoConstants.REQUEST_ATTR_SESSION_USER)).thenReturn(null);
+        ElevationError whileEnabled = service.elevate(request, "password", "x", null).getError();
+        service.configure(rules("enabled", "false", "rule.admins.users", "alice"));
+
+        ElevationError whileDisabled = service.elevate(request, "password", "x", null).getError();
+
+        assertEquals(ElevationError.NOT_SESSION_AUTHENTICATED, whileEnabled);
+        assertEquals(whileEnabled, whileDisabled);
+    }
+
+    @Test
+    public void aCallerWithAUserButNoSessionGetsTheSameAnswerWhetherTheModuleIsEnabledOrNot() {
+        when(request.getSession(false)).thenReturn(null);
+        ElevationError whileEnabled = service.elevate(request, "password", "x", null).getError();
+        service.configure(rules("enabled", "false", "rule.admins.users", "alice"));
+
+        assertEquals(ElevationError.NOT_SESSION_AUTHENTICATED, whileEnabled);
+        assertEquals(whileEnabled, service.elevate(request, "password", "x", null).getError());
+    }
+
+    @Test
     public void refusesEverythingWhenTheModuleIsDisabled() {
         service.configure(rules("enabled", "false", "rule.admins.users", "alice"));
 
