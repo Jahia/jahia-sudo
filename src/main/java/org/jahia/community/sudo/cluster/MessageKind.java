@@ -19,7 +19,12 @@ public enum MessageKind {
     /** The sending node saves the settings from the page: fields user and revision. */
     SAVED(Set.of(ClusterMessage.FIELD_USER, ClusterMessage.FIELD_REVISION)),
     /** The sending node ended its elevations for a revocation of every elevation: field epoch. */
-    ACK(Set.of(ClusterMessage.FIELD_EPOCH));
+    ACK(Set.of(ClusterMessage.FIELD_EPOCH)),
+    /**
+     * The sending node ended these elevations one by one, before their expiry: field elevations, a
+     * list of identifiers with their expiry and epoch. A node refuses them until they expire.
+     */
+    ENDED(Set.of(ClusterMessage.FIELD_ELEVATIONS));
 
     private final Set<String> fields;
 

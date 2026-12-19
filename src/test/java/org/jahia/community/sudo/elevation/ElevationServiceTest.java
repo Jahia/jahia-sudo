@@ -841,6 +841,185 @@ public class ElevationServiceTest {
         assertTrue(service.drop(request).isSuccess());
     }
 
+    // ---------------------------------------------------------- an ended elevation that a write brings back
+
+    private static final String BROUGHT_BACK = "INFO sudo: ENDED_ELEVATION_REFUSED user=alice target=" + ROOT_PATH
+            + " the elevation was ended before; a request carried a copy of the session from before the end";
+
+    /** A request that read the session before the end writes the session back after it. */
+    private void writeBack(Object stored) {
+        sessionAttributes.put(ATTR, stored);
+    }
+
+    @Test
+    public void aDroppedElevationThatALaterWriteOfTheSessionBringsBackStaysEnded() {
+        service.elevate(request, "password", "s3cret", null);
+        Object granted = sessionAttributes.get(ATTR);
+        service.drop(request);
+        AuditTrail trail = AuditTrail.open();
+        try {
+            writeBack(granted);
+            assertFalse(service.resolve(request, alice).isPresent());
+            assertFalse("the record is removed again", sessionAttributes.containsKey(ATTR));
+            writeBack(granted);
+            assertFalse(service.status(request).isElevated());
+
+            assertEquals("audited once, not on each request", List.of(BROUGHT_BACK), trail.lines());
+        } finally {
+            trail.close();
+        }
+    }
+
+    @Test
+    public void anElevationOfASessionThatWasInvalidatedStaysEndedIfAWriteBringsItBack() {
+        service.elevate(request, "password", "s3cret", null);
+        Object granted = sessionAttributes.get(ATTR);
+        assertFalse(service.resolve(request, rootUser).isPresent());
+        verify(session).invalidate();
+
+        writeBack(granted);
+
+        assertFalse(service.resolve(request, alice).isPresent());
+        assertFalse("the record is removed again", sessionAttributes.containsKey(ATTR));
+    }
+
+    @Test
+    public void aRequestThatRefusesAnEndedRecordKeepsANewElevationGrantedMeanwhile() {
+        service.elevate(request, "password", "s3cret", null);
+        Object granted = sessionAttributes.get(ATTR);
+        service.drop(request);
+        service.elevate(request, "password", "s3cret", null);
+        Object fresh = sessionAttributes.get(ATTR);
+        // This request reads the record that a write brought back; the new grant lands before its removal.
+        when(session.getAttribute(ATTR)).thenReturn(granted, fresh);
+
+        assertFalse(service.resolve(request, alice).isPresent());
+
+        assertEquals("the new elevation stays", fresh, sessionAttributes.get(ATTR));
+    }
+
+    @Test
+    public void aDropThenANewElevationLooksAsBeforeToTheUser() {
+        service.elevate(request, "password", "s3cret", null);
+        service.drop(request);
+
+        assertTrue(service.elevate(request, "password", "s3cret", null).isSuccess());
+
+        assertTrue(service.status(request).isElevated());
+    }
+
+    @Test
+    public void anElevationEndedForALockedTargetStaysEndedOnceTheTargetIsUnlocked() {
+        service.elevate(request, "password", "s3cret", null);
+        Object granted = sessionAttributes.get(ATTR);
+        when(rootNode.isAccountLocked()).thenReturn(true);
+        assertFalse(service.resolve(request, alice).isPresent());
+
+        when(rootNode.isAccountLocked()).thenReturn(false);
+        writeBack(granted);
+
+        assertFalse(service.resolve(request, alice).isPresent());
+    }
+
+    @Test
+    public void anElevationEndedForALockedUserStaysEndedOnceTheUserIsUnlocked() {
+        service.elevate(request, "password", "s3cret", null);
+        Object granted = sessionAttributes.get(ATTR);
+        when(aliceNode.isAccountLocked()).thenReturn(true);
+        assertFalse(service.resolve(request, alice).isPresent());
+
+        when(aliceNode.isAccountLocked()).thenReturn(false);
+        writeBack(granted);
+
+        assertFalse(service.resolve(request, alice).isPresent());
+    }
+
+    @Test
+    public void anElevationEndedWhenTheUserLeftTheGroupStaysEndedWhenTheUserComesBack() {
+        service.configure(rules("rule.ops.groups", "sudoers"));
+        when(groupManager.isMember("alice", null, "sudoers", null)).thenReturn(true);
+        service.elevate(request, "password", "s3cret", null);
+        Object granted = sessionAttributes.get(ATTR);
+        when(groupManager.isMember("alice", null, "sudoers", null)).thenReturn(false);
+        assertFalse(service.resolve(request, alice).isPresent());
+
+        when(groupManager.isMember("alice", null, "sudoers", null)).thenReturn(true);
+        writeBack(granted);
+
+        assertFalse(service.resolve(request, alice).isPresent());
+    }
+
+    @Test
+    public void anElevationEndedForAnotherSessionUserStaysEndedForTheUserOfTheElevation() {
+        service.elevate(request, "password", "s3cret", null);
+        Object granted = sessionAttributes.get(ATTR);
+        JahiaUser bob = user("bob", "/users/cd/bob", false);
+        assertFalse(service.resolve(request, bob).isPresent());
+
+        writeBack(granted);
+
+        assertFalse(service.resolve(request, alice).isPresent());
+    }
+
+    @Test
+    public void anElevationGrantedTooFarInTheFutureStaysEndedWhenTheClockCatchesUp() {
+        Elevation granted = aGrant();
+        long future = now + ElevationService.CLOCK_TOLERANCE_MILLIS + 1_000L;
+        Elevation ahead = new Elevation(ALICE_PATH, ROOT_PATH, future, future + 900_000L, "admins", "password",
+                new Elevation.Stamp(granted.getGeneration(), granted.getEpoch()));
+        writeBack(ahead.encode());
+        assertFalse(service.resolve(request, alice).isPresent());
+
+        now = future;
+        writeBack(ahead.encode());
+
+        assertFalse(service.resolve(request, alice).isPresent());
+    }
+
+    @Test
+    public void anElevationThatExpiredIsNotRememberedButStaysExpired() {
+        service.elevate(request, "password", "s3cret", null);
+        Object granted = sessionAttributes.get(ATTR);
+        now += 900_000L;
+        assertFalse(service.resolve(request, alice).isPresent());
+
+        writeBack(granted);
+
+        assertFalse(service.resolve(request, alice).isPresent());
+    }
+
+    @Test
+    public void aRecordWrittenBackAfterARevocationIsRefused() {
+        service.elevate(request, "password", "s3cret", null);
+        Object granted = sessionAttributes.get(ATTR);
+
+        service.revokeAll();
+        writeBack(granted);
+
+        assertFalse(service.resolve(request, alice).isPresent());
+    }
+
+    @Test
+    public void aRecordOfTheEarlierVersionEndsOnce() {
+        service.elevate(request, "password", "s3cret", null);
+        Elevation granted = Elevation.decode((String) sessionAttributes.get(ATTR)).orElseThrow();
+        String earlier = String.join("|", "v2", granted.getRealUserPath(), granted.getTargetUserPath(),
+                Long.toString(granted.getGrantedAt()), Long.toString(granted.getExpiresAt()), granted.getRuleId(),
+                granted.getProof(), granted.getGeneration(), Long.toString(granted.getEpoch()));
+        writeBack(earlier);
+
+        assertFalse(service.resolve(request, alice).isPresent());
+        assertFalse(sessionAttributes.containsKey(ATTR));
+    }
+
+    /** @return what a grant writes now, with the revision and the epoch of the service; the session keeps none */
+    private Elevation aGrant() {
+        service.elevate(request, "password", "s3cret", null);
+        Elevation granted = Elevation.decode((String) sessionAttributes.get(ATTR)).orElseThrow();
+        sessionAttributes.remove(ATTR);
+        return granted;
+    }
+
     @Test
     public void exposesTheCurrentSettings() {
         assertEquals(1, service.getSettings().getRules().size());

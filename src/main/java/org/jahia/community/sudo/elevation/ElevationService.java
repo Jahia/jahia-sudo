@@ -4,6 +4,7 @@ import org.jahia.community.sudo.SudoConstants;
 import org.jahia.community.sudo.admin.ConfigProperties;
 import org.jahia.community.sudo.audit.SudoAudit;
 import org.jahia.community.sudo.cluster.ClusterState;
+import org.jahia.community.sudo.cluster.EndedElevation;
 import org.jahia.community.sudo.cluster.EpochReason;
 import org.jahia.community.sudo.cluster.SudoCluster;
 import org.jahia.community.sudo.config.FilePlaceholders;
@@ -53,6 +54,11 @@ import java.util.function.LongSupplier;
  * <p>
  * Every doubt ends an elevation: a record that cannot be read, a user that left the group of its
  * rule, a target that is gone. Ending an elevation never ends the session of the user.
+ * <p>
+ * A request that read the session before an elevation ended can write the session back after it.
+ * So when the module ends one elevation before its expiry, every node remembers its identifier and
+ * refuses the record if it comes back. An elevation that expired or that a revocation ended needs
+ * no such list: its expiry, its epoch and its revision refuse it again.
  */
 @Component(service = ElevationService.class, immediate = true, configurationPid = SudoConstants.CONFIG_PID)
 public class ElevationService {
@@ -378,53 +384,63 @@ public class ElevationService {
             endForAnotherSessionUser(session, sessionUser, elevation);
             return Optional.empty();
         }
+        if (revocation.isEnded(elevation.getId())) {
+            return refuseEnded(session, sessionUser, elevation, stored);
+        }
         if (sessionUser.isRoot()) {
-            return end(session, sessionUser, elevation, "root needs no elevation");
+            return endOne(session, sessionUser, elevation, "root needs no elevation");
         }
         if (!allowsElevations()) {
             // The node cannot hear a revocation: it honours nothing, and keeps the record for the
             // nodes that can, and for itself once it hears them again.
             return Optional.empty();
         }
-        String outdated = whyOutdated(valid, elevation);
-        if (outdated != null) {
-            return end(session, sessionUser, elevation, outdated);
+        // Revoked or expired: the epoch, the revision and the expiry refuse the record again if it comes back.
+        long now = now();
+        if (!valid.revision.equals(elevation.getGeneration()) || elevation.getEpoch() < revocation.current()) {
+            return end(session, sessionUser, elevation, "revoked");
         }
+        String ahead = whyAhead(elevation, now);
+        if (ahead != null) {
+            return endOne(session, sessionUser, elevation, ahead);
+        }
+        if (elevation.isExpiredAt(now)) {
+            return end(session, sessionUser, elevation, "expired");
+        }
+        return checkAccounts(session, sessionUser, elevation, current);
+    }
+
+    /** The rule and both accounts: a later request could find them valid again, so an end here is remembered. */
+    private Optional<ActiveElevation> checkAccounts(HttpSession session, JahiaUser sessionUser, Elevation elevation,
+            SudoSettings current) {
         PolicyRule rule = current.getRules().stream()
                 .filter(candidate -> candidate.getId().equals(elevation.getRuleId())).findFirst().orElse(null);
         if (rule == null || !SudoPolicy.matchesUser(rule, sessionUser, membership)) {
-            return end(session, sessionUser, elevation, "no longer allowed by its rule");
+            return endOne(session, sessionUser, elevation, "no longer allowed by its rule");
         }
         // The core checks the account of each request too, but not on every path that runs the
         // authentication pipeline: an account that is locked or deleted loses its elevation here.
         if (isUnavailable(lookupByPath(elevation.getRealUserPath()))) {
-            return end(session, sessionUser, elevation, "real user unavailable");
+            return endOne(session, sessionUser, elevation, "real user unavailable");
         }
         JCRUserNode targetNode = lookupByPath(elevation.getTargetUserPath());
         JahiaUser targetUser = targetNode == null || targetNode.isAccountLocked() ? null : targetNode.getJahiaUser();
         if (targetUser == null) {
-            return end(session, sessionUser, elevation, "target unavailable");
+            return endOne(session, sessionUser, elevation, "target unavailable");
         }
         return Optional.of(new ActiveElevation(elevation, targetUser));
     }
 
     /**
-     * @return why the elevation is no longer valid in time: revoked, granted too far in the future of
-     *         the clock of this node, or expired; null when it is still valid
+     * @return why the elevation was granted too far in the future of the clock of this node; null
+     *         when it was not
      */
-    private String whyOutdated(State valid, Elevation elevation) {
-        if (!valid.revision.equals(elevation.getGeneration()) || elevation.getEpoch() < revocation.current()) {
-            return "revoked";
-        }
-        long now = now();
+    private static String whyAhead(Elevation elevation, long now) {
         long ahead = elevation.getGrantedAt() - now;
         if (ahead > CLOCK_TOLERANCE_MILLIS) {
             return "granted " + ahead / MILLIS_PER_SECOND
                     + " s in the future of the clock of this node, more than the tolerance of "
                     + CLOCK_TOLERANCE_MILLIS / MILLIS_PER_SECOND + " s";
-        }
-        if (elevation.isExpiredAt(now)) {
-            return "expired";
         }
         return null;
     }
@@ -438,10 +454,56 @@ public class ElevationService {
             // not live on.
             SudoAudit.error("sudo: SESSION_INVALIDATED the session of {} holds its elevation target {}",
                     elevation.getRealUserPath(), sessionUserPath);
+            rememberTheEnd(elevation);
             session.invalidate();
         } else {
-            end(session, sessionUser, elevation, "session user changed");
+            endOne(session, sessionUser, elevation, "session user changed");
         }
+    }
+
+    /** Ends one elevation before its expiry: every node remembers it, so that a later write cannot bring it back. */
+    private Optional<ActiveElevation> endOne(HttpSession session, JahiaUser sessionUser, Elevation elevation,
+            String reason) {
+        rememberTheEnd(elevation);
+        return end(session, sessionUser, elevation, reason);
+    }
+
+    /**
+     * Remembers an elevation that the module ends one by one, and tells the other nodes. A list that
+     * is full ends every elevation instead, on every node.
+     */
+    private void rememberTheEnd(Elevation elevation) {
+        EndedElevation ended = elevation.ended();
+        Revocation.Remember outcome = revocation.rememberEnded(ended, true);
+        ClusterElevations messages = cluster.get();
+        if (messages == null) {
+            return;
+        }
+        if (outcome == Revocation.Remember.ADDED) {
+            messages.announceEnded(List.of(ended));
+        } else if (outcome == Revocation.Remember.FULL) {
+            messages.announceListFull();
+        }
+    }
+
+    /**
+     * The record of an elevation that the module ended before came back: a request carries a copy of
+     * the session from before the end, or such a request wrote the session back after the end. The record is removed again, unless a new elevation took
+     * its place meanwhile; the audit names it once.
+     */
+    private Optional<ActiveElevation> refuseEnded(HttpSession session, JahiaUser sessionUser, Elevation elevation,
+            Object stored) {
+        if (stored.equals(session.getAttribute(SudoConstants.SESSION_ATTR_ELEVATION))) {
+            session.removeAttribute(SudoConstants.SESSION_ATTR_ELEVATION);
+        }
+        if (revocation.claimEndedAudit(elevation.getId())) {
+            // A request that started before the end carries its copy of the session: this is normal
+            // when a page sends requests in parallel, so the line is informative.
+            SudoAudit.info("sudo: ENDED_ELEVATION_REFUSED user={} target={} the elevation was ended before; a request"
+                    + " carried a copy of the session from before the end", sessionUser.getUsername(),
+                    elevation.getTargetUserPath());
+        }
+        return Optional.empty();
     }
 
     private Optional<ActiveElevation> end(HttpSession session, JahiaUser sessionUser, Elevation elevation,
@@ -520,7 +582,13 @@ public class ElevationService {
         JahiaUser user = sessionUser(request);
         try {
             HttpSession session = request.getSession(false);
-            if (session != null && session.getAttribute(SudoConstants.SESSION_ATTR_ELEVATION) != null) {
+            Object stored = session == null ? null : session.getAttribute(SudoConstants.SESSION_ATTR_ELEVATION);
+            if (stored != null) {
+                // Remembered and told before the record goes: a request of the same session that
+                // read it before can write it back afterwards.
+                if (stored instanceof String) {
+                    Elevation.decode((String) stored).ifPresent(this::rememberTheEnd);
+                }
                 session.removeAttribute(SudoConstants.SESSION_ATTR_ELEVATION);
                 SudoAudit.info("sudo: DROPPED user={} ip={}", user == null ? null : user.getUsername(),
                         request.getRemoteAddr());

@@ -5,6 +5,7 @@ import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
@@ -26,8 +27,11 @@ public final class ClusterMessage {
     static final String FIELD_REASON = "reason";
     static final String FIELD_USER = "user";
     static final String FIELD_REVISION = "revision";
+    static final String FIELD_ELEVATIONS = "elevations";
     /** A message is small: one line of facts. A longer one is not read. */
     static final int MAX_LENGTH = 2048;
+    /** The elevations that one message can name: the longest list stays under {@link #MAX_LENGTH}. */
+    public static final int MAX_ENDED = 20;
     private static final String PREFIX = "sudo1";
     private static final String SEPARATOR = ";";
     private static final Pattern SEPARATOR_PATTERN = Pattern.compile(SEPARATOR);
@@ -80,6 +84,15 @@ public final class ClusterMessage {
         return new ClusterMessage(MessageKind.ACK, node, Map.of(FIELD_EPOCH, Long.toString(epoch)));
     }
 
+    /**
+     * The node ended these elevations one by one, before their expiry.
+     *
+     * @param elevations from 1 to {@link #MAX_ENDED} elevations, each one once
+     */
+    public static ClusterMessage ended(String node, List<EndedElevation> elevations) {
+        return new ClusterMessage(MessageKind.ENDED, node, Map.of(FIELD_ELEVATIONS, MessageFields.joinEnded(elevations)));
+    }
+
     public MessageKind getKind() {
         return kind;
     }
@@ -109,6 +122,12 @@ public final class ClusterMessage {
     /** @return the revision of the settings of a save; null for another kind */
     public String getRevision() {
         return fields.get(FIELD_REVISION);
+    }
+
+    /** @return the elevations of an {@link MessageKind#ENDED} message, in their order; empty for another kind */
+    public List<EndedElevation> getEnded() {
+        String elevations = fields.get(FIELD_ELEVATIONS);
+        return elevations == null ? List.of() : MessageFields.parseEnded(elevations);
     }
 
     /** @return the form that travels between the nodes */

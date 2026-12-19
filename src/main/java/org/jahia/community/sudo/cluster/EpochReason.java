@@ -11,7 +11,12 @@ public enum EpochReason {
     /** The settings changed on the sending node: every elevation granted before is ended. */
     SETTINGS,
     /** The answer to a node that starts. */
-    SYNC;
+    SYNC,
+    /**
+     * The list of the elevations that the sending node ended one by one is full: instead of
+     * forgetting one, the node ended every elevation.
+     */
+    LIST_FULL;
 
     /** @return the name in a message and in the audit */
     public String label() {

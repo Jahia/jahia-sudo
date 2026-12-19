@@ -1,6 +1,7 @@
 package org.jahia.community.sudo.elevation;
 
 import org.jahia.community.sudo.audit.AuditTrail;
+import org.jahia.community.sudo.cluster.EndedElevation;
 import org.jahia.community.sudo.config.KarafDataFile;
 import org.junit.After;
 import org.junit.Before;
@@ -142,7 +143,7 @@ public class RevocationTest {
         store.write(100L, SETTINGS);
         RevocationStore failing = new RevocationStore(new KarafDataFile(file)) {
             @Override
-            void write(long epoch, String settings) throws IOException {
+            void write(long epoch, String settings, List<EndedElevation> ended) throws IOException {
                 throw new IOException("disk full");
             }
         };
@@ -165,7 +166,7 @@ public class RevocationTest {
     public void aStateThatIsWrittenAgainIsKeptAgain() {
         RevocationStore failing = new RevocationStore(new KarafDataFile(file)) {
             @Override
-            void write(long epoch, String settings) throws IOException {
+            void write(long epoch, String settings, List<EndedElevation> ended) throws IOException {
                 throw new IOException("disk full");
             }
         };
@@ -251,6 +252,260 @@ public class RevocationTest {
         assertEquals(42L, kept.getEpoch());
         assertEquals(SETTINGS, kept.getSettings());
         assertTrue(store.isEnabled());
+    }
+
+    // ---------------------------------------------------------------- elevations ended one by one
+
+    private static String id(int number) {
+        return String.format("%032x", number);
+    }
+
+    private EndedElevation ended(int number, long expiresAt) {
+        return new EndedElevation(id(number), expiresAt, now);
+    }
+
+    @Test
+    public void anEndedElevationIsRememberedUntilItsExpiryAndAMargin() {
+        long expiresAt = now + 900_000L;
+
+        assertEquals(Revocation.Remember.ADDED, revocation.rememberEnded(ended(1, expiresAt), true));
+        assertEquals(Revocation.Remember.KNOWN, revocation.rememberEnded(ended(1, expiresAt), true));
+
+        assertTrue(revocation.isEnded(id(1)));
+        assertFalse(revocation.isEnded(id(2)));
+        now = expiresAt + Revocation.ENDED_MARGIN_MILLIS - 1L;
+        assertTrue("a clock that moves back a little must not bring it back", revocation.isEnded(id(1)));
+        now = expiresAt + Revocation.ENDED_MARGIN_MILLIS;
+        assertFalse("it expired anyway: no need to remember it", revocation.isEnded(id(1)));
+    }
+
+    @Test
+    public void anEndThatNoLongerMattersIsNotRemembered() {
+        now = 10 * Revocation.ENDED_MARGIN_MILLIS;
+        EndedElevation old = ended(1, now - Revocation.ENDED_MARGIN_MILLIS);
+
+        assertEquals(Revocation.Remember.KNOWN, revocation.rememberEnded(old, true));
+
+        assertFalse(revocation.isEnded(id(1)));
+    }
+
+    @Test
+    public void anEndOfAnElevationThatClaimsAFarExpiryIsRememberedForTheLongestElevationOnly() {
+        revocation.rememberEnded(ended(1, now + 10L * Revocation.MAX_ENDED_LIFE_MILLIS), false);
+
+        now += Revocation.MAX_ENDED_LIFE_MILLIS - 1L;
+        assertTrue(revocation.isEnded(id(1)));
+        now += 1L;
+        assertFalse(revocation.isEnded(id(1)));
+    }
+
+    @Test
+    public void anEndWithAnEpochTooFarInTheFutureIsRefused() {
+        EndedElevation future = new EndedElevation(id(1), now + 1_000L, now + Revocation.MAX_FUTURE_MILLIS + 1L);
+
+        assertEquals(Revocation.Remember.REFUSED, revocation.rememberEnded(future, false));
+
+        assertFalse(revocation.isEnded(id(1)));
+    }
+
+    @Test
+    public void theEndedElevationsAreKeptWithTheEpochAndReadAgainAtTheNextStart() throws IOException {
+        revocation.load();
+        revocation.remember(SETTINGS);
+        revocation.rememberEnded(ended(1, now + 900_000L), true);
+
+        Revocation restarted = new Revocation(() -> now, store);
+
+        assertEquals(Optional.of(SETTINGS), restarted.load());
+        assertTrue(restarted.isEnded(id(1)));
+        assertEquals(List.of(ended(1, now + 900_000L)), store.read().orElseThrow().getEnded());
+    }
+
+    @Test
+    public void aRestartForgetsTheEndsThatExpiredWhileTheNodeWasStopped() {
+        revocation.load();
+        revocation.rememberEnded(ended(1, now + 1_000L), true);
+        now += 1_000L + Revocation.ENDED_MARGIN_MILLIS;
+
+        Revocation restarted = new Revocation(() -> now, store);
+        restarted.load();
+
+        assertFalse(restarted.isEnded(id(1)));
+        assertTrue(restarted.recentlyEnded(Revocation.MAX_ENDED).isEmpty());
+    }
+
+    @Test
+    public void anEndOfThisNodeIsWrittenAtOnceAndAnEndOfAnotherNodeAtABoundedRate() throws IOException {
+        revocation.load();
+        revocation.remember(SETTINGS);
+        now += Revocation.MERGE_WRITE_INTERVAL_MILLIS;
+        revocation.rememberEnded(ended(1, now + 900_000L), false);
+        revocation.rememberEnded(ended(2, now + 900_000L), false);
+        assertEquals("the second waits for its second", 1, store.read().orElseThrow().getEnded().size());
+
+        revocation.rememberEnded(ended(3, now + 900_000L), true);
+        assertEquals("an end of this node is written at once", 3, store.read().orElseThrow().getEnded().size());
+
+        revocation.rememberEnded(ended(4, now + 900_000L), false);
+        now += Revocation.MERGE_WRITE_INTERVAL_MILLIS;
+        revocation.flush();
+        assertEquals(4, store.read().orElseThrow().getEnded().size());
+    }
+
+    @Test
+    public void anAdvanceForgetsTheEndsThatItsEpochCovers() {
+        revocation.load();
+        revocation.rememberEnded(ended(1, now + 900_000L), true);
+        EndedElevation granted = new EndedElevation(id(2), now + 900_000L, now + 5_000L);
+        revocation.rememberEnded(granted, true);
+
+        revocation.advance(SETTINGS);
+
+        assertFalse("its epoch refuses it already", revocation.isEnded(id(1)));
+        assertTrue("granted under a later epoch: still needed", revocation.isEnded(id(2)));
+    }
+
+    @Test
+    public void aMergedEpochForgetsTheEndsThatItCovers() {
+        revocation.load();
+        revocation.rememberEnded(ended(1, now + 900_000L), false);
+
+        revocation.merge(now + 1L);
+
+        assertFalse(revocation.isEnded(id(1)));
+    }
+
+    @Test
+    public void aFullListEndsEveryElevationInsteadOfForgettingOne() throws IOException {
+        revocation.load();
+        revocation.remember(SETTINGS);
+        long highest = now;
+        for (int i = 0; i < Revocation.MAX_ENDED; i++) {
+            long epoch = now + i;
+            highest = epoch;
+            assertEquals(Revocation.Remember.ADDED,
+                    revocation.rememberEnded(new EndedElevation(id(i), now + 900_000L, epoch), false));
+        }
+        assertTrue(audit.lines().isEmpty());
+
+        Revocation.Remember outcome = revocation.rememberEnded(ended(Revocation.MAX_ENDED, now + 900_000L), false);
+
+        assertEquals(Revocation.Remember.FULL, outcome);
+        assertTrue("every elevation of the list is refused by the epoch", revocation.current() > highest);
+        assertTrue(revocation.recentlyEnded(Revocation.MAX_ENDED).isEmpty());
+        // An end of another node is written at the rate of the epochs of other nodes.
+        now += Revocation.MERGE_WRITE_INTERVAL_MILLIS;
+        revocation.flush();
+        assertEquals(revocation.current(), store.read().orElseThrow().getEpoch());
+        assertEquals(List.of("WARN sudo: ENDED_LIST_FULL size=" + Revocation.MAX_ENDED
+                + " every elevation is ended instead of forgetting an ended one"), audit.lines());
+    }
+
+    @Test
+    public void aFullListNeverMovesTheEpochBeyondWhatTheOtherNodesAccept() {
+        revocation.load();
+        long farthest = now + Revocation.MAX_FUTURE_MILLIS;
+        for (int i = 0; i < Revocation.MAX_ENDED; i++) {
+            revocation.rememberEnded(new EndedElevation(id(i), now + 900_000L, farthest), false);
+        }
+
+        assertEquals(Revocation.Remember.FULL,
+                revocation.rememberEnded(new EndedElevation(id(Revocation.MAX_ENDED), now + 900_000L, farthest), false));
+
+        assertTrue("the other nodes accept the epoch", revocation.current() <= farthest);
+        assertEquals("the epoch merges on another node", Revocation.Merge.MOVED,
+                new Revocation(() -> now, new RevocationStore(new KarafDataFile(folder.getRoot().toPath().resolve("other"))))
+                        .merge(revocation.current()));
+    }
+
+    @Test
+    public void aFullListThatOtherNodesFillAgainAndAgainWritesABoundedNumberOfAuditLines() {
+        revocation.load();
+        for (int round = 0; round < 15; round++) {
+            for (int i = 0; i <= Revocation.MAX_ENDED; i++) {
+                revocation.rememberEnded(new EndedElevation(id(round * 10_000 + i), now + 900_000L,
+                        revocation.current()), false);
+            }
+        }
+
+        assertTrue(audit.lines().size() + " lines", audit.lines().size() <= 10);
+    }
+
+    @Test
+    public void aFullListMakesRoomFirstWithTheEndsThatNoLongerMatter() {
+        revocation.load();
+        for (int i = 0; i < Revocation.MAX_ENDED; i++) {
+            revocation.rememberEnded(ended(i, now + 1_000L), false);
+        }
+        now += 1_000L + Revocation.ENDED_MARGIN_MILLIS;
+        long epoch = revocation.current();
+
+        assertEquals(Revocation.Remember.ADDED, revocation.rememberEnded(ended(Revocation.MAX_ENDED, now + 1_000L), false));
+
+        assertEquals(epoch, revocation.current());
+        assertTrue(audit.lines().isEmpty());
+    }
+
+    @Test
+    public void theNewestEndsThatStillMatterAreGivenToTheOtherNodes() {
+        revocation.load();
+        revocation.rememberEnded(ended(0, now + 10L), false);
+        for (int i = 1; i <= 30; i++) {
+            revocation.rememberEnded(ended(i, now + 900_000L), false);
+        }
+
+        List<EndedElevation> newest = revocation.recentlyEnded(24);
+
+        assertEquals(24, newest.size());
+        assertEquals(id(7), newest.get(0).getId());
+        assertEquals(id(30), newest.get(23).getId());
+        now += 10L + Revocation.ENDED_MARGIN_MILLIS;
+        assertEquals(30, revocation.recentlyEnded(Revocation.MAX_ENDED).size());
+    }
+
+    @Test
+    public void anEndedElevationThatComesBackIsAuditedOnce() {
+        revocation.rememberEnded(ended(1, now + 900_000L), true);
+
+        assertTrue(revocation.claimEndedAudit(id(1)));
+        assertFalse(revocation.claimEndedAudit(id(1)));
+        assertFalse("not ended here", revocation.claimEndedAudit(id(2)));
+    }
+
+    @Test
+    public void theStoreRefusesAnEndThatIsNotValid() throws IOException {
+        KarafDataFile data = new KarafDataFile(file);
+        data.write(Map.of("epoch", "5", "settings", SETTINGS, "ended." + id(1), "x.1"), "test");
+        assertThrows(IOException.class, store::read);
+
+        data.write(Map.of("epoch", "5", "settings", SETTINGS, "ended.ABC", "5.1"), "test");
+        assertThrows(IOException.class, store::read);
+
+        data.write(Map.of("epoch", "5", "settings", SETTINGS, "ended." + id(1), "0.1"), "test");
+        assertThrows(IOException.class, store::read);
+
+        data.write(Map.of("epoch", "5", "settings", SETTINGS, "ended." + id(1), "5.99999999999999999999"), "test");
+        assertThrows(IOException.class, store::read);
+    }
+
+    @Test
+    public void theStoreRefusesMoreEndsThanTheListHolds() throws IOException {
+        Map<String, String> values = new java.util.HashMap<>(Map.of("epoch", "5", "settings", SETTINGS));
+        for (int i = 0; i <= Revocation.MAX_ENDED; i++) {
+            values.put("ended." + id(i), "5.1");
+        }
+        new KarafDataFile(file).write(values, "test");
+
+        assertThrows(IOException.class, store::read);
+    }
+
+    @Test
+    public void aStateWithEndsThatCannotBeReadEndsEveryElevationAtTheStart() throws IOException {
+        new KarafDataFile(file).write(Map.of("epoch", "5", "settings", SETTINGS, "ended.x", "5.1"), "test");
+
+        assertEquals(Optional.empty(), revocation.load());
+
+        assertEquals(now, revocation.current());
     }
 
     @Test

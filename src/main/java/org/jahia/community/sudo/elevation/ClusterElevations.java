@@ -4,6 +4,7 @@ import org.jahia.community.sudo.audit.SudoAudit;
 import org.jahia.community.sudo.cluster.ClusterListener;
 import org.jahia.community.sudo.cluster.ClusterMessage;
 import org.jahia.community.sudo.cluster.ClusterState;
+import org.jahia.community.sudo.cluster.EndedElevation;
 import org.jahia.community.sudo.cluster.EpochReason;
 import org.jahia.community.sudo.cluster.SudoCluster;
 import org.jahia.community.sudo.config.SudoSettings;
@@ -21,14 +22,15 @@ import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 /**
- * What the elevations of a node share with the other nodes of a cluster: the revocation epoch and
- * the failed proofs.
+ * What the elevations of a node share with the other nodes of a cluster: the revocation epoch, the
+ * elevations ended one by one, and the failed proofs.
  * <p>
  * A message of another node can only end elevations or count a failed proof: it never starts nor
  * extends an elevation, and it never changes the settings. A node that sends false messages can
  * end every elevation, or refuse the elevations of a user for one window: an operator of a node
  * can already do both with sudo:revoke-all and with wrong proofs. What such messages cost this node
- * is bounded: a few audit lines a minute, one write of the state a second, a few answers a second.
+ * is bounded: a few audit lines a minute, one write of the state a second, a few answers a second,
+ * and a list of ended elevations of a bounded size.
  */
 final class ClusterElevations implements ClusterListener {
 
@@ -36,6 +38,9 @@ final class ClusterElevations implements ClusterListener {
     private static final long MILLIS_PER_SECOND = 1000L;
     /** The audit lines that the messages of other nodes may write in a minute, for each kind of line. */
     static final int AUDIT_LINES_PER_MINUTE = 10;
+    private static final String SILENCED = " silenced=";
+    /** The timer tells the elevations ended one by one in this many messages at most. */
+    static final int ENDED_MESSAGES_PER_HEARTBEAT = 8;
     private static final long MINUTE_MILLIS = 60_000L;
     /** The acknowledgements that this node sends in a second, whoever revokes. */
     private static final int ACKS_PER_SECOND = 5;
@@ -46,6 +51,8 @@ final class ClusterElevations implements ClusterListener {
     private final Supplier<SudoSettings> settings;
     private final RateBudget failureLines;
     private final RateBudget endedLines;
+    private final RateBudget endedOneByOneLines;
+    private final RateBudget listFullAnnounces;
     private final RateBudget acksSent;
     private final Object ackLock = new Object();
     private final Set<String> acknowledged = new TreeSet<>();
@@ -60,6 +67,8 @@ final class ClusterElevations implements ClusterListener {
         this.settings = settings;
         this.failureLines = new RateBudget(clock, AUDIT_LINES_PER_MINUTE, MINUTE_MILLIS);
         this.endedLines = new RateBudget(clock, AUDIT_LINES_PER_MINUTE, MINUTE_MILLIS);
+        this.endedOneByOneLines = new RateBudget(clock, AUDIT_LINES_PER_MINUTE, MINUTE_MILLIS);
+        this.listFullAnnounces = new RateBudget(clock, AUDIT_LINES_PER_MINUTE, MINUTE_MILLIS);
         this.acksSent = new RateBudget(clock, ACKS_PER_SECOND, MILLIS_PER_SECOND);
     }
 
@@ -142,6 +151,29 @@ final class ClusterElevations implements ClusterListener {
         return cluster.isActive() && cluster.publish(ClusterMessage.epoch(cluster.nodeId(), epoch, reason));
     }
 
+    /**
+     * Tells the other nodes the elevations that this node ended one by one. Nothing leaves when
+     * there is none, or when the node cannot send.
+     *
+     * @param elevations at most {@link ClusterMessage#MAX_ENDED} elevations
+     * @return true if the message left for the other nodes
+     */
+    boolean announceEnded(List<EndedElevation> elevations) {
+        return !elevations.isEmpty() && cluster.isActive()
+                && cluster.publish(ClusterMessage.ended(cluster.nodeId(), elevations));
+    }
+
+    /**
+     * The list of this node was full: it moved its epoch instead of forgetting an ended elevation,
+     * and the other nodes must end their elevations too. A node tells it 10 times a minute at most:
+     * the timer tells the epoch again within 30 seconds.
+     */
+    void announceListFull() {
+        if (listFullAnnounces.admit() != RateBudget.REFUSED) {
+            announceEpoch(revocation.current(), EpochReason.LIST_FULL);
+        }
+    }
+
     /** Tells the other nodes that a proof of the user failed on this node. */
     void announceFailure(String userPath) {
         if (!cluster.isActive()) {
@@ -185,20 +217,41 @@ final class ClusterElevations implements ClusterListener {
             case ACK:
                 onAck(message);
                 break;
+            case ENDED:
+                onEnded(message);
+                break;
             default:
                 // A save of the settings: the settings service reads it.
                 break;
         }
     }
 
-    /** The timer of the node: it tells its epoch again, so that a node that missed a message learns it. */
+    /**
+     * The timer of the node: it tells its epoch again, so that a node that missed a message learns
+     * it. It also tells the elevations that the node ended one by one, all of them in turn, a few
+     * messages at a time.
+     */
     @Override
     public void onHeartbeat() {
-        tellCurrentEpoch();
+        int messages = Math.min(ENDED_MESSAGES_PER_HEARTBEAT,
+                (revocation.endedCount() + ClusterMessage.MAX_ENDED - 1) / ClusterMessage.MAX_ENDED);
+        for (int i = 0; i < messages; i++) {
+            announceEnded(revocation.nextEndedInTurn(ClusterMessage.MAX_ENDED));
+        }
+        tellEpoch();
     }
 
-    /** Tells the epoch of this node, if it has one. An epoch is merged by its maximum, so a repeat changes nothing. */
+    /**
+     * Tells the newest elevations that this node ended one by one, then the epoch of this node, if it
+     * has one. A repeat changes nothing. The ends come first: a node that starts honours elevations
+     * once it hears an epoch, and it must know the ends by then.
+     */
     private void tellCurrentEpoch() {
+        announceEnded(revocation.recentlyEnded(ClusterMessage.MAX_ENDED));
+        tellEpoch();
+    }
+
+    private void tellEpoch() {
         long epoch = revocation.current();
         if (epoch > 0) {
             announceEpoch(epoch, EpochReason.SYNC);
@@ -227,7 +280,7 @@ final class ClusterElevations implements ClusterListener {
         if (silenced == RateBudget.REFUSED) {
             return;
         }
-        String more = silenced > 0 ? " silenced=" + silenced : "";
+        String more = silenced > 0 ? SILENCED + silenced : "";
         if (message.getReason() == EpochReason.REVOKE) {
             SudoAudit.warn("sudo: REVOKED_ALL via=cluster node={} every elevation granted before is ended{}",
                     message.getNode(), more);
@@ -247,9 +300,44 @@ final class ClusterElevations implements ClusterListener {
     }
 
     private void onSync(String node) {
-        long epoch = revocation.current();
-        if (epoch > 0 && revocation.claimSyncReply(node)) {
-            announceEpoch(epoch, EpochReason.SYNC);
+        if (revocation.current() > 0 && revocation.claimSyncReply(node)) {
+            tellCurrentEpoch();
+        }
+    }
+
+    /**
+     * Remembers the elevations that another node ended one by one. It can only refuse an elevation:
+     * a list that is full ends every elevation, which a node of the cluster can already do.
+     */
+    private void onEnded(ClusterMessage message) {
+        int added = 0;
+        boolean refused = false;
+        for (EndedElevation elevation : message.getEnded()) {
+            switch (revocation.rememberEnded(elevation, false)) {
+                case ADDED:
+                    added++;
+                    break;
+                case FULL:
+                    announceListFull();
+                    break;
+                case REFUSED:
+                    refused = true;
+                    break;
+                default:
+                    // known already, or no longer needed
+                    break;
+            }
+        }
+        if (refused) {
+            cluster.reportIgnored("EPOCH_IN_THE_FUTURE");
+        }
+        if (added == 0) {
+            return;
+        }
+        long silenced = endedOneByOneLines.admit();
+        if (silenced != RateBudget.REFUSED) {
+            SudoAudit.info("sudo: ELEVATION_ENDED via=cluster node={} count={}{}", message.getNode(), added,
+                    silenced > 0 ? SILENCED + silenced : "");
         }
     }
 
@@ -264,7 +352,7 @@ final class ClusterElevations implements ClusterListener {
         long silenced = failureLines.admit();
         if (silenced != RateBudget.REFUSED) {
             SudoAudit.info("sudo: PROOF_FAILURE_COUNTED via=cluster node={} path={}{}", message.getNode(),
-                    message.getUser(), silenced > 0 ? " silenced=" + silenced : "");
+                    message.getUser(), silenced > 0 ? SILENCED + silenced : "");
         }
     }
 }

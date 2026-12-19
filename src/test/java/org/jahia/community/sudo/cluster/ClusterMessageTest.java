@@ -2,7 +2,11 @@ package org.jahia.community.sudo.cluster;
 
 import org.junit.Test;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -10,6 +14,8 @@ import static org.junit.Assert.assertTrue;
 public class ClusterMessageTest {
 
     private static final String REVISION = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    private static final String ID_A = "0123456789abcdef0123456789abcdef";
+    private static final String ID_B = "fedcba9876543210fedcba9876543210";
 
     private static ClusterMessage decode(Object raw) throws MalformedMessageException {
         return ClusterMessage.decode(raw);
@@ -56,6 +62,82 @@ public class ClusterMessageTest {
 
         assertEquals(MessageKind.SYNC, message.getKind());
         assertEquals("node-a", message.getNode());
+    }
+
+    @Test
+    public void anEndOfElevationsCarriesTheirIdentifiersExpiriesAndEpochs() throws Exception {
+        List<EndedElevation> ended = List.of(new EndedElevation(ID_A, 1_700_000_900_000L, 1_700_000_000_000L),
+                new EndedElevation(ID_B, 2L, 0L));
+
+        ClusterMessage message = decode(ClusterMessage.ended("node-a", ended).encode());
+
+        assertEquals(MessageKind.ENDED, message.getKind());
+        assertEquals("node-a", message.getNode());
+        assertEquals(ended, message.getEnded());
+        assertNull(message.getUser());
+        assertEquals(0L, message.getEpoch());
+        assertTrue("another kind carries no end", decode(ClusterMessage.sync("node-a").encode()).getEnded().isEmpty());
+    }
+
+    @Test
+    public void anEndOfElevationsHoldsABoundedNumberOfThemAndStaysUnderTheLimit() throws Exception {
+        List<EndedElevation> most = new ArrayList<>();
+        for (int i = 0; i < ClusterMessage.MAX_ENDED; i++) {
+            most.add(new EndedElevation(String.format("%032x", i), Long.MAX_VALUE, Long.MAX_VALUE));
+        }
+        // ':' and '@' take three characters each once encoded: the longest node that a message can name.
+        String text = ClusterMessage.ended(":".repeat(50) + "@".repeat(50), most).encode();
+
+        assertTrue(text.length() + " characters", text.length() <= ClusterMessage.MAX_LENGTH);
+        assertEquals(most, decode(text).getEnded());
+        List<EndedElevation> tooMany = new ArrayList<>(most);
+        tooMany.add(new EndedElevation("f".repeat(32), 2L, 1L));
+        assertThrows(IllegalArgumentException.class, () -> ClusterMessage.ended("a", tooMany));
+        List<EndedElevation> none = List.of();
+        assertThrows(IllegalArgumentException.class, () -> ClusterMessage.ended("a", none));
+    }
+
+    @Test
+    public void ignoresAnEndOfElevationsThatIsNotValid() {
+        String item = ID_A + "%3A5%3A1";
+        assertEquals("BAD_FIELD", reasonOf("sudo1;kind=ended;node=a"));
+        assertEquals("BAD_FIELD", reasonOf("sudo1;kind=ended;node=a;elevations="));
+        assertEquals("BAD_FIELD", reasonOf("sudo1;kind=ended;node=a;elevations=" + item + "%2C"));
+        assertEquals("BAD_FIELD", reasonOf("sudo1;kind=ended;node=a;elevations=" + item + "%2C" + item));
+        assertEquals("BAD_FIELD", reasonOf("sudo1;kind=ended;node=a;elevations=" + ID_A.toUpperCase() + "%3A5%3A1"));
+        assertEquals("BAD_FIELD", reasonOf("sudo1;kind=ended;node=a;elevations=" + ID_A.substring(2) + "%3A5%3A1"));
+        assertEquals("BAD_FIELD", reasonOf("sudo1;kind=ended;node=a;elevations=" + ID_A + "%3A0%3A1"));
+        assertEquals("BAD_FIELD", reasonOf("sudo1;kind=ended;node=a;elevations=" + ID_A + "%3A5%3A-1"));
+        assertEquals("BAD_FIELD", reasonOf("sudo1;kind=ended;node=a;elevations=" + ID_A + "%3A5"));
+        assertEquals("BAD_FIELD", reasonOf("sudo1;kind=ended;node=a;elevations=" + ID_A + "%3A5%3A1%3A1"));
+        assertEquals("BAD_FIELD",
+                reasonOf("sudo1;kind=ended;node=a;elevations=" + ID_A + "%3A99999999999999999999%3A1"));
+    }
+
+    @Test
+    public void ignoresAnEndOfElevationsWithAFieldOfAnotherKindOrTooManyItems() {
+        String item = ID_A + "%3A5%3A1";
+        assertEquals("BAD_FIELD", reasonOf("sudo1;kind=ended;node=a;elevations=" + item + ";user=root"));
+        assertEquals("BAD_FIELD", reasonOf("sudo1;kind=epoch;node=a;epoch=5;reason=sync;elevations=" + item));
+        StringBuilder many = new StringBuilder(String.format("%032x%%3A5%%3A1", 0));
+        for (int i = 1; i <= ClusterMessage.MAX_ENDED; i++) {
+            many.append(String.format("%%2C%032x%%3A5%%3A1", i));
+        }
+        assertEquals("BAD_FIELD", reasonOf("sudo1;kind=ended;node=a;elevations=" + many));
+    }
+
+    @Test
+    public void anEndedElevationRefusesAValueThatAMessageCouldNotCarry() {
+        assertThrows(IllegalArgumentException.class, () -> new EndedElevation(null, 2L, 1L));
+        assertThrows(IllegalArgumentException.class, () -> new EndedElevation("short", 2L, 1L));
+        assertThrows(IllegalArgumentException.class, () -> new EndedElevation(ID_A, 0L, 1L));
+        assertThrows(IllegalArgumentException.class, () -> new EndedElevation(ID_A, 2L, -1L));
+        assertEquals(new EndedElevation(ID_A, 2L, 1L), new EndedElevation(ID_A, 2L, 1L));
+        assertEquals(new EndedElevation(ID_A, 2L, 1L).hashCode(), new EndedElevation(ID_A, 2L, 1L).hashCode());
+        assertNotEquals(new EndedElevation(ID_A, 2L, 1L), new EndedElevation(ID_B, 2L, 1L));
+        assertNotEquals(new EndedElevation(ID_A, 2L, 1L), new EndedElevation(ID_A, 3L, 1L));
+        assertNotEquals(new EndedElevation(ID_A, 2L, 1L), new EndedElevation(ID_A, 2L, 2L));
+        assertTrue(new EndedElevation(ID_A, 2L, 1L).toString().contains(ID_A));
     }
 
     @Test

@@ -3,8 +3,11 @@ package org.jahia.community.sudo.elevation;
 import org.jahia.community.sudo.SudoConstants;
 import org.jahia.community.sudo.audit.AuditTrail;
 import org.jahia.community.sudo.cluster.ClusterMessage;
+import org.jahia.community.sudo.cluster.ClusterState;
+import org.jahia.community.sudo.cluster.EndedElevation;
 import org.jahia.community.sudo.cluster.EpochReason;
 import org.jahia.community.sudo.cluster.FakeTopic;
+import org.jahia.community.sudo.cluster.MessageKind;
 import org.jahia.community.sudo.cluster.SudoCluster;
 import org.jahia.community.sudo.config.KarafDataFile;
 import org.jahia.community.sudo.proof.ProofVerifier;
@@ -182,6 +185,316 @@ public class ElevationClusterTest {
 
         nodeB.drop(request);
 
+        assertFalse(isElevatedOn(nodeA));
+    }
+
+    // ---------------------------------------------------------------- an elevation ended on one node stays ended
+
+    private static final String BROUGHT_BACK = "INFO sudo: ENDED_ELEVATION_REFUSED user=alice target=" + ROOT_PATH
+            + " the elevation was ended before; a request carried a copy of the session from before the end";
+
+    private String storedRecord() {
+        return (String) sessionAttributes.get(ATTR);
+    }
+
+    private static String idOf(String stored) {
+        return Elevation.decode(stored).orElseThrow().getId();
+    }
+
+    private long countOf(String line) {
+        return audit.lines().stream().filter(line::equals).count();
+    }
+
+    private List<String> sentOfKind(String kind) {
+        List<String> found = new ArrayList<>();
+        topic.sent().forEach(message -> {
+            if (String.valueOf(message).startsWith("sudo1;kind=" + kind + ";")) {
+                found.add(String.valueOf(message));
+            }
+        });
+        return found;
+    }
+
+    @Test
+    public void aDropOnOneNodeStaysADropOnTheOtherWhenALaterWriteOfTheSessionBringsItBack() {
+        nodeA.elevate(request, "password", "s3cret", null);
+        String granted = storedRecord();
+
+        nodeB.drop(request);
+        // A request of the same session on node A read the session before the drop, and writes it back after it.
+        sessionAttributes.put(ATTR, granted);
+
+        assertFalse(isElevatedOn(nodeA));
+        assertFalse("the record is removed again", sessionAttributes.containsKey(ATTR));
+        sessionAttributes.put(ATTR, granted);
+        assertFalse(isElevatedOn(nodeB));
+        assertFalse(sessionAttributes.containsKey(ATTR));
+        assertEquals("one line on each node", 2, countOf(BROUGHT_BACK));
+    }
+
+    @Test
+    public void anElevationThatComesBackAgainAndAgainIsAuditedOnceOnANode() {
+        nodeA.elevate(request, "password", "s3cret", null);
+        String granted = storedRecord();
+        nodeA.drop(request);
+
+        for (int i = 0; i < 5; i++) {
+            sessionAttributes.put(ATTR, granted);
+            assertFalse(isElevatedOn(nodeA));
+        }
+
+        assertEquals(1, countOf(BROUGHT_BACK));
+    }
+
+    @Test
+    public void aDropTellsTheOtherNodesTheIdentifierOfTheElevationWithItsExpiryAndEpoch() throws Exception {
+        nodeA.elevate(request, "password", "s3cret", null);
+        Elevation granted = Elevation.decode(storedRecord()).orElseThrow();
+
+        nodeB.drop(request);
+
+        List<String> ended = sentOfKind("ended");
+        assertEquals(1, ended.size());
+        ClusterMessage message = ClusterMessage.decode(ended.get(0));
+        assertEquals("node-b", message.getNode());
+        assertEquals(List.of(new EndedElevation(granted.getId(), granted.getExpiresAt(), granted.getEpoch())),
+                message.getEnded());
+    }
+
+    @Test
+    public void aDropWithoutAnElevationTellsNothing() {
+        nodeA.drop(request);
+
+        assertTrue(sentOfKind("ended").isEmpty());
+    }
+
+    @Test
+    public void aNewElevationAfterADropIsHonouredOnEveryNode() {
+        nodeA.elevate(request, "password", "s3cret", null);
+        nodeA.drop(request);
+
+        assertTrue(nodeB.elevate(request, "password", "s3cret", null).isSuccess());
+
+        assertTrue(isElevatedOn(nodeA));
+        assertTrue(isElevatedOn(nodeB));
+    }
+
+    @Test
+    public void aNodeThatMissedTheEndLearnsItWhenItStartsBeforeItHonoursAnyElevation() {
+        nodeA.elevate(request, "password", "s3cret", null);
+        String granted = storedRecord();
+        nodeB.deactivate();
+        nodeA.drop(request);
+        // Node A answers the question of a node at most once in this interval.
+        now += Revocation.SYNC_REPLY_INTERVAL_MILLIS;
+        int before = topic.sent().size();
+
+        ElevationService restarted = start("node-b", false, folder.getRoot().toPath().resolve("node-b")
+                .resolve(RevocationStore.FILE_NAME), settings());
+        sessionAttributes.put(ATTR, granted);
+
+        assertEquals(ClusterState.READY, restarted.getClusterState());
+        assertFalse(isElevatedOn(restarted));
+        assertFalse("refused, not only suspended", sessionAttributes.containsKey(ATTR));
+        List<String> answer = new ArrayList<>();
+        topic.sent().subList(before, topic.sent().size()).forEach(message -> {
+            if (String.valueOf(message).contains(";node=node-a;")) {
+                answer.add(String.valueOf(message));
+            }
+        });
+        assertEquals(answer.toString(), 2, answer.size());
+        assertTrue("the end comes before the epoch, which lets the node start: " + answer,
+                answer.get(0).startsWith("sudo1;kind=ended;") && answer.get(1).startsWith("sudo1;kind=epoch;"));
+    }
+
+    @Test
+    public void anEndThatANodeMissedReachesItWithTheTimerOfTheOtherNode() {
+        nodeA.elevate(request, "password", "s3cret", null);
+        String granted = storedRecord();
+        topic.hold();
+        nodeB.drop(request);
+        topic.dropHeld();
+        sessionAttributes.put(ATTR, granted);
+        assertTrue("node A did not hear of the end", isElevatedOn(nodeA));
+
+        now += SudoCluster.HEARTBEAT_MILLIS;
+        clusters.get("node-b").tick();
+
+        assertFalse(isElevatedOn(nodeA));
+    }
+
+    @Test
+    public void aNodeKeepsTheElevationsThatItEndedAcrossARestartWhenNoOtherNodeTellsIt() {
+        nodeA.elevate(request, "password", "s3cret", null);
+        String granted = storedRecord();
+        nodeA.drop(request);
+        nodeA.deactivate();
+
+        ElevationService alone = new ElevationService();
+        alone.setClock(() -> now);
+        alone.setUserManager(userManager);
+        alone.setGroupManager(mock(JahiaGroupManagerService.class));
+        alone.addVerifier(passwordVerifier);
+        alone.setRevocationStore(new RevocationStore(new KarafDataFile(storeOfA)));
+        alone.activate(settings());
+        sessionAttributes.put(ATTR, granted);
+
+        assertFalse("no other node tells it, its own file does", isElevatedOn(alone));
+    }
+
+    @Test
+    public void anEndOfAnotherNodeEndsOnlyTheElevationThatItNames() {
+        nodeA.elevate(request, "password", "s3cret", null);
+        Elevation granted = nodeA.resolve(request, alice).orElseThrow().getElevation();
+
+        topic.deliver(ClusterMessage.ended("node-x", List.of(new EndedElevation("f".repeat(32),
+                granted.getExpiresAt(), granted.getEpoch()))).encode());
+
+        assertTrue(isElevatedOn(nodeA));
+        assertTrue(isElevatedOn(nodeB));
+        assertTrue(audit.lines().contains("INFO sudo: ELEVATION_ENDED via=cluster node=node-x count=1"));
+    }
+
+    @Test
+    public void noEndCanStartOrExtendAnElevation() {
+        nodeA.elevate(request, "password", "s3cret", null);
+        Elevation granted = Elevation.decode(storedRecord()).orElseThrow();
+        sessionAttributes.clear();
+
+        topic.deliver(ClusterMessage.ended("node-x", List.of(new EndedElevation(granted.getId(),
+                granted.getExpiresAt() + 3_600_000L, granted.getEpoch()))).encode());
+        assertFalse(isElevatedOn(nodeA));
+        sessionAttributes.put(ATTR, granted.encode());
+
+        assertFalse("an end names an elevation to refuse, never one to honour", isElevatedOn(nodeA));
+        assertFalse(isElevatedOn(nodeB));
+    }
+
+    @Test
+    public void anEndThatIsNotValidIsIgnoredWithAWarningAtMostOnceAMinute() {
+        nodeA.elevate(request, "password", "s3cret", null);
+
+        topic.deliver("sudo1;kind=ended;node=node-x;elevations=" + idOf(storedRecord()));
+        topic.deliver("sudo1;kind=ended;node=node-x;elevations=" + idOf(storedRecord()) + "%3A1");
+
+        assertTrue(isElevatedOn(nodeA));
+        assertTrue(audit.lines().toString(),
+                audit.lines().contains("WARN sudo: CLUSTER_MESSAGE_IGNORED reason=BAD_FIELD count=1"));
+        assertEquals(2, audit.lines().stream().filter(line -> line.contains("CLUSTER_MESSAGE_IGNORED")).count());
+    }
+
+    @Test
+    public void anEndWithAnEpochFarInTheFutureIsRefused() {
+        nodeA.elevate(request, "password", "s3cret", null);
+        Elevation granted = Elevation.decode(storedRecord()).orElseThrow();
+
+        topic.deliver(ClusterMessage.ended("node-x", List.of(new EndedElevation(granted.getId(),
+                granted.getExpiresAt(), now + Revocation.MAX_FUTURE_MILLIS + 1L))).encode());
+
+        assertTrue(audit.lines().contains("WARN sudo: CLUSTER_MESSAGE_IGNORED reason=EPOCH_IN_THE_FUTURE count=1"));
+    }
+
+    @Test
+    public void manyEndsOfAnotherNodeWriteABoundedNumberOfAuditLines() {
+        for (int i = 0; i < 100; i++) {
+            topic.deliver(ClusterMessage.ended("node-x", List.of(new EndedElevation(String.format("%032x", i),
+                    now + 900_000L, now))).encode());
+        }
+
+        long lines = audit.lines().stream().filter(line -> line.contains("ELEVATION_ENDED via=cluster")).count();
+        assertTrue("lines: " + lines, lines <= 2 * 10);
+    }
+
+    @Test
+    public void aFullListOnANodeEndsEveryElevationOnEveryNodeInsteadOfForgettingAnEnd() {
+        nodeA.elevate(request, "password", "s3cret", null);
+        List<EndedElevation> batch = new ArrayList<>();
+        for (int i = 0; i <= Revocation.MAX_ENDED; i++) {
+            batch.add(new EndedElevation(String.format("%032x", i), now + 900_000L, now));
+            if (batch.size() == ClusterMessage.MAX_ENDED) {
+                topic.deliver(ClusterMessage.ended("node-x", batch).encode());
+                batch.clear();
+            }
+        }
+        topic.deliver(ClusterMessage.ended("node-x", batch).encode());
+
+        assertFalse(isElevatedOn(nodeA));
+        assertFalse(isElevatedOn(nodeB));
+        assertTrue(audit.lines().contains("WARN sudo: ENDED_LIST_FULL size=" + Revocation.MAX_ENDED
+                + " every elevation is ended instead of forgetting an ended one"));
+        assertTrue(audit.lines().toString(), audit.lines().stream().anyMatch(line ->
+                line.startsWith("INFO sudo: ELEVATIONS_ENDED via=cluster node=node-") && line.contains("reason=list_full")));
+        assertTrue("a new elevation works", nodeA.elevate(request, "password", "s3cret", null).isSuccess());
+        assertTrue(isElevatedOn(nodeB));
+    }
+
+    @Test
+    public void theTimerTellsTheEndsThatStillMatterInOneSmallMessage() {
+        nodeA.elevate(request, "password", "s3cret", null);
+        nodeA.drop(request);
+        int before = topic.sent().size();
+
+        now += SudoCluster.HEARTBEAT_MILLIS;
+        clusters.get("node-a").tick();
+
+        assertEquals("one end and one epoch", before + 2, topic.sent().size());
+        now += 900_000L + Revocation.ENDED_MARGIN_MILLIS;
+        before = topic.sent().size();
+        clusters.get("node-a").tick();
+        assertEquals("an end that expired is not told again", before + 1, topic.sent().size());
+    }
+
+    @Test
+    public void theTimerTellsEveryEndThatStillMattersInTurnNotOnlyTheNewest() throws Exception {
+        nodeB.elevate(request, "password", "s3cret", null);
+        long epoch = Elevation.decode(storedRecord()).orElseThrow().getEpoch();
+        List<EndedElevation> ends = new ArrayList<>();
+        for (int i = 0; i < 3 * ClusterMessage.MAX_ENDED / 2; i++) {
+            ends.add(new EndedElevation(String.format("%032x", i), now + 900_000L, epoch));
+        }
+        topic.deliver(ClusterMessage.ended("node-x", ends.subList(0, ClusterMessage.MAX_ENDED)).encode());
+        topic.deliver(ClusterMessage.ended("node-x", ends.subList(ClusterMessage.MAX_ENDED, ends.size())).encode());
+        int before = topic.sent().size();
+
+        now += SudoCluster.HEARTBEAT_MILLIS;
+        clusters.get("node-b").tick();
+
+        List<EndedElevation> told = new ArrayList<>();
+        for (Object message : topic.sent().subList(before, topic.sent().size())) {
+            ClusterMessage decoded = ClusterMessage.decode(message);
+            if (decoded.getKind() == MessageKind.ENDED && "node-b".equals(decoded.getNode())) {
+                told.addAll(decoded.getEnded());
+            }
+        }
+        assertEquals("every end, in two messages", ends, told);
+    }
+
+    // ---------------------------------------------------------------- a write that brings back an older record
+
+    @Test
+    public void aRecordWrittenBackAfterARevocationIsRefusedOnEveryNode() {
+        nodeA.elevate(request, "password", "s3cret", null);
+        String granted = storedRecord();
+
+        nodeB.revokeAll();
+        sessionAttributes.put(ATTR, granted);
+
+        assertFalse(isElevatedOn(nodeA));
+        sessionAttributes.put(ATTR, granted);
+        assertFalse(isElevatedOn(nodeB));
+    }
+
+    @Test
+    public void aRecordWrittenBackAfterAChangeOfTheSettingsIsRefusedOnEveryNode() {
+        nodeA.elevate(request, "password", "s3cret", null);
+        String granted = storedRecord();
+
+        nodeA.configure(settings("elevation.durationSeconds", "600"));
+        nodeB.configure(settings("elevation.durationSeconds", "600"));
+        sessionAttributes.put(ATTR, granted);
+
+        assertFalse(isElevatedOn(nodeB));
+        sessionAttributes.put(ATTR, granted);
         assertFalse(isElevatedOn(nodeA));
     }
 
@@ -588,7 +901,7 @@ public class ElevationClusterTest {
     public void aRevocationWhoseStateCannotBeKeptSaysSo() {
         nodeA.setRevocationStore(new RevocationStore(new KarafDataFile(storeOfA)) {
             @Override
-            void write(long epoch, String settings) throws IOException {
+            void write(long epoch, String settings, List<EndedElevation> ended) throws IOException {
                 throw new IOException("disk full");
             }
         });
@@ -621,9 +934,9 @@ public class ElevationClusterTest {
         int[] writes = {0};
         nodeA.setRevocationStore(new RevocationStore(new KarafDataFile(storeOfA)) {
             @Override
-            void write(long epoch, String settings) throws IOException {
+            void write(long epoch, String settings, List<EndedElevation> ended) throws IOException {
                 writes[0]++;
-                super.write(epoch, settings);
+                super.write(epoch, settings, ended);
             }
         });
 
