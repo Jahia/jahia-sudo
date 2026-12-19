@@ -25,6 +25,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -493,6 +494,28 @@ public class ElevationServiceTest {
         when(passwordVerifier.verify(eq(aliceNode), eq("s3cret"), anyLong())).thenThrow(new IllegalStateException("boom"));
 
         assertEquals(ElevationError.PROOF_FAILED, service.elevate(request, "password", "s3cret", null).getError());
+    }
+
+    @Test
+    public void aVerifierThatCannotLoadAClassCountsAsAWrongProofWithAnAuditLine() {
+        when(passwordVerifier.verify(eq(aliceNode), eq("s3cret"), anyLong()))
+                .thenThrow(new NoClassDefFoundError("org/example/Missing"));
+        AuditTrail trail = AuditTrail.open();
+        try {
+            assertEquals(ElevationError.PROOF_FAILED, service.elevate(request, "password", "s3cret", null).getError());
+
+            assertEquals(List.of("WARN sudo: REFUSED reason=PROOF_FAILED user=alice path=" + ALICE_PATH
+                    + " target=root proof=password ip=192.0.2.10"), trail.lines());
+        } finally {
+            trail.close();
+        }
+    }
+
+    @Test
+    public void anErrorThatIsNotALinkageErrorIsNotCaughtByTheProofCheck() {
+        when(passwordVerifier.verify(eq(aliceNode), eq("s3cret"), anyLong())).thenThrow(new OutOfMemoryError("test"));
+
+        assertThrows(OutOfMemoryError.class, () -> service.elevate(request, "password", "s3cret", null));
     }
 
     @Test

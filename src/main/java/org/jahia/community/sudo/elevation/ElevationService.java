@@ -953,7 +953,8 @@ public class ElevationService {
         }
         try {
             return verifier.verify(user, value, enrolledBefore);
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | LinkageError e) {
+            // A class that cannot load (an optional package of another module) is a wrong proof, not a crash.
             LOGGER.warn("The {} proof could not be checked: treated as wrong", verifier.getType(), e);
             return false;
         }
