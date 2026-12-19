@@ -39,7 +39,7 @@ export interface SudoResult {
 export interface GraphqlBody {
     data?: {
         currentUser?: {name?: string} | null;
-        sudo?: {status?: SudoStatus; elevate?: SudoResult; drop?: SudoResult} | null;
+        sudo?: {status?: SudoStatus; elevate?: SudoResult; drop?: SudoResult; targets?: unknown[]} | null;
         jcr?: {mutateNode?: {addChild?: {uuid?: string} | null} | null} | null;
         admin?: {jahia?: {configuration?: {value?: string | null} | null} | null} | null;
         __type?: {fields?: Array<{name: string}>} | null;
