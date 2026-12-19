@@ -103,6 +103,20 @@ const expectDenied = (response: Cypress.Response<RawBody>, what: string): void =
     expect(response.body.data?.sudo?.saveSettings ?? null, `result of ${what}`).to.eq(null);
 };
 
+/** Saves the page, and checks the dialog of the address with the address that the save would compare. */
+const expectTheDialogOfTheAddress = (address: string): void => {
+    cy.get(sel('jahia-sudo-settings-save')).click();
+    cy.get(sel(DIALOG), PATIENCE).should('be.visible');
+    cy.get('[role="dialog"]')
+        .filter(':visible')
+        .then(dialog => {
+            const text = Cypress.$(`#${dialog.attr('aria-describedby')}`).text();
+            expect(text, 'description of the dialog').to.contain(
+                `After the save, the allow-list is compared with ${address}.`
+            );
+        });
+};
+
 const expectTheFileKept = (): void => {
     readSudoFile().then(file => {
         expect(file.values['rootLogin.clientIpHeader'], 'header in the file').to.eq(CLIENT_ADDRESS_HEADER);
@@ -201,6 +215,46 @@ describe('Sudo for Jahia - the arguments of a save of the settings', () => {
             expect(result.status, 'status of a confirmed change').to.eq('SAVED')
         );
         readSudoFile().then(file => expect(file.values['rootLogin.clientIpHeader']).to.eq(OTHER_HEADER));
+    });
+
+    it('asks on the page when an empty header is removed, which compares the peer instead of no address', () => {
+        configureSudo({...DENY_WITH_AN_ADDRESS, 'rootLogin.clientIpHeader': ''});
+        cy.login(EDITOR, USER_PASSWORD);
+        cy.visit(SETTINGS_PAGE);
+        cy.get(sel('jahia-sudo-settings-clientIpHeader-remove'), PATIENCE).check();
+
+        expectTheDialogOfTheAddress('the address of the network peer');
+        cy.get(sel('jahia-sudo-settings-dialog-confirm')).click();
+        cy.get(sel('jahia-sudo-settings-message'), PATIENCE).should('have.attr', 'data-type', 'saved');
+        readSudoFile().then(file => expect(file.values).not.to.have.property('rootLogin.clientIpHeader'));
+    });
+
+    it('asks on the page when a position is typed over an empty one, which compares an address of the header', () => {
+        configureSudo({...DENY_WITH_AN_ADDRESS, 'rootLogin.clientIpPosition': ''});
+        cy.login(EDITOR, USER_PASSWORD);
+        cy.visit(SETTINGS_PAGE);
+        cy.get('#jahia-sudo-settings-clientIpPosition', PATIENCE).type('last');
+
+        expectTheDialogOfTheAddress(`the last address of the header ${CLIENT_ADDRESS_HEADER}`);
+        cy.get(sel('jahia-sudo-settings-dialog-cancel')).click();
+        readSudoFile().then(file =>
+            expect(file.values['rootLogin.clientIpPosition'], 'position in the file').to.eq('')
+        );
+    });
+
+    it('refuses an allowed address that the module refuses, as an error of its field', () => {
+        cy.login(EDITOR, USER_PASSWORD);
+        cy.visit(SETTINGS_PAGE);
+        cy.get('#jahia-sudo-settings-allowedIps', PATIENCE).type(', 10.0.0.300');
+        cy.get(sel('jahia-sudo-settings-save')).click();
+
+        cy.get(sel('jahia-sudo-settings-error-summary'), PATIENCE).should('contain', 'Nothing was saved');
+        cy.get('#jahia-sudo-settings-allowedIps').should('have.attr', 'aria-invalid', 'true');
+        cy.get('#jahia-sudo-settings-allowedIps-error').should(
+            'contain.text',
+            'An address is not a valid IP address or CIDR block.'
+        );
+        expectTheFileKept();
     });
 
     it('asks on the page in an accessible dialog that holds the focus, and saves on confirm', () => {

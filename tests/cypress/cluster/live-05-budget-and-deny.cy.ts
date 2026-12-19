@@ -7,6 +7,7 @@ import {
     expectAuditOn,
     groovyOn,
     JahiaNode,
+    karafOn,
     newSession,
     PROCESSING,
     Session,
@@ -79,7 +80,7 @@ describe('Sudo in a cluster - the budget of grants and the login of root while a
         session = newSession();
     });
 
-    it('counts one budget for a user who goes from node to node', () => {
+    it('counts one budget for a user who goes from node to node, which revoke-all gives back', () => {
         configureCluster({...RULES, 'rule.operators.users': `${OPERATOR}, ${TRAVELLER}`});
         signIn(PROCESSING, session, {user: TRAVELLER, pass: PASSWORD});
         for (let round = 1; round <= MAX_GRANTS; round++) {
@@ -101,6 +102,18 @@ describe('Sudo in a cluster - the budget of grants and the login of root while a
             });
         });
         expectAuditOn(BROWSING, `REFUSED reason=ELEVATION_LIMIT user=${TRAVELLER} `);
+
+        // The emergency command gives the budget back on every node that hears the revocation.
+        karafOn(PROCESSING, 'sudo:revoke-all');
+        expectAuditOn(BROWSING, `REVOKED_ALL via=cluster node=${PROCESSING.id}`);
+        [BROWSING, PROCESSING].forEach(node => {
+            eventuallyIdentityOn(node, session, TRAVELLER);
+            elevateOn(node, session, PASSWORD).then(result => {
+                expect(result.error, `error of the elevation after revoke-all on the ${node.label}`).to.eq(null);
+                expect(result.success, `elevation after revoke-all on the ${node.label}`).to.eq(true);
+            });
+            dropOn(node, session).then(result => expect(result.success, `end on the ${node.label}`).to.eq(true));
+        });
     });
 
     it('keeps deny with its allowed addresses on a node that cannot hear the other nodes', () => {
