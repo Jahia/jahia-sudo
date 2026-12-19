@@ -13,7 +13,10 @@ import {
     toInput
 } from './utils/settings';
 
-/** A user whose role holds the permission of the page: the checks of the API are not for root only. */
+/**
+ * A user whose role holds the permission of the page and the access to the administration: the
+ * checks of the API and of the page are not for root only.
+ */
 const EDITOR = 'sudo-e2e-validation-editor';
 const EDITOR_ROLE = 'sudo-e2e-validation-editor';
 const INVALID_SAVE = `SETTINGS_SAVE_REFUSED reason=INVALID user=${EDITOR}`;
@@ -35,6 +38,13 @@ const placeholder = (name: string): string => ['$', '{', name, '}'].join('');
 
 const sel = (role: string): string => `[data-sel-role="${role}"]`;
 
+/** A line that the audit logger wrote, not a line of another logger that quotes it, such as the result of a script. */
+const AUDIT_LOGGER_LINE = /^\S+ \S+: \w+\s+\[[^\]]*\] org\.jahia\.community\.sudo\.audit: /;
+
+/** @returns the number of lines of the audit logger, among the last ones of the log, that hold the text */
+const auditCount = (text: string): Cypress.Chainable<number> =>
+    auditLines(text).then(result => result.lines.filter(line => AUDIT_LOGGER_LINE.test(line)).length);
+
 const openThePage = (): void => {
     cy.login();
     cy.visit(SETTINGS_PAGE);
@@ -44,7 +54,8 @@ const openThePage = (): void => {
 describe('Sudo for Jahia - the checks of the page of the settings', () => {
     before(() => {
         resetSudo();
-        serverRole('create', EDITOR_ROLE, [SETTINGS_PERMISSION]);
+        // The permission administrationAccess lets the editor open the page, and not only call the API.
+        serverRole('create', EDITOR_ROLE, [SETTINGS_PERMISSION, 'administrationAccess']);
         withRootHelpers(() => {
             deleteUser(EDITOR);
             createUser(EDITOR, USER_PASSWORD);
@@ -185,6 +196,51 @@ describe('Sudo for Jahia - the checks of the page of the settings', () => {
                 'rule.deployers.target INVALID_TARGET'
             );
         });
+    });
+
+    it('shows an empty target of the file as an error and refuses a save of another field until it gets a value', () => {
+        editSudoFile('rule.deployers.target', '');
+        sudoState().then(state => expect(state, 'the module skips the rule').to.contain('RULES=0'));
+        auditCount(INVALID_SAVE).then(count => cy.wrap(count).as('refusalsBefore'));
+        cy.login(EDITOR, USER_PASSWORD);
+        cy.visit(SETTINGS_PAGE);
+        cy.get(sel('jahia-sudo-settings-rule'), PATIENCE)
+            .eq(0)
+            .within(() => {
+                cy.get('input')
+                    .eq(3)
+                    .should('have.value', '')
+                    .and('have.attr', 'aria-invalid', 'true')
+                    .and('have.attr', 'aria-required', 'true');
+            });
+        cy.contains(sel('jahia-sudo-settings-rule'), 'The file holds this key with an empty value').should('exist');
+        cy.get(sel('jahia-sudo-settings')).should('not.contain', 'Empty for root');
+
+        cy.get('#jahia-sudo-settings-durationSeconds').clear();
+        cy.get('#jahia-sudo-settings-durationSeconds').type('300');
+        cy.get(sel('jahia-sudo-settings-save')).click();
+        cy.get(sel('jahia-sudo-settings-error-summary'), PATIENCE).should('contain', 'Nothing was saved');
+        readSudoFile().then(file => {
+            expect(file.values['rule.deployers.target'], 'the empty target stays as it is').to.eq('');
+            expect(file.values['elevation.durationSeconds'], 'the other field is not saved').to.eq('900');
+        });
+        sudoState().then(state => expect(state, 'the rule never becomes a rule for root').to.contain('RULES=0'));
+        cy.get<number>('@refusalsBefore').then(before =>
+            auditCount(INVALID_SAVE).then(count => expect(count, 'the refusal is audited once').to.eq(before + 1))
+        );
+
+        readSettings()
+            .then(settings => {
+                expect(settings.rules[0].target, 'the API gives the empty value, not root').to.eq('');
+                return saveSettings({...toInput(settings), durationSeconds: 300}, settings.revision);
+            })
+            .then(result => {
+                expect(result.status).to.eq('INVALID');
+                expect(result.fieldErrors.map(error => `${error.field} ${error.code}`)).to.include(
+                    'rules.0.target INVALID_TARGET'
+                );
+            });
+        readSudoFile().then(file => expect(file.values['rule.deployers.target']).to.eq(''));
     });
 
     it('removes the key of a field that a save leaves empty, since the module refuses an empty value', () => {

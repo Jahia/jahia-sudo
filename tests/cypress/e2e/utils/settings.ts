@@ -40,6 +40,8 @@ export interface Settings extends SettingsInput {
     canSendNotifications: boolean;
     fileBacked: boolean;
     revision: string;
+    /** Whether this node hears the other nodes of a cluster. Only the cluster specs ask for it. */
+    clusterState?: string;
 }
 
 export interface SaveResult {

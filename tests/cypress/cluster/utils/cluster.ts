@@ -191,6 +191,31 @@ export const expectIdentityOn = (node: JahiaNode, session: Session, expected: st
     whoAmIOn(node, session).then(name => expect(name, `user that the ${node.label} sees`).to.eq(expected));
 };
 
+/** Checks the user that the node sees for the session, until it is the expected one or the patience is over. */
+export const eventuallyIdentityOn = (
+    node: JahiaNode,
+    session: Session,
+    expected: string,
+    patienceMs: number = REPLICATION_PATIENCE_MS
+): void => {
+    const deadline = Date.now() + patienceMs;
+    const attempt = (): void => {
+        whoAmIOn(node, session).then(name => {
+            if (name === expected || Date.now() > deadline) {
+                expect(name, `user that the ${node.label} sees`).to.eq(expected);
+                return;
+            }
+
+            // The node has no event that Cypress could wait for: the spec asks again a bit later.
+            // eslint-disable-next-line cypress/no-unnecessary-waiting
+            cy.wait(POLL_MS, {log: false});
+            attempt();
+        });
+    };
+
+    attempt();
+};
+
 const resultOf = (response: unknown): string => {
     const first = Array.isArray(response) ? response[0] : response;
     return typeof first === 'string' ? first : JSON.stringify(first);
@@ -263,7 +288,7 @@ const QUERY_SETTINGS = `query { sudo { settings {
     enabled durationSeconds maxAttempts attemptWindowSeconds factorMinAgeSeconds
     rules { id users groups target proofs }
     rootLogin allowedIps clientIpHeader clientIpPosition trustContainerAddress notifyOnConfigChange
-    warnings { field code message } notificationStatus canSendNotifications fileBacked revision
+    warnings { field code message } notificationStatus canSendNotifications fileBacked revision clusterState
 } } }`;
 
 interface SettingsBody {

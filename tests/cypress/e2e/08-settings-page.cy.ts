@@ -143,6 +143,8 @@ describe('Sudo for Jahia - the page of the settings, as root', () => {
             .eq(1)
             .within(() => {
                 cy.get('input').eq(1).type('sudo-e2e-deployer');
+                // A new rule starts with root, written in its field: the user replaces it.
+                cy.get('input').eq(3).should('have.value', 'root').clear();
                 cy.get('input').eq(3).type('sudo-e2e-deploy-account');
             });
         cy.get(sel('jahia-sudo-settings-save')).click();
