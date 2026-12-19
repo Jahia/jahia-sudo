@@ -313,6 +313,20 @@ public final class ClientAddressSource {
         return isIpv4WithPort ? address.substring(0, colon) : address;
     }
 
+    /**
+     * @param other another source
+     * @return true if both read the same address of each request: both know no address, or both
+     *         read the same header, at the same place, with the same trust in the container
+     */
+    public boolean readsTheSameAddressAs(ClientAddressSource other) {
+        if (!readable || !other.readable) {
+            return readable == other.readable;
+        }
+        return lowerCase(header).equals(lowerCase(other.header)) && fromTheEnd == other.fromTheEnd
+                && trustContainerAddress == other.trustContainerAddress
+                && headerOfTheContainer == other.headerOfTheContainer;
+    }
+
     /** @return the name of the header that holds the address of the client, or an empty string */
     public String getHeader() {
         return header;

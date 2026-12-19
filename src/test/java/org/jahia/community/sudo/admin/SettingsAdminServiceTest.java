@@ -502,6 +502,83 @@ public class SettingsAdminServiceTest {
         assertEquals("last", store.properties.get(POSITION));
     }
 
+    private SaveOutcome saveRemoving(SettingsForm.Builder form, String key, Confirmation... confirmed)
+            throws IOException {
+        EnumSet<Confirmation> set = EnumSet.noneOf(Confirmation.class);
+        set.addAll(List.of(confirmed));
+        return service.save(request, new SaveRequest(form.build(), revision(), set, java.util.Set.of(key)));
+    }
+
+    @Test
+    public void aRemovalOfAnEmptyHeaderUnderDenyWithAddressesNeedsAConfirmation() throws IOException {
+        // An empty header knows no address: its removal compares the allowed addresses with the peer.
+        denyWithAnAddress();
+        Map<String, String> emptyHeader = new TreeMap<>(store.properties);
+        emptyHeader.put(HEADER, "");
+        store.editFile(emptyHeader);
+
+        SaveOutcome refused = saveRemoving(deniedForm().clientIpHeader(""), HEADER);
+        SaveOutcome confirmed = saveRemoving(deniedForm().clientIpHeader(""), HEADER, Confirmation.CLIENT_ADDRESS);
+
+        assertEquals(SaveOutcome.Status.CONFIRMATION_REQUIRED, refused.getStatus());
+        assertEquals(EnumSet.of(Confirmation.CLIENT_ADDRESS), refused.getConfirmations());
+        assertEquals(SaveOutcome.Status.SAVED, confirmed.getStatus());
+        assertNull(store.properties.get(HEADER));
+    }
+
+    @Test
+    public void aPositionTypedOverAnEmptyOneUnderDenyWithAddressesNeedsAConfirmation() throws IOException {
+        denyWithAnAddress();
+        Map<String, String> emptyPosition = new TreeMap<>(store.properties);
+        emptyPosition.put(POSITION, "");
+        store.editFile(emptyPosition);
+
+        assertEquals(EnumSet.of(Confirmation.CLIENT_ADDRESS),
+                save(deniedForm().clientIpHeader("X-Real-IP").clientIpPosition("last")).getConfirmations());
+        assertEquals(EnumSet.of(Confirmation.CLIENT_ADDRESS),
+                save(deniedForm().clientIpHeader("X-Real-IP").clientIpPosition("1")).getConfirmations());
+        assertEquals(EnumSet.of(Confirmation.CLIENT_ADDRESS),
+                saveRemoving(deniedForm().clientIpHeader("X-Real-IP"), POSITION).getConfirmations());
+    }
+
+    @Test
+    public void aChangeThatKeepsTheComparedAddressNeedsNoConfirmation() throws IOException {
+        // The position 1 is the last address, as a missing position is.
+        denyWithAnAddress();
+
+        SaveOutcome outcome = save(deniedForm().clientIpHeader(" x-REAL-ip ").clientIpPosition("1"));
+
+        assertEquals(SaveOutcome.Status.SAVED, outcome.getStatus());
+    }
+
+    @Test
+    public void tellsWhatAnUnavailableNodeDoesWithTheLoginOfRootAsTheModuleReadsIt() throws IOException {
+        assertEquals("allowed", service.read(request).getRootLoginWhileUnavailable());
+
+        store.properties.put("rootLogin", "deny");
+        assertEquals("open-while-unavailable", service.read(request).getRootLoginWhileUnavailable());
+
+        // An allow-list whose entries the module refuses allows no address: deny is kept.
+        store.properties.put("rootLogin.allowedIps", "10.0.0.300");
+        assertEquals("deny-kept", service.read(request).getRootLoginWhileUnavailable());
+        store.properties.put("rootLogin.allowedIps", "");
+        assertEquals("an empty value too", "deny-kept", service.read(request).getRootLoginWhileUnavailable());
+
+        // Deny is ignored while no rule has root as its target: root may sign in.
+        store.properties.put("rule.admins.target", "bob");
+        assertEquals("allowed", service.read(request).getRootLoginWhileUnavailable());
+    }
+
+    @Test
+    public void refusesToSaveAnAllowedAddressThatTheModuleRefuses() throws IOException {
+        SaveOutcome outcome = save(form().rootLoginMode("deny").allowedIps(List.of("10.0.0.1", "10.0.0.300")),
+                Confirmation.ROOT_LOGIN_DENY);
+
+        assertEquals(SaveOutcome.Status.INVALID, outcome.getStatus());
+        assertEquals("rootLogin.allowedIps INVALID_ADDRESS", outcome.getErrors().get(0).toString());
+        assertNull(store.properties.get("rootLogin.allowedIps"));
+    }
+
     @Test
     public void aChangeOfTheHeaderWhereRootIsNotDeniedWithAddressesNeedsNoConfirmation() throws IOException {
         SaveOutcome outcome = save(form().clientIpHeader("X-Real-IP"));

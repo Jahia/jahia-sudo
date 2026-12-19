@@ -12,6 +12,7 @@ import SaveMessage from './SaveMessage';
 import SettingsLayout from './SettingsLayout';
 import WarningsPanel from './WarningsPanel';
 import {configKeyOf, fieldId, isRemovableField, ruleField} from './settingsForm';
+import {comparedAddressText} from './settingsText';
 import {isAccessDenied, MESSAGE, useSettingsForm} from './useSettingsForm';
 import {useLeavePrompt} from './useLeavePrompt';
 import styles from './settings.module.scss';
@@ -144,8 +145,7 @@ const SettingsPage = () => {
             <WarningsPanel warnings={server.warnings}
                            isFileBacked={server.fileBacked}
                            clusterState={server.clusterState}
-                           rootLogin={server.rootLogin}
-                           allowedIps={server.allowedIps}/>
+                           rootLoginState={server.rootLoginWhileUnavailable}/>
             <SaveMessage ref={messageRef} message={message} onReloadSettings={state.reloadLatest}/>
             {message && message.type === MESSAGE.INVALID && <ErrorSummary form={form} errors={errors}/>}
             <form noValidate
@@ -169,7 +169,10 @@ const SettingsPage = () => {
                     <NotificationsSection bind={bind} notificationStatus={server.notificationStatus}/>
                 </fieldset>
             </form>
-            <ConfirmDialog kind={state.confirmation} onConfirm={state.confirm} onCancel={state.cancelConfirmation}/>
+            <ConfirmDialog kind={state.confirmation}
+                           values={state.confirmation === 'CLIENT_ADDRESS' ? {address: comparedAddressText(t, form)} : {}}
+                           onConfirm={state.confirm}
+                           onCancel={state.cancelConfirmation}/>
             <ConfirmDialog kind={leavePrompt.isAsking ? 'leave' : null}
                            onConfirm={leavePrompt.leave}
                            onCancel={leavePrompt.stay}/>

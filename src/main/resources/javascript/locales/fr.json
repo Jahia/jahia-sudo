@@ -186,6 +186,13 @@
       "line": "Attention : {{key}} : {{text}}",
       "ruleKey": "règle {{id}}, {{attribute}}"
     },
+    "comparedAddress": {
+      "peer": "l’adresse du pair réseau",
+      "container": "l’adresse que donne la RemoteIpValve de Tomcat, qui peut venir d’un en-tête",
+      "first": "la première adresse de l’en-tête {{header}}",
+      "last": "la dernière adresse de l’en-tête {{header}}",
+      "fromTheEnd": "l’adresse {{count}} en partant de la fin de l’en-tête {{header}}"
+    },
     "removeKey": "Retirer la clé {{key}} du fichier. Le module utilise alors sa valeur par défaut : {{value}}.",
     "defaults": {
       "allowedIps": "aucune adresse",
@@ -253,7 +260,7 @@
       },
       "CLIENT_ADDRESS": {
         "title": "Comparer les adresses autorisées de root avec une autre adresse ?",
-        "text": "Root est refusé hors d’une liste d’adresses. Ce changement de l’en-tête, de sa position ou de la confiance dans l’adresse du conteneur demande une confirmation : il change l’adresse comparée à la liste des adresses autorisées. Si la nouvelle adresse est celle d’un proxy, tous les clients derrière ce proxy peuvent se connecter en tant que root.",
+        "text": "Root est refusé hors d’une liste d’adresses. Ce changement de l’en-tête, de sa position ou de la confiance dans l’adresse du conteneur demande une confirmation : il change l’adresse comparée à la liste des adresses autorisées. Après l’enregistrement, la liste est comparée à {{address}}. Si cette adresse est celle d’un proxy, tous les clients derrière ce proxy peuvent se connecter en tant que root.",
         "confirm": "Utiliser la nouvelle adresse et enregistrer",
         "cancel": "Revenir"
       },

@@ -2,6 +2,7 @@ package org.jahia.community.sudo.admin;
 
 import org.jahia.community.sudo.cluster.ClusterState;
 import org.jahia.community.sudo.config.SettingsIssue;
+import org.jahia.community.sudo.rootlogin.RootLoginSettings;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -20,6 +21,7 @@ public final class SettingsView {
     private final NotificationStatus notificationStatus;
     private final List<String> emptyKeys;
     private final ClusterState clusterState;
+    private final String rootLoginWhileUnavailable;
 
     SettingsView(SettingsForm form, List<SettingsIssue> warnings, String revision, boolean fileBacked,
             NotificationStatus notificationStatus) {
@@ -28,18 +30,26 @@ public final class SettingsView {
 
     SettingsView(SettingsForm form, List<SettingsIssue> warnings, String revision, boolean fileBacked,
             NotificationStatus notificationStatus, List<String> emptyKeys) {
-        this(form, warnings, revision, fileBacked, notificationStatus, emptyKeys, ClusterState.SINGLE_SERVER);
-    }
-
-    private SettingsView(SettingsForm form, List<SettingsIssue> warnings, String revision, boolean fileBacked,
-            NotificationStatus notificationStatus, List<String> emptyKeys, ClusterState clusterState) {
-        this.clusterState = clusterState;
+        this.clusterState = ClusterState.SINGLE_SERVER;
+        this.rootLoginWhileUnavailable = RootLoginSettings.open().whileUnavailable();
         this.form = form;
         this.emptyKeys = Collections.unmodifiableList(new ArrayList<>(emptyKeys));
         this.warnings = Collections.unmodifiableList(new ArrayList<>(warnings));
         this.revision = revision;
         this.fileBacked = fileBacked;
         this.notificationStatus = notificationStatus;
+    }
+
+    /** A copy of the view with the state of this node. */
+    private SettingsView(SettingsView view, ClusterState clusterState, String rootLoginWhileUnavailable) {
+        this.clusterState = clusterState;
+        this.rootLoginWhileUnavailable = rootLoginWhileUnavailable;
+        this.form = view.form;
+        this.emptyKeys = view.emptyKeys;
+        this.warnings = view.warnings;
+        this.revision = view.revision;
+        this.fileBacked = view.fileBacked;
+        this.notificationStatus = view.notificationStatus;
     }
 
     public SettingsForm getForm() {
@@ -73,13 +83,26 @@ public final class SettingsView {
         return emptyKeys;
     }
 
-    /** @return a copy of this view with the state of the cluster of this node */
-    SettingsView withClusterState(ClusterState state) {
-        return new SettingsView(form, warnings, revision, fileBacked, notificationStatus, emptyKeys, state);
+    /**
+     * @param state                     whether this node hears the other nodes of its cluster
+     * @param rootLoginWhileUnavailable what the module does with the direct login of root while the
+     *                                  node cannot hear the other nodes, as it reads the settings
+     * @return a copy of this view with the state of this node
+     */
+    SettingsView withNodeState(ClusterState state, String rootLoginWhileUnavailable) {
+        return new SettingsView(this, state, rootLoginWhileUnavailable);
     }
 
     /** @return whether this node hears the other nodes of its cluster: a node that does not grants no elevation */
     public ClusterState getClusterState() {
         return clusterState;
+    }
+
+    /**
+     * @return allowed, deny-kept or open-while-unavailable: the direct login of root while this node
+     *         cannot hear the other nodes, as the audit and sudo:status name it
+     */
+    public String getRootLoginWhileUnavailable() {
+        return rootLoginWhileUnavailable;
     }
 }

@@ -90,7 +90,8 @@ describe('SettingsPage - reading', () => {
     });
 
     it('says loudly that deny with no allowed address opens the login of root while the cluster cannot be heard', async () => {
-        renderPage({reads: [settingsAnswer({clusterState: 'UNAVAILABLE', rootLogin: 'deny', allowedIps: []})]});
+        renderPage({reads: [settingsAnswer({clusterState: 'UNAVAILABLE', rootLogin: 'deny', allowedIps: [],
+            rootLoginWhileUnavailable: 'open-while-unavailable'})]});
         await loaded();
 
         const line = sel('jahia-sudo-settings-cluster-state');
@@ -101,13 +102,23 @@ describe('SettingsPage - reading', () => {
     });
 
     it('says that deny with allowed addresses is kept while the cluster cannot be heard', async () => {
-        renderPage({reads: [settingsAnswer({clusterState: 'UNAVAILABLE', rootLogin: 'deny'})]});
+        renderPage({reads: [settingsAnswer({clusterState: 'UNAVAILABLE', rootLogin: 'deny',
+            rootLoginWhileUnavailable: 'deny-kept'})]});
         await loaded();
 
         const line = sel('jahia-sudo-settings-cluster-state');
         expect(line).toHaveTextContent('It grants and honours no elevation until it hears them again. Deny is kept:' +
             ' root can still sign in directly only from the allowed addresses.');
         expect(line).toHaveAttribute('data-root-login', 'deny-kept');
+    });
+
+    it('says what the server does with the login of root, not what the page guesses from the file', async () => {
+        // The file holds an allow-list that the module refuses: the server keeps deny, with no allowed address.
+        renderPage({reads: [settingsAnswer({clusterState: 'UNAVAILABLE', rootLogin: 'deny', allowedIps: [],
+            rootLoginWhileUnavailable: 'deny-kept'})]});
+        await loaded();
+
+        expect(sel('jahia-sudo-settings-cluster-state')).toHaveAttribute('data-root-login', 'deny-kept');
     });
 
     it('warns at the top while this server waits for the other servers of its cluster', async () => {
@@ -297,6 +308,7 @@ describe('SettingsPage - saving', () => {
         const dialog = await screen.findByRole('dialog');
         expect(dialog).toHaveAccessibleName('Compare the allowed addresses of root with another address?');
         expect(dialog).toHaveAccessibleDescription(/it changes which address the allow-list is compared with/);
+        expect(dialog).toHaveAccessibleDescription(/After the save, the allow-list is compared with the address of the network peer\./);
         // The Modal of Moonstone moves the focus into the dialog: the Cypress test of the page checks it.
         expect(calls.mock.calls[0][0]).toMatchObject({confirmClientAddress: false});
         await user.click(within(dialog).getByRole('button', {name: 'Use the new address and save'}));

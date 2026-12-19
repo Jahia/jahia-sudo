@@ -36,7 +36,9 @@ import java.util.function.LongSupplier;
  * elevation. The list is kept in the same file as the epoch.
  * <p>
  * It also counts the grants of each real user, on every node, for the budget of grants: a user
- * cannot fill the list alone by ending its elevations again and again.
+ * cannot fill the list alone by ending its elevations again and again. A revocation of every
+ * elevation gives each user its budget back: the list then holds no end of an elevation granted
+ * before it. A change of the settings and a full list keep the budgets.
  * <p>
  * No file is written under the lock that the requests take: a request that reads the state never
  * waits for a write. A change that ends every elevation is written before the caller goes on; an end
@@ -215,12 +217,30 @@ final class Revocation {
      * @return the new epoch
      */
     long advance(String settings) {
+        return advance(settings, false);
+    }
+
+    /**
+     * Revokes every elevation: moves the epoch forward, as {@link #advance(String)} does, and gives
+     * each user its budget of grants back.
+     *
+     * @param settings the revision of the settings now
+     * @return the new epoch
+     */
+    long revoke(String settings) {
+        return advance(settings, true);
+    }
+
+    private long advance(String settings, boolean clearsBudgets) {
         long moved;
         synchronized (this) {
             long now = clock.getAsLong();
             moved = epoch.updateAndGet(value -> Math.max(now, value == Long.MAX_VALUE ? value : value + 1));
             revision.set(settings);
             ended.forgetOutdated(now, moved);
+            if (clearsBudgets) {
+                grants.clear();
+            }
             changes++;
         }
         // Written before the caller goes on, but outside the lock: the requests do not wait for it.
@@ -230,6 +250,16 @@ final class Revocation {
 
     /** Takes the epoch of another node, if it is higher and not too far in the future. */
     Merge merge(long other) {
+        return merge(other, false);
+    }
+
+    /**
+     * Takes the epoch of another node, if it is higher and not too far in the future.
+     *
+     * @param revocation true for the epoch of a revocation of every elevation: when it moves the
+     *                   epoch of this node, each user gets its budget of grants back
+     */
+    Merge merge(long other, boolean revocation) {
         synchronized (this) {
             if (other > futureBound()) {
                 return Merge.REFUSED;
@@ -239,6 +269,9 @@ final class Revocation {
             }
             epoch.set(other);
             ended.forgetOutdated(clock.getAsLong(), other);
+            if (revocation) {
+                grants.clear();
+            }
             keepSoon();
         }
         scheduleTheWrite();
@@ -284,7 +317,8 @@ final class Revocation {
 
     /**
      * Takes a grant of the budget of the user: at most {@link #MAX_GRANTS} grants in the window, on
-     * every node that heard of them.
+     * every node that heard of them. The node that grants tells the others after the proof, so a
+     * user who elevates on several nodes at the same instant gets up to that many on each node.
      *
      * @param userPath     the path of the real user
      * @param windowMillis the window of the budget: the duration of an elevation and two margins of the clock
@@ -312,16 +346,16 @@ final class Revocation {
         scheduleTheWrite();
     }
 
-    /** Counts a grant that another node made, for a user whose path a message checked. */
-    void recordGrant(String userPath) {
+    /** Counts a grant that another node made, for a user named by the digest of its path, which a message checked. */
+    void recordGrant(String userDigest) {
         synchronized (this) {
-            grants.countRemote(userPath, clock.getAsLong());
+            grants.countRemote(userDigest, clock.getAsLong());
             keepSoon();
         }
         scheduleTheWrite();
     }
 
-    /** @return the number of grants of each user in the window */
+    /** @return the number of grants of each user in the window, by the digest of its path */
     synchronized Map<String, Integer> grantCounts(long windowMillis) {
         return grants.counts(clock.getAsLong() - windowMillis);
     }

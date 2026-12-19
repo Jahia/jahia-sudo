@@ -721,14 +721,74 @@ public class ElevationClusterTest {
     }
 
     @Test
-    public void eachGrantSendsOneSmallMessageWithThePathOfTheUser() {
+    public void eachGrantSendsOneSmallMessageWithTheDigestOfThePathOfTheUser() {
         int before = topic.sent().size();
 
         nodeA.elevate(request, "password", "s3cret", null);
 
         assertEquals(before + 1, topic.sent().size());
-        assertEquals("sudo1;kind=granted;node=node-a;user=%2Fusers%2Fab%2Falice",
+        assertEquals("sudo1;kind=granted;node=node-a;user=" + GrantLedger.digest(ALICE_PATH),
                 topic.sent().get(topic.sent().size() - 1));
+    }
+
+    @Test
+    public void aUserWhosePathAMessageCannotCarryMeetsOneBudgetAndKeepsItAcrossARestart() {
+        // An external user provider can give a path with a soft hyphen, which no message carries.
+        String oddPath = "/users/ab/ops\u00ADadmin";
+        when(alice.getLocalPath()).thenReturn(oddPath);
+        when(userManager.lookupUserByPath(oddPath)).thenReturn(aliceNode);
+        for (int i = 0; i < Revocation.MAX_GRANTS; i++) {
+            ElevationService node = i % 2 == 0 ? nodeA : nodeB;
+            assertTrue("grant " + i, node.elevate(request, "password", "s3cret", null).isSuccess());
+            node.drop(request);
+        }
+        assertEquals(ElevationError.ELEVATION_LIMIT, nodeB.elevate(request, "password", "s3cret", null).getError());
+        nodeA.deactivate();
+
+        ElevationService restarted = start("node-a", true, storeOfA, settings());
+
+        assertEquals(ElevationError.ELEVATION_LIMIT, restarted.elevate(request, "password", "s3cret", null).getError());
+        assertTrue(audit.lines().toString(), audit.lines().stream().noneMatch(line -> line.contains("REVOCATION_STATE_FAILED")));
+    }
+
+    @Test
+    public void theGrantsThatOtherNodesTellCostABoundedWorkInASecond() {
+        for (int i = 0; i < 2 * ClusterElevations.GRANTS_PER_SECOND; i++) {
+            topic.deliver(ClusterMessage.granted("node-x", GrantLedger.digest("/users/" + i)).encode());
+        }
+        for (int i = 0; i < Revocation.MAX_GRANTS; i++) {
+            topic.deliver(ClusterMessage.granted("node-x", GrantLedger.digest(ALICE_PATH)).encode());
+        }
+
+        assertTrue("the grants beyond the budget of the second are not counted",
+                nodeA.elevate(request, "password", "s3cret", null).isSuccess());
+        assertTrue(audit.lines().toString(),
+                audit.lines().contains("WARN sudo: CLUSTER_MESSAGE_IGNORED reason=GRANTED_OVER_BUDGET count=1"));
+        now += 1_000L;
+        for (int i = 0; i < Revocation.MAX_GRANTS; i++) {
+            topic.deliver(ClusterMessage.granted("node-x", GrantLedger.digest(ALICE_PATH)).encode());
+        }
+        assertEquals("a second later they count again", ElevationError.ELEVATION_LIMIT,
+                nodeA.elevate(request, "password", "s3cret", null).getError());
+    }
+
+    @Test
+    public void aRevocationClearsTheBudgetsOnEveryNodeAndAChangeOfTheSettingsDoesNot() {
+        for (int i = 0; i < Revocation.MAX_GRANTS; i++) {
+            ElevationService node = i % 2 == 0 ? nodeA : nodeB;
+            assertTrue("grant " + i, node.elevate(request, "password", "s3cret", null).isSuccess());
+            node.drop(request);
+        }
+        nodeA.configure(settings("elevation.maxAttempts", "4"));
+        nodeB.configure(settings("elevation.maxAttempts", "4"));
+        assertEquals(ElevationError.ELEVATION_LIMIT, nodeA.elevate(request, "password", "s3cret", null).getError());
+        assertEquals(ElevationError.ELEVATION_LIMIT, nodeB.elevate(request, "password", "s3cret", null).getError());
+
+        nodeA.revokeAll();
+
+        assertTrue(nodeB.elevate(request, "password", "s3cret", null).isSuccess());
+        nodeB.drop(request);
+        assertTrue(nodeA.elevate(request, "password", "s3cret", null).isSuccess());
     }
 
     @Test

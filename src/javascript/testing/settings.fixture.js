@@ -23,6 +23,7 @@ export const settingsAnswer = (overrides = {}) => ({
                 warnings: [],
                 emptyKeys: [],
                 clusterState: 'SINGLE_SERVER',
+                rootLoginWhileUnavailable: 'allowed',
                 notificationStatus: 'READY',
                 canSendNotifications: true,
                 fileBacked: true,

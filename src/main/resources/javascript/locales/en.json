@@ -186,6 +186,13 @@
       "line": "Warning: {{key}}: {{text}}",
       "ruleKey": "rule {{id}}, {{attribute}}"
     },
+    "comparedAddress": {
+      "peer": "the address of the network peer",
+      "container": "the address that the RemoteIpValve of Tomcat gives, which can come from a header",
+      "first": "the first address of the header {{header}}",
+      "last": "the last address of the header {{header}}",
+      "fromTheEnd": "the address {{count}} from the end of the header {{header}}"
+    },
     "removeKey": "Remove the key {{key}} from the file. The module then uses its default: {{value}}.",
     "defaults": {
       "allowedIps": "no address",
@@ -253,7 +260,7 @@
       },
       "CLIENT_ADDRESS": {
         "title": "Compare the allowed addresses of root with another address?",
-        "text": "Root is denied outside a list of addresses. This change of the header, of its place, or of the trust in the address of the container needs a confirmation: it changes which address the allow-list is compared with. If the new address is the one of a proxy, every client behind the proxy can sign in as root.",
+        "text": "Root is denied outside a list of addresses. This change of the header, of its place, or of the trust in the address of the container needs a confirmation: it changes which address the allow-list is compared with. After the save, the allow-list is compared with {{address}}. If this address is the one of a proxy, every client behind the proxy can sign in as root.",
         "confirm": "Use the new address and save",
         "cancel": "Go back"
       },

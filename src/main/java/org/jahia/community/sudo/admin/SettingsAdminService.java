@@ -236,7 +236,8 @@ public class SettingsAdminService {
         SudoSettings settings = SudoSettings.fromProperties(properties);
         return new SettingsView(SettingsForm.fromProperties(properties, settings), settings.getIssues(),
                 ConfigProperties.revision(properties), stored.isFileBacked(), notificationStatus(),
-                ConfigProperties.emptyKeys(properties)).withClusterState(clusterState());
+                ConfigProperties.emptyKeys(properties))
+                .withNodeState(clusterState(), settings.getRootLogin().whileUnavailable());
     }
 
     private ClusterState clusterState() {

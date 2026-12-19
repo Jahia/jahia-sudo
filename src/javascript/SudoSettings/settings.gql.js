@@ -31,6 +31,7 @@ export const SettingsQuery = gql`
                 }
                 emptyKeys
                 clusterState
+                rootLoginWhileUnavailable
                 notificationStatus
                 canSendNotifications
                 fileBacked

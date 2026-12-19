@@ -26,8 +26,8 @@ public enum MessageKind {
      */
     ENDED(Set.of(ClusterMessage.FIELD_ELEVATIONS)),
     /**
-     * The sending node granted an elevation to a user: field user, the path of the real user. Each
-     * node counts it in the budget of grants of that user.
+     * The sending node granted an elevation to a user: field user, the SHA-256 digest of the path of
+     * the real user. Each node counts it in the budget of grants of that user.
      */
     GRANTED(Set.of(ClusterMessage.FIELD_USER));
 

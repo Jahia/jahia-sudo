@@ -146,6 +146,15 @@ public class GqlSudoSettings {
 
     @GraphQLField
     @GraphQLNonNull
+    @GraphQLName("rootLoginWhileUnavailable")
+    @GraphQLDescription("allowed, deny-kept or open-while-unavailable: what this node does with the direct login of"
+            + " root while it cannot hear the other nodes of its cluster, as the module reads the settings")
+    public String getRootLoginWhileUnavailable() {
+        return view.getRootLoginWhileUnavailable();
+    }
+
+    @GraphQLField
+    @GraphQLNonNull
     @GraphQLName("notificationStatus")
     @GraphQLDescription("Whether a mail can be sent: READY, MAIL_NOT_CONFIGURED or LAST_SEND_FAILED")
     public String getNotificationStatus() {

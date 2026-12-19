@@ -17,7 +17,12 @@ import java.util.regex.Pattern;
  * there: a class of the module could not be read on another node. The string is
  * {@code sudo1;kind=<kind>;node=<node>;<field>=<value>...}, each value encoded as in a URL. A
  * message names facts; it never carries a right. A node can end elevations, count a failed proof,
- * name the author of a save or acknowledge a revocation with a message, and nothing else.
+ * count a grant, name the author of a save or acknowledge a revocation with a message, and nothing
+ * else.
+ * <p>
+ * A message that the module builds is one that every node reads back whole: a value that a field
+ * refuses, or a message longer than {@link #MAX_LENGTH} once encoded, is not built at all. A
+ * message is never cut.
  */
 public final class ClusterMessage {
 
@@ -40,7 +45,9 @@ public final class ClusterMessage {
     private final MessageKind kind;
     private final String node;
     private final Map<String, String> fields;
+    private final String encoded;
 
+    /** @throws IllegalArgumentException when a value is not valid, or when the message is too long */
     private ClusterMessage(MessageKind kind, String node, Map<String, String> fields) {
         if (!MessageFields.isNode(node)) {
             throw new IllegalArgumentException("Invalid node identifier");
@@ -56,6 +63,10 @@ public final class ClusterMessage {
         this.kind = kind;
         this.node = node;
         this.fields = Collections.unmodifiableMap(new TreeMap<>(fields));
+        this.encoded = encode(kind, node, this.fields);
+        if (encoded.length() > MAX_LENGTH) {
+            throw new IllegalArgumentException("A message of " + kind + " longer than " + MAX_LENGTH);
+        }
     }
 
     /** Every elevation granted before the epoch is ended. */
@@ -74,17 +85,13 @@ public final class ClusterMessage {
         return new ClusterMessage(MessageKind.FAILURE, node, Map.of(FIELD_USER, userPath));
     }
 
-    /** The node granted an elevation to the user: it counts in the budget of grants of the user. */
-    public static ClusterMessage granted(String node, String userPath) {
-        return new ClusterMessage(MessageKind.GRANTED, node, Map.of(FIELD_USER, userPath));
-    }
-
     /**
-     * @param value a value that names a user in a message or in the state of a node
-     * @return true if it is a JCR path of a user that a message can carry
+     * The node granted an elevation to the user: it counts in the budget of grants of the user.
+     *
+     * @param userDigest the SHA-256 digest of the path of the user, in lower-case hexadecimal
      */
-    public static boolean isUserPath(String value) {
-        return value != null && MessageFields.isPath(value);
+    public static ClusterMessage granted(String node, String userDigest) {
+        return new ClusterMessage(MessageKind.GRANTED, node, Map.of(FIELD_USER, userDigest));
     }
 
     /** The user saves the settings from the page on the node; the revision is the one of the new settings. */
@@ -127,7 +134,10 @@ public final class ClusterMessage {
         return reason == null ? null : EpochReason.fromLabel(reason).orElse(null);
     }
 
-    /** @return the path of the user of a failure or of a grant, or the name of the user of a save; null otherwise */
+    /**
+     * @return the path of the user of a failure, the digest of the path of the user of a grant, or the
+     *         name of the user of a save; null otherwise
+     */
     public String getUser() {
         return fields.get(FIELD_USER);
     }
@@ -143,8 +153,12 @@ public final class ClusterMessage {
         return elevations == null ? List.of() : MessageFields.parseEnded(elevations);
     }
 
-    /** @return the form that travels between the nodes */
+    /** @return the form that travels between the nodes, at most {@link #MAX_LENGTH} characters */
     public String encode() {
+        return encoded;
+    }
+
+    private static String encode(MessageKind kind, String node, Map<String, String> fields) {
         StringBuilder text = new StringBuilder(PREFIX);
         append(text, FIELD_KIND, kind.label());
         append(text, FIELD_NODE, node);

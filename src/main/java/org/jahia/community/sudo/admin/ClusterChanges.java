@@ -52,7 +52,13 @@ final class ClusterChanges implements ClusterListener {
     void announceSave(String revision, String user) {
         tracker.expect(revision, user);
         if (isCluster()) {
-            cluster.publish(ClusterMessage.saved(cluster.nodeId(), SudoAudit.clean(user), revision));
+            try {
+                cluster.publish(ClusterMessage.saved(cluster.nodeId(), SudoAudit.clean(user), revision));
+            } catch (IllegalArgumentException e) {
+                // A name whose message would pass the limit of its length: the message is not cut,
+                // and the other nodes report the change as a change of the file.
+                LOGGER.debug("The save cannot be announced to the other nodes", e);
+            }
         }
     }
 

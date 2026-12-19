@@ -19,18 +19,6 @@ const ROOT_LOGIN_WARNINGS = Object.freeze({
     'deny-kept': 'settings.warnings.rootLoginKept'
 });
 
-/**
- * @returns {string} allowed, deny-kept or open-while-unavailable: deny with no allowed address
- *          opens the login of root while the node grants no elevation, so that root is not locked out
- */
-export const rootLoginWhileUnavailable = (rootLogin, allowedIps) => {
-    if (rootLogin !== 'deny') {
-        return 'allowed';
-    }
-
-    return allowedIps.length === 0 ? 'open-while-unavailable' : 'deny-kept';
-};
-
 const warningKeyLabel = (t, key) => {
     if (isRuleKey(key)) {
         const [, id, attribute] = key.split('.');
@@ -45,12 +33,12 @@ const warningKeyLabel = (t, key) => {
  * What the module says about the configuration that it reads now: the warnings that sudo:status
  * shows, a node of a cluster that cannot hear the other nodes, with what it does with the direct
  * login of root meanwhile, and a configuration that no file holds. Each line starts with the word
- * "Warning", so that the colour is never the only sign.
+ * "Warning", so that the colour is never the only sign. What the node does with the login of root
+ * comes from the server, which reads the settings as the module does.
  */
-const WarningsPanel = ({warnings, isFileBacked, clusterState, rootLogin, allowedIps}) => {
+const WarningsPanel = ({warnings, isFileBacked, clusterState, rootLoginState}) => {
     const {t} = useTranslation(I18N_NAMESPACE);
     const clusterKey = CLUSTER_WARNINGS[clusterState];
-    const rootLoginState = rootLoginWhileUnavailable(rootLogin, allowedIps);
     const rootLoginKey = clusterState === 'UNAVAILABLE' ? ROOT_LOGIN_WARNINGS[rootLoginState] : null;
     if (warnings.length === 0 && isFileBacked && !clusterKey) {
         return null;
@@ -89,13 +77,11 @@ WarningsPanel.propTypes = {
         message: PropTypes.string})).isRequired,
     isFileBacked: PropTypes.bool.isRequired,
     clusterState: PropTypes.string,
-    rootLogin: PropTypes.string,
-    allowedIps: PropTypes.arrayOf(PropTypes.string)
+    rootLoginState: PropTypes.oneOf(['allowed', 'deny-kept', 'open-while-unavailable'])
 };
 
 WarningsPanel.defaultProps = {
-    rootLogin: 'allow',
-    allowedIps: []
+    rootLoginState: 'allowed'
 };
 
 export default WarningsPanel;

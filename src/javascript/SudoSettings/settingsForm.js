@@ -56,6 +56,28 @@ export const newRuleKey = () => {
 
 export const joinList = list => (list || []).join(', ');
 
+/** The three ways to write the last address of a header. */
+const LAST_POSITIONS = Object.freeze(['', 'last', '1']);
+
+/**
+ * @returns {{key: string, header?: string, count?: string}} the address that the allowed addresses of
+ *          root are compared with after a save of the form, as the module reads it: the peer, the
+ *          address of the container, or an address at its place in the named header
+ */
+export const comparedAddress = form => {
+    const header = form.clientIpHeader.trim();
+    if (header === '') {
+        return {key: form.trustContainerAddress ? 'container' : 'peer'};
+    }
+
+    const position = form.clientIpPosition.trim().toLowerCase();
+    if (position === 'first') {
+        return {key: 'first', header};
+    }
+
+    return LAST_POSITIONS.includes(position) ? {key: 'last', header} : {key: 'fromTheEnd', header, count: position};
+};
+
 export const splitList = text => String(text || '').split(LIST_SEPARATOR)
     .map(item => item.trim())
     .filter(item => item.length > 0);

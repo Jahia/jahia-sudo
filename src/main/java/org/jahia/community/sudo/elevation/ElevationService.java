@@ -681,8 +681,9 @@ public class ElevationService {
 
     /**
      * Ends every elevation, on every node of a cluster: the other nodes get the new epoch of this
-     * node. Each record is removed from its session at the next request of that session. In a
-     * cluster, it waits a few seconds for the nodes that this node heard lately to acknowledge it.
+     * node. Each record is removed from its session at the next request of that session. Each user
+     * gets its budget of grants back, on every node that the new epoch reaches. In a cluster, it
+     * waits a few seconds for the nodes that this node heard lately to acknowledge it.
      *
      * @return which nodes the revocation reached, and whether this node kept it for its next start
      */
@@ -693,7 +694,7 @@ public class ElevationService {
         boolean announced;
         Set<String> expected;
         synchronized (this) {
-            epoch = revocation.advance(state.get().revision);
+            epoch = revocation.revoke(state.get().revision);
             kept = revocation.isKept();
             String notKept = kept ? "" : " kept=false";
             if (messages == null || !messages.isClusterOn()) {

@@ -71,11 +71,15 @@ public class SettingsClusterTest {
         private final SudoCluster cluster;
 
         private Node(String nodeId, boolean isProcessing) throws IOException {
+            this(nodeId, isProcessing, "jane");
+        }
+
+        private Node(String nodeId, boolean isProcessing, String userName) throws IOException {
             when(mail.isEnabled()).thenReturn(true);
             when(mail.send(any(), any(), anyString(), anyString())).thenReturn(true);
             AccessCheck access = mock(AccessCheck.class);
             when(access.isAllowed()).thenReturn(true);
-            when(access.currentUserName()).thenReturn("jane");
+            when(access.currentUserName()).thenReturn(userName);
             cluster = topic.node(nodeId, isProcessing);
             service.setCluster(cluster);
             service.setStore(this);
@@ -159,6 +163,17 @@ public class SettingsClusterTest {
         String body = processing.mailBody();
         assertTrue(body, body.contains("Origin: page of the administration on the cluster node node-b, saved by jane"
                 + " (as that node announced)\n"));
+    }
+
+    @Test
+    public void aSaveWhoseAnnouncementWouldPassTheLimitOfAMessageIsSavedAndNotAnnouncedCut() throws IOException {
+        browsing.service.deactivate();
+        browsing = new Node("@:".repeat(50), false, "\u4E2D".repeat(250));
+
+        assertEquals(SaveOutcome.Status.SAVED, browsing.save(60).getStatus());
+
+        assertTrue(topic.sent().toString(), topic.sent().stream().noneMatch(sent -> sent.toString().contains("kind=saved")));
+        assertEquals("60", properties.get("elevation.durationSeconds"));
     }
 
     @Test

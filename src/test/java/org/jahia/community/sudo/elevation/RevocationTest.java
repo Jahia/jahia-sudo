@@ -459,11 +459,160 @@ public class RevocationTest {
     public void theGrantsOfAnotherNodeCountAndStayBounded() {
         revocation.load();
         for (int i = 0; i < Revocation.MAX_GRANTS * 3; i++) {
-            revocation.recordGrant(ALICE);
+            revocation.recordGrant(GrantLedger.digest(ALICE));
         }
 
         assertTrue(revocation.reserveGrant(ALICE, WINDOW).isEmpty());
-        assertEquals(Map.of(ALICE, Revocation.MAX_GRANTS), revocation.grantCounts(WINDOW));
+        assertEquals(Map.of(GrantLedger.digest(ALICE), Revocation.MAX_GRANTS), revocation.grantCounts(WINDOW));
+    }
+
+    /** Paths that no message can carry, and characters that the file escapes. */
+    private static final List<String> HOSTILE_PATHS = List.of("/users/ab/ops\u00ADadmin", "/users/" + "x".repeat(5_000),
+            "/users/" + "\u4E2D".repeat(600), "/users/a\u0000b\nc\rd", "/users/a=b;c%d:e#f!g\\h", "/users/\uD83D\uDE00",
+            "/users/\uD800lone", "/users/\u202Eevil", "users/no-slash", " /users/space ", "");
+
+    @Test
+    public void theGrantsOfEveryUserAreKeptAcrossARestartWhateverItsPath() {
+        revocation.load();
+        revocation.remember(SETTINGS);
+        long epoch = revocation.current();
+        for (String path : HOSTILE_PATHS) {
+            for (int i = 0; i < Revocation.MAX_GRANTS; i++) {
+                assertTrue(revocation.reserveGrant(path, WINDOW).isPresent());
+            }
+        }
+        now += Revocation.MERGE_WRITE_INTERVAL_MILLIS;
+        revocation.flush();
+        now += 1_000L;
+
+        Revocation restarted = new Revocation(() -> now, store);
+
+        assertEquals("the file is read", Optional.of(SETTINGS), restarted.load());
+        assertEquals("a restart does not end every elevation", epoch, restarted.current());
+        for (String path : HOSTILE_PATHS) {
+            assertTrue("the budget is kept for '" + path + "'", restarted.reserveGrant(path, WINDOW).isEmpty());
+        }
+        assertTrue(audit.lines().toString(), audit.lines().isEmpty());
+    }
+
+    @Test
+    public void theStoreReadsBackEveryLineThatItWrites() throws IOException {
+        Map<String, GrantLedger.Kept> grants = new java.util.TreeMap<>();
+        for (String path : HOSTILE_PATHS) {
+            grants.put(GrantLedger.digest(path), new GrantLedger.Kept(List.of(0L, Long.MAX_VALUE), GrantLedger.label(path)));
+        }
+        grants.put(GrantLedger.digest("/users/remote"), new GrantLedger.Kept(List.of(5L), null));
+        List<EndedElevation> ends = List.of(new EndedElevation(id(1), Long.MAX_VALUE, Long.MAX_VALUE),
+                new EndedElevation(id(2), 1L, 0L));
+        store.write(new RevocationStore.Kept(Long.MAX_VALUE, SETTINGS, ends, grants));
+
+        RevocationStore.Kept read = store.read().orElseThrow();
+
+        assertEquals(Long.MAX_VALUE, read.getEpoch());
+        assertEquals(SETTINGS, read.getSettings());
+        assertEquals(ends, read.getEnded());
+        assertEquals(grants.keySet(), read.getGrants().keySet());
+        grants.forEach((user, held) -> {
+            assertEquals(held.getTimes(), read.getGrants().get(user).getTimes());
+            assertEquals(held.getLabel(), read.getGrants().get(user).getLabel());
+        });
+    }
+
+    @Test
+    public void theFileNamesEachUserByAFixedSizeDigestOfItsPath() throws IOException {
+        revocation.load();
+        revocation.remember(SETTINGS);
+        revocation.reserveGrant(ALICE, WINDOW);
+
+        Map<String, GrantLedger.Kept> grants = store.read().orElseThrow().getGrants();
+
+        assertEquals(List.of(GrantLedger.digest(ALICE)), List.copyOf(grants.keySet()));
+        assertTrue(GrantLedger.digest(ALICE).matches("[0-9a-f]{64}"));
+        assertEquals(64, GrantLedger.digest("/users/" + "x".repeat(5_000)).length());
+    }
+
+    @Test
+    public void aFullListNamesTheUsersByTheirPathAfterARestart() {
+        revocation.load();
+        revocation.remember(SETTINGS);
+        for (int i = 0; i < Revocation.MAX_GRANTS; i++) {
+            revocation.reserveGrant(ALICE, WINDOW);
+        }
+        revocation.reserveGrant("/users/ab/ops\u00ADadmin\n", WINDOW);
+        now += Revocation.MERGE_WRITE_INTERVAL_MILLIS;
+        revocation.flush();
+        Revocation restarted = new Revocation(() -> now, store);
+        restarted.load();
+
+        for (int i = 0; i <= Revocation.MAX_ENDED; i++) {
+            restarted.rememberEnded(new EndedElevation(id(i), now + 900_000L, restarted.current()), false);
+        }
+
+        assertEquals(List.of("WARN sudo: ENDED_LIST_FULL size=" + Revocation.MAX_ENDED
+                + " every elevation is ended instead of forgetting an ended one largest-grants=" + ALICE + ":"
+                + Revocation.MAX_GRANTS + ",/users/ab/ops_admin_:1"), audit.lines());
+    }
+
+    @Test
+    public void aFullListNamesAUserThatOnlyOtherNodesGrantedByTheStartOfItsDigest() {
+        revocation.load();
+        revocation.recordGrant(GrantLedger.digest(BOB));
+        for (int i = 0; i <= Revocation.MAX_ENDED; i++) {
+            revocation.rememberEnded(new EndedElevation(id(i), now + 900_000L, revocation.current()), false);
+        }
+
+        assertEquals(List.of("WARN sudo: ENDED_LIST_FULL size=" + Revocation.MAX_ENDED
+                + " every elevation is ended instead of forgetting an ended one largest-grants=sha256:"
+                + GrantLedger.digest(BOB).substring(0, 16) + ":1"), audit.lines());
+    }
+
+    @Test
+    public void aRevocationClearsTheBudgetsAndAChangeOfTheSettingsKeepsThem() {
+        revocation.load();
+        for (int i = 0; i < Revocation.MAX_GRANTS; i++) {
+            revocation.reserveGrant(ALICE, WINDOW);
+        }
+
+        revocation.advance(OTHER_SETTINGS);
+        assertTrue("a change of the settings keeps the budgets", revocation.reserveGrant(ALICE, WINDOW).isEmpty());
+
+        revocation.revoke(SETTINGS);
+        assertTrue("a revocation clears the budgets", revocation.reserveGrant(ALICE, WINDOW).isPresent());
+    }
+
+    @Test
+    public void aRevocationOfAnotherNodeClearsTheBudgetsAndAnotherEpochKeepsThem() {
+        revocation.load();
+        for (int i = 0; i < Revocation.MAX_GRANTS; i++) {
+            revocation.reserveGrant(ALICE, WINDOW);
+        }
+
+        assertEquals(Revocation.Merge.REFUSED, revocation.merge(now + Revocation.MAX_FUTURE_MILLIS + 1L, true));
+        assertTrue("an epoch that the node refuses clears nothing", revocation.reserveGrant(ALICE, WINDOW).isEmpty());
+        assertEquals(Revocation.Merge.MOVED, revocation.merge(now + 1L, false));
+        assertTrue("another epoch keeps the budgets", revocation.reserveGrant(ALICE, WINDOW).isEmpty());
+
+        revocation.merge(now + 2L, true);
+
+        assertTrue("a revocation clears the budgets", revocation.reserveGrant(ALICE, WINDOW).isPresent());
+        assertEquals(1, revocation.grantCounts(WINDOW).size());
+    }
+
+    @Test
+    public void aFullLedgerLetsTheUserWhoseLastGrantIsTheOldestLeave() {
+        revocation.load();
+        for (int i = 0; i < Revocation.MAX_GRANT_USERS; i++) {
+            revocation.recordGrant(GrantLedger.digest("/users/" + i));
+            now += 1L;
+        }
+        revocation.reserveGrant("/users/0", WINDOW);
+
+        revocation.recordGrant(GrantLedger.digest("/users/new"));
+
+        Map<String, Integer> counts = revocation.grantCounts(WINDOW);
+        assertEquals(Revocation.MAX_GRANT_USERS, counts.size());
+        assertEquals("its last grant is recent", Integer.valueOf(2), counts.get(GrantLedger.digest("/users/0")));
+        assertFalse("its last grant is the oldest", counts.containsKey(GrantLedger.digest("/users/1")));
     }
 
     @Test
@@ -480,21 +629,30 @@ public class RevocationTest {
         restarted.load();
 
         assertTrue("a restart does not give the budget back", restarted.reserveGrant(ALICE, WINDOW).isEmpty());
-        assertEquals(Revocation.MAX_GRANTS, store.read().orElseThrow().getGrants().get(ALICE).size());
+        assertEquals(Revocation.MAX_GRANTS, store.read().orElseThrow().getGrants().get(GrantLedger.digest(ALICE)).getTimes().size());
     }
 
     @Test
     public void theStoreRefusesGrantsThatAreNotValid() throws IOException {
         KarafDataFile data = new KarafDataFile(file);
-        data.write(Map.of("epoch", "5", "settings", SETTINGS, "granted./users/a", "x"), "test");
+        String user = "granted." + GrantLedger.digest("/users/a");
+        data.write(Map.of("epoch", "5", "settings", SETTINGS, user, "x"), "test");
         assertThrows(IOException.class, store::read);
 
-        data.write(Map.of("epoch", "5", "settings", SETTINGS, "granted.users/a", "5"), "test");
-        assertThrows(IOException.class, store::read);
+        data.write(Map.of("epoch", "5", "settings", SETTINGS, "granted./users/a", "5"), "test");
+        assertThrows("a path instead of its digest", IOException.class, store::read);
 
         String tooMany = String.join(",", java.util.Collections.nCopies(Revocation.MAX_GRANTS + 1, "5"));
-        data.write(Map.of("epoch", "5", "settings", SETTINGS, "granted./users/a", tooMany), "test");
+        data.write(Map.of("epoch", "5", "settings", SETTINGS, user, tooMany), "test");
         assertThrows(IOException.class, store::read);
+
+        data.write(Map.of("epoch", "5", "settings", SETTINGS, user, "5/a=b;c/d \\ e"), "test");
+        assertEquals("a label of the user", 1, store.read().orElseThrow().getGrants().size());
+        data.write(Map.of("epoch", "5", "settings", SETTINGS, user, "5/a\u202Eb"), "test");
+        assertThrows("a label with a character that hides text", IOException.class, store::read);
+        data.write(Map.of("epoch", "5", "settings", SETTINGS, user, "5/" + "a".repeat(GrantLedger.MAX_LABEL_LENGTH + 1)),
+                "test");
+        assertThrows("a label that is too long", IOException.class, store::read);
     }
 
     @Test

@@ -25,12 +25,14 @@ import java.util.function.Supplier;
  * What the elevations of a node share with the other nodes of a cluster: the revocation epoch, the
  * elevations ended one by one, and the failed proofs.
  * <p>
- * A message of another node can only end elevations or count a failed proof: it never starts nor
- * extends an elevation, and it never changes the settings. A node that sends false messages can
- * end every elevation, or refuse the elevations of a user for one window: an operator of a node
- * can already do both with sudo:revoke-all and with wrong proofs. What such messages cost this node
- * is bounded: a few audit lines a minute, one write of the state a second, a few answers a second,
- * and a list of ended elevations of a bounded size.
+ * A message of another node can only end elevations, count a failed proof or count a grant: it
+ * never starts nor extends an elevation, and it never changes the settings. A revocation of every
+ * elevation also gives each user its budget of grants back, as sudo:revoke-all does on its node. A
+ * node that sends false messages can end every elevation, or refuse the elevations of a user for
+ * one window: an operator of a node can already do both with sudo:revoke-all and with wrong
+ * proofs. What such messages cost this node is bounded: a few audit lines a minute, one write of
+ * the state a second, a few answers a second, a bounded number of grants a second, and a list of
+ * ended elevations of a bounded size.
  */
 final class ClusterElevations implements ClusterListener {
 
@@ -38,6 +40,11 @@ final class ClusterElevations implements ClusterListener {
     private static final long MILLIS_PER_SECOND = 1000L;
     /** The audit lines that the messages of other nodes may write in a minute, for each kind of line. */
     static final int AUDIT_LINES_PER_MINUTE = 10;
+    /**
+     * The grants of other nodes that this node counts in a second, whoever tells them: a grant needs
+     * a proof, so the nodes of a cluster never make that many. Each one costs a constant work.
+     */
+    static final int GRANTS_PER_SECOND = 10 * Revocation.MAX_GRANTS;
     private static final String SILENCED = " silenced=";
     /** The timer tells the elevations ended one by one in this many messages at most. */
     static final int ENDED_MESSAGES_PER_HEARTBEAT = 8;
@@ -54,6 +61,7 @@ final class ClusterElevations implements ClusterListener {
     private final RateBudget endedOneByOneLines;
     private final RateBudget listFullAnnounces;
     private final RateBudget acksSent;
+    private final RateBudget grantsCounted;
     private final Object ackLock = new Object();
     private final Set<String> acknowledged = new TreeSet<>();
     private long awaitedEpoch = -1L;
@@ -70,6 +78,7 @@ final class ClusterElevations implements ClusterListener {
         this.endedOneByOneLines = new RateBudget(clock, AUDIT_LINES_PER_MINUTE, MINUTE_MILLIS);
         this.listFullAnnounces = new RateBudget(clock, AUDIT_LINES_PER_MINUTE, MINUTE_MILLIS);
         this.acksSent = new RateBudget(clock, ACKS_PER_SECOND, MILLIS_PER_SECOND);
+        this.grantsCounted = new RateBudget(clock, GRANTS_PER_SECOND, MILLIS_PER_SECOND);
     }
 
     @Override
@@ -179,20 +188,18 @@ final class ClusterElevations implements ClusterListener {
         }
     }
 
-    /** Tells the other nodes that a proof of the user failed on this node. */
-    /** Tells the other nodes that this node granted an elevation to the user: it counts in the budget of the user. */
+    /**
+     * Tells the other nodes that this node granted an elevation to the user: it counts in the budget
+     * of the user. The message names the user by the digest of its path, which it carries whatever
+     * the path.
+     */
     void announceGranted(String userPath) {
-        if (!cluster.isActive()) {
-            return;
-        }
-        try {
-            cluster.publish(ClusterMessage.granted(cluster.nodeId(), userPath));
-        } catch (IllegalArgumentException e) {
-            // A path that a message cannot carry: the grant counts on this node only.
-            LOGGER.debug("The grant cannot be told to the other nodes", e);
+        if (cluster.isActive()) {
+            cluster.publish(ClusterMessage.granted(cluster.nodeId(), GrantLedger.digest(userPath)));
         }
     }
 
+    /** Tells the other nodes that a proof of the user failed on this node. */
     void announceFailure(String userPath) {
         if (!cluster.isActive()) {
             return;
@@ -200,7 +207,8 @@ final class ClusterElevations implements ClusterListener {
         try {
             cluster.publish(ClusterMessage.failure(cluster.nodeId(), userPath));
         } catch (IllegalArgumentException e) {
-            // A path that a message cannot carry: the failure counts on this node only.
+            // A path that a message cannot carry, or whose message would pass the limit of its
+            // length: the failure counts on this node only.
             LOGGER.debug("The failed proof cannot be told to the other nodes", e);
         }
     }
@@ -239,7 +247,7 @@ final class ClusterElevations implements ClusterListener {
                 onEnded(message);
                 break;
             case GRANTED:
-                revocation.recordGrant(message.getUser());
+                onGranted(message);
                 break;
             default:
                 // A save of the settings: the settings service reads it.
@@ -284,8 +292,17 @@ final class ClusterElevations implements ClusterListener {
         revocation.flush();
     }
 
+    /** Counts a grant of another node, within the budget of the second. */
+    private void onGranted(ClusterMessage message) {
+        if (grantsCounted.tryAcquire()) {
+            revocation.recordGrant(message.getUser());
+        } else {
+            cluster.reportIgnored("GRANTED_OVER_BUDGET");
+        }
+    }
+
     private void onEpoch(ClusterMessage message) {
-        Revocation.Merge merge = revocation.merge(message.getEpoch());
+        Revocation.Merge merge = revocation.merge(message.getEpoch(), message.getReason() == EpochReason.REVOKE);
         if (merge == Revocation.Merge.REFUSED) {
             cluster.reportIgnored("EPOCH_IN_THE_FUTURE");
             return;

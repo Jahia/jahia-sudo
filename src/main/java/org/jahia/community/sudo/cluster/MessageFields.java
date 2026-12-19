@@ -20,6 +20,8 @@ final class MessageFields {
     private static final Pattern NODE = Pattern.compile("[A-Za-z0-9._:@-]{1,100}");
     private static final Pattern EPOCH = Pattern.compile("[1-9]\\d{0,18}");
     private static final Pattern REVISION = Pattern.compile("[0-9a-f]{64}");
+    /** The SHA-256 digest of the path of a user, as a grant names it. */
+    private static final Pattern DIGEST = REVISION;
     /** One ended elevation: its identifier, its expiry and its epoch. */
     private static final Pattern ENDED = Pattern.compile("([0-9a-f]{32}):([1-9]\\d{0,18}):(0|[1-9]\\d{0,18})");
     private static final String LIST_SEPARATOR = ",";
@@ -51,7 +53,7 @@ final class MessageFields {
             case ClusterMessage.FIELD_REVISION:
                 return REVISION.matcher(value).matches();
             case ClusterMessage.FIELD_USER:
-                return kind == MessageKind.FAILURE || kind == MessageKind.GRANTED ? isPath(value) : isName(value);
+                return isUser(kind, value);
             case ClusterMessage.FIELD_ELEVATIONS:
                 return !parseEnded(value).isEmpty();
             default:
@@ -114,8 +116,16 @@ final class MessageFields {
         }
     }
 
+    /** The field user: the path of a failure, the digest of the path of a grant, the name of a save. */
+    private static boolean isUser(MessageKind kind, String value) {
+        if (kind == MessageKind.GRANTED) {
+            return DIGEST.matcher(value).matches();
+        }
+        return kind == MessageKind.FAILURE ? isPath(value) : isName(value);
+    }
+
     /** A JCR path of a user: absolute, of a bounded length, with no character that hides text. */
-    static boolean isPath(String value) {
+    private static boolean isPath(String value) {
         return value.length() <= MAX_PATH_LENGTH && value.startsWith("/") && isSafe(value);
     }
 

@@ -1,6 +1,7 @@
 import {describe, it, expect} from 'vitest';
 import {
     checkForm,
+    comparedAddress,
     configKeyOf,
     emptyRule,
     errorsFromServer,
@@ -142,5 +143,24 @@ describe('the errors of a save', () => {
     it('tell the key of a rule from another key', () => {
         expect(isRuleKey('rule.admins.users')).toBe(true);
         expect(isRuleKey('rootLogin.allowedIps')).toBe(false);
+    });
+});
+
+describe('the address that the allowed addresses of root are compared with after a save', () => {
+    const form = values => ({...formFromSettings(SETTINGS), ...values});
+
+    it('is the peer, or the address of the container when it is trusted, while no header is named', () => {
+        expect(comparedAddress(form({clientIpHeader: ' '}))).toEqual({key: 'peer'});
+        expect(comparedAddress(form({trustContainerAddress: true}))).toEqual({key: 'container'});
+    });
+
+    it('is the address at its place in the named header', () => {
+        expect(comparedAddress(form({clientIpHeader: ' X-Real-IP '}))).toEqual({key: 'last', header: 'X-Real-IP'});
+        expect(comparedAddress(form({clientIpHeader: 'X-Real-IP', clientIpPosition: ' 1 '})))
+            .toEqual({key: 'last', header: 'X-Real-IP'});
+        expect(comparedAddress(form({clientIpHeader: 'X-Real-IP', clientIpPosition: 'First'})))
+            .toEqual({key: 'first', header: 'X-Real-IP'});
+        expect(comparedAddress(form({clientIpHeader: 'X-Real-IP', clientIpPosition: '3'})))
+            .toEqual({key: 'fromTheEnd', header: 'X-Real-IP', count: '3'});
     });
 });

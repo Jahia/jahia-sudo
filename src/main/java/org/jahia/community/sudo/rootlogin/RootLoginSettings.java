@@ -23,16 +23,32 @@ public final class RootLoginSettings {
     public static final String MODE_DENY = "deny";
 
     private static final RootLoginSettings OPEN =
-            new RootLoginSettings(false, IpAllowList.empty(), ClientAddressSource.peer());
+            new RootLoginSettings(false, IpAllowList.empty(), false, ClientAddressSource.peer());
 
     private final boolean denied;
     private final IpAllowList allowedIps;
+    /** True if the configuration holds the key of the allowed addresses, whatever its value. */
+    private final boolean namesAllowedIps;
     private final ClientAddressSource clientAddressSource;
 
-    private RootLoginSettings(boolean denied, IpAllowList allowedIps, ClientAddressSource clientAddressSource) {
+    private RootLoginSettings(boolean denied, IpAllowList allowedIps, boolean namesAllowedIps,
+            ClientAddressSource clientAddressSource) {
         this.denied = denied;
         this.allowedIps = allowedIps;
+        this.namesAllowedIps = namesAllowedIps;
         this.clientAddressSource = clientAddressSource;
+    }
+
+    /**
+     * The allow-list is empty only when the configuration does not hold its key. A value that the
+     * module refuses, an empty one or one whose entries it all refuses, allows no address, as an
+     * empty list does; but it is not an empty list, so it never opens the direct login of root.
+     *
+     * @param values the properties of the configuration
+     * @return true if the configuration holds the key of the allowed addresses
+     */
+    public static boolean namesAllowedIps(Map<String, String> values) {
+        return values.get(KEY_ALLOWED_IPS) != null;
     }
 
     /** @return settings that let root sign in directly */
@@ -75,7 +91,7 @@ public final class RootLoginSettings {
                     + " disabled or no rule has root as its target, so nobody could reach the root account any more");
             denied = false;
         }
-        return new RootLoginSettings(denied, allowedIps, clientAddressSource);
+        return new RootLoginSettings(denied, allowedIps, namesAllowedIps(values), clientAddressSource);
     }
 
     private static String lowerCase(String value) {
@@ -90,12 +106,14 @@ public final class RootLoginSettings {
     /**
      * While a node of a cluster cannot hear the other nodes, it grants no elevation. Deny with no
      * allowed address would then lock root out, so it opens the direct login of root on that node.
-     * Deny with allowed addresses still lets root sign in from them: it is kept.
+     * Deny with allowed addresses still lets root sign in from them: it is kept. An allow-list that
+     * the module cannot use allows no address, in every state: it keeps deny too, as a value that
+     * the module cannot use never gives more access.
      *
      * @return true if this node lets root sign in from any address while it cannot grant an elevation
      */
     public boolean opensWhileUnavailable() {
-        return denied && allowedIps.isEmpty();
+        return denied && !namesAllowedIps;
     }
 
     /**

@@ -1,6 +1,5 @@
 package org.jahia.community.sudo.elevation;
 
-import org.jahia.community.sudo.cluster.ClusterMessage;
 import org.jahia.community.sudo.cluster.EndedElevation;
 import org.jahia.community.sudo.config.KarafDataFile;
 
@@ -21,8 +20,12 @@ import java.util.stream.Collectors;
  * that it knew, and tells it whether the settings changed while it was stopped. The file also keeps
  * the elevations that the node knows to be ended one by one, as {@code ended.<id>=<expiry>.<epoch>}:
  * a restart does not forget them, and they fail with the epoch when the file cannot be written. It
- * keeps the recent grants of each real user too, as {@code granted.<path>=<instant>,...}: a restart
- * does not give a user its budget of grants back.
+ * keeps the recent grants of each real user too, as {@code granted.<digest>=<instant>,...[/<path>]}:
+ * a restart does not give a user its budget of grants back. The digest names the user whatever its
+ * path; the path, cleaned and cut, is there for the audit only.
+ * <p>
+ * The reader accepts each line that the writer writes, whatever the user, and refuses every other
+ * line: the whole file then fails, and the next start ends every elevation.
  */
 class RevocationStore {
 
@@ -36,6 +39,8 @@ class RevocationStore {
     private static final Pattern ENDED_VALUE = Pattern.compile("(\\d{1,19})\\.(\\d{1,19})");
     private static final Pattern INSTANT = Pattern.compile("\\d{1,19}");
     private static final String LIST_SEPARATOR = ",";
+    /** Between the instants of the grants of a user and its path: an instant holds digits only. */
+    private static final char LABEL_SEPARATOR = '/';
 
     private final KarafDataFile file;
 
@@ -93,31 +98,43 @@ class RevocationStore {
     }
 
     /**
-     * @throws IllegalArgumentException when a user is not a valid path, when an instant is not valid,
-     *                                  or when there are too many users or instants
+     * @throws IllegalArgumentException when a user is not a digest, when an instant or a path is not
+     *                                  valid, or when there are too many users or instants
      */
-    private static Map<String, List<Long>> readGrants(Map<String, String> values) {
-        Map<String, List<Long>> grants = new TreeMap<>();
+    private static Map<String, GrantLedger.Kept> readGrants(Map<String, String> values) {
+        Map<String, GrantLedger.Kept> grants = new TreeMap<>();
         values.forEach((key, value) -> {
             if (!key.startsWith(PREFIX_GRANTED)) {
                 return;
             }
             String user = key.substring(PREFIX_GRANTED.length());
-            String[] items = value.split(LIST_SEPARATOR, -1);
-            if (!ClusterMessage.isUserPath(user) || items.length > Revocation.MAX_GRANTS
-                    || grants.size() >= Revocation.MAX_GRANT_USERS) {
-                throw new IllegalArgumentException("Invalid or too many grants");
+            if (!GrantLedger.isDigest(user) || grants.size() >= Revocation.MAX_GRANT_USERS) {
+                throw new IllegalArgumentException("Invalid or too many users of grants");
             }
-            List<Long> times = new ArrayList<>();
-            for (String item : items) {
-                if (!INSTANT.matcher(item).matches()) {
-                    throw new IllegalArgumentException("Invalid instant of a grant");
-                }
-                times.add(Long.parseLong(item));
-            }
-            grants.put(user, times);
+            grants.put(user, readGrant(value));
         });
         return grants;
+    }
+
+    /**
+     * @param value {@code <instant>,...} or {@code <instant>,.../<path>}
+     * @throws IllegalArgumentException when an instant or the path is not valid, or when there are too many instants
+     */
+    private static GrantLedger.Kept readGrant(String value) {
+        int separator = value.indexOf(LABEL_SEPARATOR);
+        String label = separator < 0 ? null : value.substring(separator + 1);
+        String[] items = (separator < 0 ? value : value.substring(0, separator)).split(LIST_SEPARATOR, -1);
+        if ((label != null && !GrantLedger.isLabel(label)) || items.length > Revocation.MAX_GRANTS) {
+            throw new IllegalArgumentException("Invalid path or too many instants of a grant");
+        }
+        List<Long> times = new ArrayList<>();
+        for (String item : items) {
+            if (!INSTANT.matcher(item).matches()) {
+                throw new IllegalArgumentException("Invalid instant of a grant");
+            }
+            times.add(Long.parseLong(item));
+        }
+        return new GrantLedger.Kept(times, label);
     }
 
     void write(long epoch, String settings) throws IOException {
@@ -131,8 +148,9 @@ class RevocationStore {
         values.put(KEY_SETTINGS, state.getSettings());
         state.getEnded().forEach(elevation -> values.put(PREFIX_ENDED + elevation.getId(),
                 elevation.getExpiresAt() + "." + elevation.getEpoch()));
-        state.getGrants().forEach((user, times) -> values.put(PREFIX_GRANTED + user,
-                times.stream().map(String::valueOf).collect(Collectors.joining(LIST_SEPARATOR))));
+        state.getGrants().forEach((user, held) -> values.put(PREFIX_GRANTED + user,
+                held.getTimes().stream().map(String::valueOf).collect(Collectors.joining(LIST_SEPARATOR))
+                        + (held.getLabel() == null ? "" : LABEL_SEPARATOR + held.getLabel())));
         file.write(values, "The revocations that the sudo module knows. Do not edit.");
     }
 
@@ -146,15 +164,13 @@ class RevocationStore {
         private final long epoch;
         private final String settings;
         private final List<EndedElevation> ended;
-        private final Map<String, List<Long>> grants;
+        private final Map<String, GrantLedger.Kept> grants;
 
-        Kept(long epoch, String settings, List<EndedElevation> ended, Map<String, List<Long>> grants) {
+        Kept(long epoch, String settings, List<EndedElevation> ended, Map<String, GrantLedger.Kept> grants) {
             this.epoch = epoch;
             this.settings = settings;
             this.ended = List.copyOf(ended);
-            Map<String, List<Long>> copy = new TreeMap<>();
-            grants.forEach((user, times) -> copy.put(user, List.copyOf(times)));
-            this.grants = Collections.unmodifiableMap(copy);
+            this.grants = Collections.unmodifiableMap(new TreeMap<>(grants));
         }
 
         long getEpoch() {
@@ -171,8 +187,8 @@ class RevocationStore {
             return ended;
         }
 
-        /** @return the recent grants of each real user, by path */
-        Map<String, List<Long>> getGrants() {
+        /** @return the recent grants of each real user, by digest of its path */
+        Map<String, GrantLedger.Kept> getGrants() {
             return grants;
         }
     }
