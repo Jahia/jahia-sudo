@@ -85,9 +85,9 @@ const QUERY_SETTINGS = `query JahiaSudoSettings { sudo { settings {
     warnings { field code message } notificationStatus canSendNotifications fileBacked revision
 } } }`;
 const MUTATION_SAVE = `mutation JahiaSudoSaveSettings($settings: InputSudoSettingsForm!, $revision: String!,
-    $confirmRootLoginDeny: Boolean, $confirmNoRule: Boolean) {
+    $confirmRootLoginDeny: Boolean, $confirmNoRule: Boolean, $confirmClientAddress: Boolean) {
     sudo { saveSettings(settings: $settings, revision: $revision, confirmRootLoginDeny: $confirmRootLoginDeny,
-        confirmNoRule: $confirmNoRule) {
+        confirmNoRule: $confirmNoRule, confirmClientAddress: $confirmClientAddress) {
         success status revision fieldErrors { field code message } confirmations warnings { field code message }
     } }
 }`;
@@ -111,6 +111,7 @@ export const toInput = (settings: Settings): SettingsInput =>
 export interface Confirmations {
     confirmRootLoginDeny?: boolean;
     confirmNoRule?: boolean;
+    confirmClientAddress?: boolean;
 }
 
 /** @returns the answer of a save, refused or not */
