@@ -25,6 +25,8 @@ final class ConfigChangeTracker {
     private final LongSupplier clock;
     private Map<String, String> current = Collections.emptyMap();
     private String currentRevision = ConfigProperties.revision(Collections.emptyMap());
+    /** True from a start with no configuration and no earlier snapshot until the first file that holds a key of the module. */
+    private boolean awaitsFirstFile;
     /** The saves of the page that the module did not read yet, by revision, oldest first. */
     private final Map<String, Pending> pending = new LinkedHashMap<>();
 
@@ -40,16 +42,28 @@ final class ConfigChangeTracker {
     }
 
     /**
+     * Tells that the module started on a fresh installation: it read none of its keys, and it kept no
+     * snapshot of an earlier run. The first file that then reaches it is its start, not a change.
+     */
+    synchronized void startedWithoutConfiguration() {
+        awaitsFirstFile = ConfigProperties.known(current).isEmpty();
+    }
+
+    /**
      * @param properties the configuration that the module reads now
      * @return the change from the configuration before; its list of keys is empty when nothing that
-     *         the module reads changed
+     *         the module reads changed. The first file of a fresh installation has the origin INSTALLATION.
      */
     synchronized ConfigChange update(Map<String, String> properties) {
         long now = clock.getAsLong();
         String revision = ConfigProperties.revision(properties);
         pending.values().removeIf(save -> now > save.deadline);
         Pending save = pending.remove(revision);
-        ConfigChange change = save == null ? ConfigChange.of(current, properties, ConfigChange.Origin.FILE, null, now)
+        boolean holdsKeys = !ConfigProperties.known(properties).isEmpty();
+        ConfigChange.Origin fileOrigin = awaitsFirstFile && holdsKeys ? ConfigChange.Origin.INSTALLATION
+                : ConfigChange.Origin.FILE;
+        awaitsFirstFile = awaitsFirstFile && !holdsKeys;
+        ConfigChange change = save == null ? ConfigChange.of(current, properties, fileOrigin, null, now)
                 : ConfigChange.of(current, properties, save.origin(), save.user, save.node, now);
         current = Collections.unmodifiableMap(new TreeMap<>(properties));
         currentRevision = revision;

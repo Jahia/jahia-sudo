@@ -25,7 +25,12 @@ public final class ConfigChange {
         /** Anything else, such as an edit of the file: the author is unknown. */
         FILE,
         /** A change made while the module was not running on this node: the author is unknown. */
-        OFFLINE;
+        OFFLINE,
+        /**
+         * The first file of a fresh installation: the module started with no configuration, and the
+         * file that it ships reached it afterwards. This is its start, not a change, and nothing reports it.
+         */
+        INSTALLATION;
 
         /** @return the name that the audit and the mail use */
         public String label() {

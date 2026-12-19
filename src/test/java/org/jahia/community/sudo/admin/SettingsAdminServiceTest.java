@@ -317,6 +317,92 @@ public class SettingsAdminServiceTest {
         return started;
     }
 
+    // ---------------------------------------------------------------- a fresh installation
+
+    /** What the module extender installs on a first installation: the default file, with the keys that it ships. */
+    private Map<String, String> shippedFile() {
+        Map<String, String> shipped = new TreeMap<>();
+        shipped.put(FILE_KEY, file);
+        shipped.put("enabled", "true");
+        shipped.put("elevation.durationSeconds", "900");
+        shipped.put("elevation.maxAttempts", "5");
+        return shipped;
+    }
+
+    /** A module that starts on a fresh installation: no configuration yet, and no snapshot. */
+    private SettingsAdminService startedOnAFreshInstallation(SettingsSnapshot snapshot) {
+        SettingsAdminService started = new SettingsAdminService();
+        started.setSnapshot(snapshot);
+        started.setNotifier(new ChangeNotifier(mail, new ServerIdentity("host", null), (task, delayMillis) -> task.run()));
+        started.activate(new HashMap<>(Map.of("component.name", "x", "service.pid", "org.jahia.community.sudo")));
+        return started;
+    }
+
+    @Test
+    public void theFirstFileOfAFreshInstallationIsTheStartAndNotAChange() throws IOException {
+        SettingsSnapshot snapshot = new SettingsSnapshot(folder.getRoot().toPath().resolve("fresh.properties"));
+        SettingsAdminService started = startedOnAFreshInstallation(snapshot);
+
+        started.modified(new HashMap<>(shippedFile()));
+
+        assertTrue(audit.lines().toString(), audit.lines().isEmpty());
+        verify(mail, never()).send(any(), any(), anyString(), anyString());
+        assertEquals("the next start compares with what was shipped", Optional.of(Map.of("enabled", "true",
+                "elevation.durationSeconds", "900", "elevation.maxAttempts", "5")), snapshot.read());
+        started.deactivate();
+    }
+
+    @Test
+    public void aChangeAfterTheFirstFileOfAFreshInstallationIsReported() {
+        SettingsSnapshot snapshot = new SettingsSnapshot(folder.getRoot().toPath().resolve("fresh.properties"));
+        SettingsAdminService started = startedOnAFreshInstallation(snapshot);
+        started.modified(new HashMap<>(shippedFile()));
+        Map<String, String> edited = shippedFile();
+        edited.put("elevation.maxAttempts", "3");
+
+        started.modified(new HashMap<>(edited));
+
+        assertEquals(List.of("INFO sudo: SETTINGS_CHANGED via=file user=- keys=[elevation.maxAttempts]",
+                "INFO sudo: NOTIFICATION_SENT keys=[elevation.maxAttempts]"), audit.lines());
+        started.deactivate();
+    }
+
+    @Test
+    public void theRemovalOfTheFileAndItsNextDeliveryAreBothReported() {
+        SettingsSnapshot snapshot = new SettingsSnapshot(folder.getRoot().toPath().resolve("fresh.properties"));
+        SettingsAdminService started = startedOnAFreshInstallation(snapshot);
+        started.modified(new HashMap<>(shippedFile()));
+
+        started.modified(new HashMap<>(Map.of(FILE_KEY, file)));
+        started.modified(new HashMap<>(shippedFile()));
+
+        List<String> lines = audit.lines();
+        assertEquals(lines.toString(), 4, lines.size());
+        assertTrue(lines.get(0), lines.get(0).startsWith("INFO sudo: SETTINGS_CHANGED via=file user=- keys=["));
+        assertTrue(lines.get(0), lines.get(0).contains(" removed=["));
+        assertTrue(lines.get(2), lines.get(2).startsWith("INFO sudo: SETTINGS_CHANGED via=file user=- keys=["));
+        assertFalse(lines.get(2), lines.get(2).contains(" removed="));
+        started.deactivate();
+    }
+
+    @Test
+    public void aRestartWithAFileThenAChangeIsReported() throws IOException {
+        SettingsSnapshot snapshot = new SettingsSnapshot(folder.getRoot().toPath().resolve("restart.properties"));
+        snapshot.write(ConfigProperties.known(shippedFile()));
+        SettingsAdminService started = new SettingsAdminService();
+        started.setSnapshot(snapshot);
+        started.setNotifier(new ChangeNotifier(mail, new ServerIdentity("host", null), (task, delayMillis) -> task.run()));
+        started.activate(new HashMap<>(shippedFile()));
+        Map<String, String> edited = shippedFile();
+        edited.put("elevation.maxAttempts", "3");
+
+        started.modified(new HashMap<>(edited));
+
+        assertEquals(List.of("INFO sudo: SETTINGS_CHANGED via=file user=- keys=[elevation.maxAttempts]",
+                "INFO sudo: NOTIFICATION_SENT keys=[elevation.maxAttempts]"), audit.lines());
+        started.deactivate();
+    }
+
     @Test
     public void aChangeMadeWhileTheModuleWasNotRunningIsAuditedAndMailedAtTheStart() throws IOException {
         SettingsSnapshot snapshot = new SettingsSnapshot(folder.getRoot().toPath().resolve("snapshot.properties"));

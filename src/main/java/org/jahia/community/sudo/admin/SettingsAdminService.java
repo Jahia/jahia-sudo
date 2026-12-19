@@ -118,14 +118,17 @@ public class SettingsAdminService {
         origins.set(changes);
         Map<String, String> values = FilePlaceholders.read(properties).values();
         tracker.start(values);
-        compareWithSnapshot(values);
+        if (!compareWithSnapshot(values)) {
+            tracker.startedWithoutConfiguration();
+        }
         SudoCluster messages = cluster.get();
         if (messages != null) {
             subscription.set(messages.subscribe(changes));
         }
     }
 
-    private void compareWithSnapshot(Map<String, String> values) {
+    /** @return true if an earlier run left a snapshot of its settings */
+    private boolean compareWithSnapshot(Map<String, String> values) {
         Map<String, String> known = ConfigProperties.known(values);
         Optional<Map<String, String>> before;
         try {
@@ -142,6 +145,7 @@ public class SettingsAdminService {
         if (!before.equals(Optional.of(known))) {
             keepSnapshot(known);
         }
+        return before.isPresent();
     }
 
     /**
@@ -156,6 +160,10 @@ public class SettingsAdminService {
             return;
         }
         keepSnapshot(ConfigProperties.known(values));
+        if (change.getOrigin() == ConfigChange.Origin.INSTALLATION) {
+            // The file that the module ships, after a start with no configuration: its start, not a change.
+            return;
+        }
         ClusterChanges changes = origins.get();
         if (changes == null) {
             report(change);
