@@ -21,7 +21,7 @@ final class ChangeMail {
     static final int MAX_ENTRIES = 50;
     static final String NOT_SET = "(not set)";
     /** An empty value, which the module refuses: it differs from a key that is not set. */
-    static final String EMPTY = "(empty)";
+    static final String EMPTY = "(empty: a value that the module refuses)";
     private static final int MAX_VALUE_LENGTH = 2000;
     private static final String NEW_LINE = "\n";
 
@@ -66,8 +66,8 @@ final class ChangeMail {
         line(text, "");
         line(text, "Changed keys (old value -> new value):");
         for (KeyChange keyChange : change.getChanges()) {
-            line(text, "- " + value(keyChange.getKey()) + ": " + value(keyChange.getOldValue()) + " -> "
-                    + value(keyChange.getNewValue()));
+            line(text, "- " + value(keyChange.getKey()) + ": " + value(keyChange.getKey(), keyChange.getOldValue())
+                    + " -> " + value(keyChange.getKey(), keyChange.getNewValue()));
             if (ConfigProperties.isListKey(keyChange.getKey())) {
                 entries(text, keyChange);
             }
@@ -126,6 +126,18 @@ final class ChangeMail {
                 return isCluster ? "file of this node or of another node of the cluster, author unknown"
                         : "file, author unknown";
         }
+    }
+
+    /**
+     * A value of a key: a key that is not set names the value that the module uses instead, so that
+     * a removed key shows what it now means.
+     */
+    private static String value(String key, String value) {
+        String defaultText = ConfigProperties.defaultText(key);
+        if (value == null && defaultText != null) {
+            return "(not set: the module uses its default, " + (defaultText.isEmpty() ? "none" : strip(defaultText)) + ")";
+        }
+        return value(value);
     }
 
     /** A value of the configuration: a value that is cut says so, and by how much. */

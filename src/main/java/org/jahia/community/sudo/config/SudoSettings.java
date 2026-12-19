@@ -22,8 +22,8 @@ import java.util.regex.Pattern;
  * The settings of the module, read from the OSGi configuration. Immutable: a change of the
  * configuration builds a new instance.
  * <p>
- * A value that cannot be read never widens access: a number falls back to its default, a rule that
- * is not valid is left out, and each case adds a warning for the operator. A key that is there with
+ * A value that cannot be read never widens access: a number takes the strictest value of its range,
+ * a rule that is not valid is left out, and each case adds a warning for the operator. A key that is there with
  * an empty value is such a value: Felix FileInstall writes an empty value for a placeholder whose
  * variable is not set. Only a key that is not there takes its default.
  */
@@ -123,14 +123,16 @@ public final class SudoSettings {
         SettingsIssues found = new SettingsIssues();
         reportPlaceholders(values, found);
         boolean enabled = readEnabled(values.get(KEY_ENABLED), found);
-        int duration = readInt(values, KEY_DURATION, DEFAULT_DURATION_SECONDS, MIN_DURATION_SECONDS,
-                MAX_DURATION_SECONDS, found);
-        int maxAttempts = readInt(values, KEY_MAX_ATTEMPTS, DEFAULT_MAX_ATTEMPTS, MIN_MAX_ATTEMPTS,
-                MAX_MAX_ATTEMPTS, found);
-        int window = readInt(values, KEY_ATTEMPT_WINDOW, DEFAULT_ATTEMPT_WINDOW_SECONDS, MIN_ATTEMPT_WINDOW_SECONDS,
-                MAX_ATTEMPT_WINDOW_SECONDS, found);
-        int factorMinAge = readInt(values, KEY_FACTOR_MIN_AGE, DEFAULT_FACTOR_MIN_AGE_SECONDS,
-                MIN_FACTOR_MIN_AGE_SECONDS, MAX_FACTOR_MIN_AGE_SECONDS, found);
+        // A number that cannot be used takes the strictest end of its range: the shortest
+        // elevation, the fewest attempts, the longest window, the oldest authenticator.
+        int duration = readInt(values, new Range(KEY_DURATION, DEFAULT_DURATION_SECONDS, MIN_DURATION_SECONDS,
+                MAX_DURATION_SECONDS, MIN_DURATION_SECONDS), found);
+        int maxAttempts = readInt(values, new Range(KEY_MAX_ATTEMPTS, DEFAULT_MAX_ATTEMPTS, MIN_MAX_ATTEMPTS,
+                MAX_MAX_ATTEMPTS, MIN_MAX_ATTEMPTS), found);
+        int window = readInt(values, new Range(KEY_ATTEMPT_WINDOW, DEFAULT_ATTEMPT_WINDOW_SECONDS,
+                MIN_ATTEMPT_WINDOW_SECONDS, MAX_ATTEMPT_WINDOW_SECONDS, MAX_ATTEMPT_WINDOW_SECONDS), found);
+        int factorMinAge = readInt(values, new Range(KEY_FACTOR_MIN_AGE, DEFAULT_FACTOR_MIN_AGE_SECONDS,
+                MIN_FACTOR_MIN_AGE_SECONDS, MAX_FACTOR_MIN_AGE_SECONDS, MAX_FACTOR_MIN_AGE_SECONDS), found);
         List<PolicyRule> rules = readRules(values, found);
         // Root may only be refused a direct login while an elevation can still lead to it.
         boolean rootReachable = enabled && SudoPolicy.grantsTarget(rules, SudoConstants.ROOT_TARGET);
@@ -207,23 +209,44 @@ public final class SudoSettings {
         return true;
     }
 
-    private static int readInt(Map<String, String> values, String key, int defaultValue, int min, int max,
-            SettingsIssues found) {
-        String value = values.get(key);
+    /**
+     * Reads a number. A key that is not there takes its default; a value that is empty, not a
+     * number or out of range takes the strictest value of the range, so that it never gives more
+     * access than the operator meant.
+     */
+    private static int readInt(Map<String, String> values, Range range, SettingsIssues found) {
+        String value = values.get(range.key);
         if (value == null) {
-            return defaultValue;
+            return range.defaultValue;
         }
         try {
             int parsed = Integer.parseInt(value);
-            if (parsed >= min && parsed <= max) {
+            if (parsed >= range.min && parsed <= range.max) {
                 return parsed;
             }
         } catch (NumberFormatException e) {
             // reported below, together with a value that is out of range
         }
-        found.add(key, IssueCode.OUT_OF_RANGE,
-                "'" + key + "' must be a number from " + min + " to " + max + ": using " + defaultValue);
-        return defaultValue;
+        found.add(range.key, IssueCode.OUT_OF_RANGE, "'" + range.key + "' must be a number from " + range.min + " to "
+                + range.max + ": using " + range.strictest + ", the strictest value");
+        return range.strictest;
+    }
+
+    /** The range of a number of the configuration, its default, and its strictest value. Immutable. */
+    private static final class Range {
+        private final String key;
+        private final int defaultValue;
+        private final int min;
+        private final int max;
+        private final int strictest;
+
+        private Range(String key, int defaultValue, int min, int max, int strictest) {
+            this.key = key;
+            this.defaultValue = defaultValue;
+            this.min = min;
+            this.max = max;
+            this.strictest = strictest;
+        }
     }
 
     private static List<PolicyRule> readRules(Map<String, String> values, SettingsIssues found) {
@@ -271,7 +294,7 @@ public final class SudoSettings {
             target = SudoConstants.ROOT_TARGET;
         } else if (target.isEmpty()) {
             found.add(ruleKey(id, ATTR_TARGET), IssueCode.INVALID_TARGET, label + " has an empty target: skipped."
-                    + " Leave the key out for root");
+                    + " Write root or a user name");
             return null;
         } else if (!TARGET.matcher(target).matches()) {
             found.add(ruleKey(id, ATTR_TARGET), IssueCode.INVALID_TARGET,
@@ -321,7 +344,7 @@ public final class SudoSettings {
             return result;
         }
         if (value.trim().isEmpty()) {
-            found.add(context.field, context.code, context.label + " list is empty: leave the key out instead");
+            found.add(context.field, context.code, context.label + " list is empty, which the module refuses");
             return result;
         }
         for (String part : value.split(",")) {

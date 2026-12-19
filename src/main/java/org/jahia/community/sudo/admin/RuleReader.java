@@ -1,5 +1,6 @@
 package org.jahia.community.sudo.admin;
 
+import org.jahia.community.sudo.SudoConstants;
 import org.jahia.community.sudo.config.SudoSettings;
 
 import java.util.ArrayList;
@@ -33,7 +34,12 @@ final class RuleReader {
         // static helpers only
     }
 
-    /** @return the rules, ordered by identifier, as the module orders them */
+    /**
+     * @return the rules, ordered by identifier, as the module orders them. A rule that does not write
+     *         its target or its proofs shows the value that the module uses: root and the password.
+     *         A key that the file holds with an empty value shows empty, so that the page never shows
+     *         another meaning than the one of the file.
+     */
     static List<RuleForm> read(Map<String, String> raw) {
         Map<String, Map<String, String>> byId = new TreeMap<>();
         raw.forEach((key, value) -> {
@@ -47,9 +53,15 @@ final class RuleReader {
         byId.forEach((id, attributes) -> rules.add(new RuleForm(id,
                 split(attributes.get(SudoSettings.ATTR_USERS)),
                 split(attributes.get(SudoSettings.ATTR_GROUPS)),
-                attributes.get(SudoSettings.ATTR_TARGET),
-                split(attributes.get(SudoSettings.ATTR_PROOFS)))));
+                attributes.getOrDefault(SudoSettings.ATTR_TARGET, SudoConstants.ROOT_TARGET),
+                attributes.containsKey(SudoSettings.ATTR_PROOFS) ? split(attributes.get(SudoSettings.ATTR_PROOFS))
+                        : List.of(SudoConstants.PROOF_PASSWORD))));
         return rules;
+    }
+
+    /** @return true if the page shows this key: a key of a rule that the page reads */
+    static boolean isRuleKey(String key) {
+        return key != null && RULE_KEY.matcher(key).matches();
     }
 
     /** @return the entries of a comma-separated list, trimmed, without the empty ones */

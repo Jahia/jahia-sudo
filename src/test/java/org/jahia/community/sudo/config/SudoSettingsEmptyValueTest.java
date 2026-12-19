@@ -137,7 +137,7 @@ public class SudoSettingsEmptyValueTest {
     public void anEmptyNumberIsANumberThatCannotBeRead() {
         SudoSettings settings = SudoSettings.fromProperties(of("elevation.durationSeconds", ""));
 
-        assertEquals(SudoSettings.DEFAULT_DURATION_SECONDS, settings.getDurationSeconds());
+        assertEquals(SudoSettings.MIN_DURATION_SECONDS, settings.getDurationSeconds());
         assertEquals(List.of("elevation.durationSeconds OUT_OF_RANGE"), issues(settings));
     }
 

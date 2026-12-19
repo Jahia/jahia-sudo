@@ -214,7 +214,7 @@ public class SudoGraphQLTest {
 
     private static GqlSudoSettingsInput input() {
         return new GqlSudoSettingsInput(true, 600, 3, 600, 0,
-                List.of(new GqlSudoRuleInput("admins", List.of("alice"), null, null, null)), "allow", null, null, null,
+                List.of(new GqlSudoRuleInput("admins", List.of("alice"), null, "root", List.of("password"))), "allow", null, null, null,
                 false, true);
     }
 
@@ -237,7 +237,7 @@ public class SudoGraphQLTest {
         SudoMutation mutation = new SudoMutation();
 
         DataFetchingException refused = assertThrows(DataFetchingException.class,
-                () -> mutation.saveSettings(form, "rev", null, null, environment));
+                () -> mutation.saveSettings(form, "rev", null, null, null, environment));
 
         assertEquals("Access denied", refused.getMessage());
     }
@@ -249,16 +249,16 @@ public class SudoGraphQLTest {
         when(outcome.getStatus()).thenReturn(SaveOutcome.Status.SAVED);
         when(settings.save(eq(request), any())).thenReturn(outcome);
 
-        GqlSudoSaveResult result = new SudoMutation().saveSettings(input(), "rev-1", true, false, environment);
+        GqlSudoSaveResult result = new SudoMutation().saveSettings(input(), "rev-1", true, false, null, environment);
 
         ArgumentCaptor<SaveRequest> save = ArgumentCaptor.forClass(SaveRequest.class);
         verify(settings).save(eq(request), save.capture());
         assertEquals("SAVED", result.getStatus());
         assertEquals("rev-1", save.getValue().getRevision());
         assertEquals(Set.of(Confirmation.ROOT_LOGIN_DENY), save.getValue().getConfirmed());
-        assertEquals(600, save.getValue().getForm().getDurationSeconds());
+        assertEquals(Integer.valueOf(600), save.getValue().getForm().getDurationSeconds());
         assertEquals("alice", save.getValue().getForm().getRules().get(0).getUsers().get(0));
-        assertEquals("", save.getValue().getForm().getRules().get(0).getTarget());
+        assertEquals("root", save.getValue().getForm().getRules().get(0).getTarget());
     }
 
     @Test
@@ -266,6 +266,7 @@ public class SudoGraphQLTest {
         GqlSudoSettingsInput missing = new GqlSudoSettingsInput(true, null, 3, 600, 0, null, "allow", null, null, null,
                 false, true);
 
-        assertEquals(Integer.MIN_VALUE, missing.toForm().getDurationSeconds());
+        // No value: the form writes an empty value, which the check of the module refuses.
+        assertEquals(null, missing.toForm().getDurationSeconds());
     }
 }

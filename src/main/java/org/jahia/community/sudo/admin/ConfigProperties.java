@@ -1,5 +1,6 @@
 package org.jahia.community.sudo.admin;
 
+import org.jahia.community.sudo.SudoConstants;
 import org.jahia.community.sudo.config.SudoSettings;
 import org.jahia.community.sudo.rootlogin.ClientAddressSource;
 import org.jahia.community.sudo.rootlogin.RootLoginSettings;
@@ -7,9 +8,11 @@ import org.jahia.community.sudo.rootlogin.RootLoginSettings;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.Dictionary;
 import java.util.Enumeration;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -31,6 +34,10 @@ public final class ConfigProperties {
     /** The keys whose value the module reads whatever its case. */
     private static final Set<String> CASE_INSENSITIVE_KEYS = Set.of(SudoSettings.KEY_ENABLED,
             SudoSettings.KEY_NOTIFY_CONFIG_CHANGE, RootLoginSettings.KEY_MODE, ClientAddressSource.KEY_TRUST_CONTAINER);
+    /** What the mail says that the module uses for a key that is not set. */
+    private static final Map<String, String> DEFAULT_TEXTS = defaultTexts();
+    private static final String RULE_TARGET_SUFFIX = "." + SudoSettings.ATTR_TARGET;
+    private static final String RULE_PROOFS_SUFFIX = "." + SudoSettings.ATTR_PROOFS;
     private static final char[] HEX = "0123456789abcdef".toCharArray();
     private static final int NIBBLE_BITS = 4;
     private static final int NIBBLE_MASK = 0x0F;
@@ -64,6 +71,61 @@ public final class ConfigProperties {
         defaults.put(ClientAddressSource.KEY_POSITION, "");
         defaults.put(ClientAddressSource.KEY_TRUST_CONTAINER, "false");
         return defaults;
+    }
+
+    private static Map<String, String> defaultTexts() {
+        Map<String, String> texts = new HashMap<>(DEFAULTS);
+        texts.put(RootLoginSettings.KEY_ALLOWED_IPS, "no address");
+        texts.put(ClientAddressSource.KEY_HEADER, "none, the address of the network peer");
+        texts.put(ClientAddressSource.KEY_POSITION, "last");
+        return texts;
+    }
+
+    /**
+     * @param key a key of the configuration
+     * @return true if the page of the administration shows this key: a key of the module, or a key
+     *         of a rule. A save never removes a key that the page does not show
+     */
+    static boolean isPageKey(String key) {
+        return SudoSettings.isKnownKey(key) && (!key.startsWith(SudoSettings.RULE_PREFIX) || RuleReader.isRuleKey(key));
+    }
+
+    /**
+     * @param key a key that the page shows
+     * @return what the module uses when the key is not set, in words; null when the key has no default
+     */
+    static String defaultText(String key) {
+        if (key == null) {
+            return null;
+        }
+        if (RuleReader.isRuleKey(key)) {
+            if (key.endsWith(RULE_TARGET_SUFFIX)) {
+                return SudoConstants.ROOT_TARGET;
+            }
+            if (key.endsWith(RULE_PROOFS_SUFFIX)) {
+                return SudoConstants.PROOF_PASSWORD;
+            }
+            return key.endsWith("." + SudoSettings.ATTR_USERS) ? "no user" : "no group";
+        }
+        return DEFAULT_TEXTS.get(key);
+    }
+
+    /**
+     * @param properties the properties of the configuration
+     * @return the keys that the page shows and that the file holds with a value that the page shows
+     *         empty: an empty value, or a list with no entry. The module refuses such a value, and a
+     *         save that leaves the field empty would remove the key, which gives it its default
+     */
+    public static List<String> emptyKeys(Map<String, String> properties) {
+        List<String> empty = new ArrayList<>();
+        new TreeMap<>(properties).forEach((key, value) -> {
+            String trimmed = value == null ? "" : value.trim();
+            boolean isEmpty = trimmed.isEmpty() || (isListKey(key) && RuleReader.split(trimmed).isEmpty());
+            if (isPageKey(key) && isEmpty) {
+                empty.add(key);
+            }
+        });
+        return empty;
     }
 
     /**
@@ -131,10 +193,12 @@ public final class ConfigProperties {
 
     /**
      * The properties that a save writes. A key that the module does not know stays, and so do the
-     * properties of Felix FileInstall. A key that the module reads and that the form does not write
-     * is removed: the keys of a rule that the form removed, and a value that the form leaves empty.
-     * The module then uses the default of the key, where an empty value would be a value that it
-     * refuses. A key that was not there is not added with its default value.
+     * properties of Felix FileInstall and a key of a rule that the page does not show. A key that
+     * the page shows and that the form does not write is removed: the keys of a rule that the form
+     * removed, and a value that the form leaves empty. The check of the form refuses beforehand to
+     * remove a key that the file holds with an empty value, unless the person removes it on purpose.
+     * A key that was not there is not added with its default value; the target and the proofs of a
+     * new rule are written as the form gives them.
      *
      * @param current the properties of the configuration now
      * @param form    the keys of the form, as {@link SettingsForm#toProperties()} gives them
@@ -143,21 +207,35 @@ public final class ConfigProperties {
     public static Map<String, String> merge(Map<String, String> current, Map<String, String> form) {
         Map<String, String> merged = new TreeMap<>();
         current.forEach((key, value) -> {
-            if (!FRAMEWORK_KEYS.contains(key) && !(SudoSettings.isKnownKey(key) && !form.containsKey(key))) {
+            if (!FRAMEWORK_KEYS.contains(key) && !(isPageKey(key) && !form.containsKey(key))) {
                 merged.put(key, value);
             }
         });
         form.forEach((key, value) -> {
             boolean isNew = !current.containsKey(key);
-            boolean isDefault = value.equals(DEFAULTS.getOrDefault(key, ""));
             if (isSameValue(key, current.get(key), value)) {
                 // The text that Felix FileInstall gave: it then keeps the line of the file, with its placeholder.
                 merged.put(key, current.get(key));
-            } else if (!(isNew && isDefault)) {
+            } else if (!(isNew && isDefaultOfAKeptKey(key, value, current))) {
                 merged.put(key, value);
             }
         });
         return merged;
+    }
+
+    /**
+     * @return true if the value is the default of the key, and the key belongs to what the file
+     *         already holds: a key of the module, or the target or the proofs of a rule that the file
+     *         already writes. Such a key is not added: the file only grows with what the person changed
+     */
+    private static boolean isDefaultOfAKeptKey(String key, String value, Map<String, String> current) {
+        if (!RuleReader.isRuleKey(key)) {
+            return value.equals(DEFAULTS.getOrDefault(key, ""));
+        }
+        boolean isDefault = (key.endsWith(RULE_TARGET_SUFFIX) && SudoConstants.ROOT_TARGET.equals(value))
+                || (key.endsWith(RULE_PROOFS_SUFFIX) && SudoConstants.PROOF_PASSWORD.equals(value));
+        String rule = key.substring(0, key.lastIndexOf('.') + 1);
+        return isDefault && current.keySet().stream().anyMatch(other -> other.startsWith(rule) && RuleReader.isRuleKey(other));
     }
 
     /**

@@ -35,6 +35,7 @@ import static org.mockito.ArgumentMatchers.notNull;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -94,6 +95,8 @@ public class SudoAuthValveTest {
             properties.put(keyValues[i], keyValues[i + 1]);
         }
         when(elevationService.getSettings()).thenReturn(SudoSettings.fromProperties(properties));
+        // The service applies the settings of the direct login of root; these tests are about a node that hears its cluster.
+        doAnswer(invocation -> elevationService.getSettings().getRootLogin()).when(elevationService).getRootLogin();
     }
 
     /** The access check of the system tools runs the pipeline itself, before the session filter. */

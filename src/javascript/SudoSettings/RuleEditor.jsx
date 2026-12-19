@@ -7,6 +7,9 @@ import TextField from './TextField';
 import {RULE_ATTRIBUTES} from './settingsForm';
 import styles from './settings.module.scss';
 
+/** A rule always names its target and its proofs: an empty value never means root or the password. */
+const REQUIRED_ATTRIBUTES = Object.freeze(['id', 'target', 'proofs']);
+
 /** One rule: its five fields in a fieldset, and the button that removes it. */
 const RuleEditor = ({index, rule, bindRule, onRemove}) => {
     const {t} = useTranslation(I18N_NAMESPACE);
@@ -20,7 +23,7 @@ const RuleEditor = ({index, rule, bindRule, onRemove}) => {
             {RULE_ATTRIBUTES.map(attribute => (
                 <TextField key={attribute}
                            {...bindRule(index, attribute)}
-                           isRequired={attribute === 'id'}
+                           isRequired={REQUIRED_ATTRIBUTES.includes(attribute)}
                            label={t(`settings.rules.${attribute}.label`)}
                            help={t(`settings.rules.${attribute}.help`)}/>
             ))}

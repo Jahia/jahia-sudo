@@ -15,8 +15,8 @@ import java.util.regex.Pattern;
  * It travels as one string, so that another node can read it whatever the version of this module
  * there: a class of the module could not be read on another node. The string is
  * {@code sudo1;kind=<kind>;node=<node>;<field>=<value>...}, each value encoded as in a URL. A
- * message names facts; it never carries a right. A node can end elevations, count a failed proof
- * or name the author of a save with a message, and nothing else.
+ * message names facts; it never carries a right. A node can end elevations, count a failed proof,
+ * name the author of a save or acknowledge a revocation with a message, and nothing else.
  */
 public final class ClusterMessage {
 
@@ -75,6 +75,11 @@ public final class ClusterMessage {
         return new ClusterMessage(MessageKind.SAVED, node, Map.of(FIELD_USER, user, FIELD_REVISION, revision));
     }
 
+    /** The node ended its elevations for the revocation of this epoch: an answer to the node that revoked. */
+    public static ClusterMessage ack(String node, long epoch) {
+        return new ClusterMessage(MessageKind.ACK, node, Map.of(FIELD_EPOCH, Long.toString(epoch)));
+    }
+
     public MessageKind getKind() {
         return kind;
     }
@@ -84,7 +89,7 @@ public final class ClusterMessage {
         return node;
     }
 
-    /** @return the epoch of an {@link MessageKind#EPOCH} message; 0 for another kind */
+    /** @return the epoch of an {@link MessageKind#EPOCH} or {@link MessageKind#ACK} message; 0 for another kind */
     public long getEpoch() {
         String epoch = fields.get(FIELD_EPOCH);
         return epoch == null ? 0L : Long.parseLong(epoch);

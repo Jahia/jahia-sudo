@@ -36,7 +36,7 @@ import static org.mockito.Mockito.when;
  */
 public class SettingsClusterTest {
 
-    private static final RuleForm ADMINS = new RuleForm("admins", List.of("alice"), List.of(), "", List.of());
+    private static final RuleForm ADMINS = new RuleForm("admins", List.of("alice"), List.of(), "root", List.of("password"));
 
     @Rule
     public TemporaryFolder folder = new TemporaryFolder();

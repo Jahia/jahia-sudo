@@ -15,11 +15,17 @@ public class GqlSudoIssue {
     private final String field;
     private final String code;
     private final String message;
+    private final boolean advisory;
 
     public GqlSudoIssue(String field, String code, String message) {
+        this(field, code, message, false);
+    }
+
+    public GqlSudoIssue(String field, String code, String message, boolean advisory) {
         this.field = field;
         this.code = code;
         this.message = message;
+        this.advisory = advisory;
     }
 
     @GraphQLField
@@ -44,5 +50,12 @@ public class GqlSudoIssue {
     @GraphQLDescription("The message for the operator, in English, as the log shows it")
     public String getMessage() {
         return message;
+    }
+
+    @GraphQLField
+    @GraphQLName("advisory")
+    @GraphQLDescription("True if the module still uses the value and only tells about a consequence")
+    public boolean isAdvisory() {
+        return advisory;
     }
 }

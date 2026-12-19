@@ -71,6 +71,7 @@
     "DISABLED": "L'élévation est désactivée sur ce serveur.",
     "ALREADY_ROOT": "Vous êtes déjà le compte root.",
     "NOT_SESSION_AUTHENTICATED": "Votre session ne peut pas démarrer d'élévation. Reconnectez-vous, puis réessayez.",
+    "CLUSTER_UNAVAILABLE": "Ce serveur ne joint pas les autres serveurs du cluster pour le moment : il n'accorde aucune élévation. Réessayez dans une minute, ou prévenez votre administrateur.",
     "generic": "Le serveur n'a pas répondu. Réessayez."
   },
   "settings": {
@@ -130,11 +131,11 @@
       },
       "target": {
         "label": "Compte à endosser",
-        "help": "Un nom d’utilisateur. Vide pour root."
+        "help": "Obligatoire. Un nom d’utilisateur, ou root."
       },
       "proofs": {
         "label": "Preuves acceptées",
-        "help": "Séparées par des virgules, par exemple password ou totp. Vide pour le mot de passe."
+        "help": "Obligatoire. Séparées par des virgules, par exemple password ou totp."
       }
     },
     "rootLogin": {
@@ -151,7 +152,7 @@
       },
       "clientIpHeader": {
         "label": "En-tête qui porte l’adresse d’un client",
-        "help": "Vide pour utiliser l’adresse du pair réseau. Derrière un proxy inverse, nommez l’en-tête où le proxy écrit l’adresse, par exemple X-Real-IP. L’en-tête Forwarded est refusé."
+        "help": "Laissez vide pour utiliser l’adresse du pair réseau. Derrière un proxy inverse, nommez l’en-tête où le proxy écrit l’adresse, par exemple X-Real-IP. L’en-tête Forwarded est refusé."
       },
       "clientIpPosition": {
         "label": "Place de l’adresse dans cet en-tête",
@@ -177,8 +178,18 @@
     "warnings": {
       "title": "Avertissements sur les réglages en vigueur",
       "notFileBacked": "Attention : aucun fichier de karaf/etc ne porte ces réglages. Un changement enregistré ici n’est conservé que par Karaf, et peut être perdu quand le module est réinstallé.",
+      "clusterUnavailable": "Attention : ce serveur n’entend pas les autres serveurs du cluster. Il n’accorde et n’honore aucune élévation tant qu’il ne les entend pas, et Refuser est ignoré en attendant.",
+      "clusterStarting": "Attention : ce serveur attend les autres serveurs du cluster. Il n’honore encore aucune élévation.",
       "line": "Attention : {{key}} : {{text}}",
       "ruleKey": "règle {{id}}, {{attribute}}"
+    },
+    "removeKey": "Retirer la clé {{key}} du fichier. Le module utilise alors sa valeur par défaut : {{value}}.",
+    "defaults": {
+      "allowedIps": "aucune adresse",
+      "clientIpHeader": "l’adresse du pair réseau",
+      "clientIpPosition": "last",
+      "users": "aucun utilisateur",
+      "groups": "aucun groupe"
     },
     "keys": {
       "enabled": "L’élévation est activée",
@@ -278,7 +289,8 @@
       "HEADER_READ_BY_CONTAINER": "La RemoteIpValve de Tomcat lit déjà cet en-tête.",
       "PLACEHOLDER": "Une valeur ne peut pas contenir ${ : le fichier la lirait comme une variable.",
       "FILE_PLACEHOLDER": "Le fichier écrit cette valeur avec une variable ${...}. Modifiez-la dans le fichier, pas ici.",
-      "VALUE_TOO_LONG": "Cette valeur est trop longue."
+      "VALUE_TOO_LONG": "Cette valeur est trop longue.",
+      "EMPTY_IN_FILE": "Le fichier contient cette clé avec une valeur vide, que le module refuse. Donnez une valeur, ou retirez la clé volontairement."
     }
   }
 }

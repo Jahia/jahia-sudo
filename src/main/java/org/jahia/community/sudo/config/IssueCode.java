@@ -60,7 +60,12 @@ public enum IssueCode {
     /** The file writes this key with a placeholder ${...}: a save of the page may not replace it. */
     FILE_PLACEHOLDER,
     /** The value is longer than a save of the page accepts. */
-    VALUE_TOO_LONG;
+    VALUE_TOO_LONG,
+    /**
+     * The file holds this key with an empty value, which the module refuses, and the save would
+     * remove it: the person must give a value, remove the key on purpose, or remove its rule.
+     */
+    EMPTY_IN_FILE;
 
     private final boolean advisory;
 

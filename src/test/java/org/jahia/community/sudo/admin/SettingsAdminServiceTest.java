@@ -2,6 +2,8 @@ package org.jahia.community.sudo.admin;
 
 import org.jahia.community.sudo.SudoConstants;
 import org.jahia.community.sudo.audit.AuditTrail;
+import org.jahia.community.sudo.cluster.ClusterState;
+import org.jahia.community.sudo.cluster.SudoCluster;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
@@ -38,7 +40,7 @@ import static org.mockito.Mockito.when;
 public class SettingsAdminServiceTest {
 
     private static final String FILE_KEY = "felix.fileinstall.filename";
-    private static final RuleForm ADMINS = new RuleForm("admins", List.of("alice"), List.of(), "", List.of());
+    private static final RuleForm ADMINS = new RuleForm("admins", List.of("alice"), List.of(), "root", List.of("password"));
 
     @Rule
     public TemporaryFolder folder = new TemporaryFolder();
@@ -130,7 +132,8 @@ public class SettingsAdminServiceTest {
 
         SettingsView view = service.read(request);
 
-        assertEquals(900, view.getForm().getDurationSeconds());
+        // The value of the file, with the warning on its field: the page never shows another value instead.
+        assertEquals(Integer.valueOf(5), view.getForm().getDurationSeconds());
         assertEquals("alice", view.getForm().getRules().get(0).getUsers().get(0));
         assertEquals("elevation.durationSeconds", view.getWarnings().get(0).getField());
         assertEquals(ConfigProperties.revision(store.properties), view.getRevision());
@@ -296,6 +299,16 @@ public class SettingsAdminServiceTest {
         assertEquals(NotificationStatus.MAIL_NOT_CONFIGURED, service.notificationStatus());
     }
 
+    @Test
+    public void tellsThePageWhenThisNodeCannotHearTheOtherNodes() throws IOException {
+        assertEquals(ClusterState.SINGLE_SERVER, service.read(request).getClusterState());
+        SudoCluster cluster = mock(SudoCluster.class);
+        when(cluster.state()).thenReturn(ClusterState.UNAVAILABLE);
+        service.setCluster(cluster);
+
+        assertEquals(ClusterState.UNAVAILABLE, service.read(request).getClusterState());
+    }
+
     private SettingsAdminService startedWith(SettingsSnapshot snapshot) {
         SettingsAdminService started = new SettingsAdminService();
         started.setSnapshot(snapshot);
@@ -317,7 +330,7 @@ public class SettingsAdminServiceTest {
         verify(mail).send(any(), any(), eq(ChangeMail.SUBJECT), body.capture());
         assertTrue(body.getValue(), body.getValue().contains(
                 "Origin: file, changed while the module was not running, author unknown\n"));
-        assertTrue(body.getValue(), body.getValue().contains("- rule.admins.users: (not set) -> alice\n"));
+        assertTrue(body.getValue(), body.getValue().contains("- rule.admins.users: (not set: the module uses its default, no user) -> alice\n"));
         assertEquals(Optional.of(Map.of("enabled", "true", "rule.admins.users", "alice")), snapshot.read());
         started.deactivate();
     }
@@ -391,8 +404,8 @@ public class SettingsAdminServiceTest {
     public void refusesASaveThatWouldReplaceAPlaceholderOfTheFileAndKeepsItWhenTheValueStays() throws IOException {
         store.properties.put("rule.admins.users", "alice,bob");
         store.placeholderKeys = java.util.Set.of("rule.admins.users");
-        RuleForm same = new RuleForm("admins", List.of("alice", "bob"), List.of(), "", List.of());
-        RuleForm changed = new RuleForm("admins", List.of("alice"), List.of(), "", List.of());
+        RuleForm same = new RuleForm("admins", List.of("alice", "bob"), List.of(), "root", List.of("password"));
+        RuleForm changed = new RuleForm("admins", List.of("alice"), List.of(), "root", List.of("password"));
 
         SaveOutcome refused = save(SettingsForm.builder().rules(List.of(changed)));
         SaveOutcome saved = save(SettingsForm.builder().rules(List.of(same)).durationSeconds(60));

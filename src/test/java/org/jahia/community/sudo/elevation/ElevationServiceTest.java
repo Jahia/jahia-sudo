@@ -597,6 +597,32 @@ public class ElevationServiceTest {
     }
 
     @Test
+    public void endsAnElevationGrantedTooFarInTheFutureOfTheClockOfThisNode() {
+        service.elevate(request, "password", "s3cret", null);
+        // Another node granted it: its clock is two minutes ahead of the clock of this node.
+        now -= 120_000L;
+
+        AuditTrail trail = AuditTrail.open();
+        try {
+            assertFalse("a clock ahead would extend the elevation by its difference",
+                    service.resolve(request, alice).isPresent());
+            assertEquals(List.of("INFO sudo: ENDED reason=\"granted 120 s in the future of the clock of this node,"
+                    + " more than the tolerance of 60 s\" user=alice target=/users/root"), trail.lines());
+        } finally {
+            trail.close();
+        }
+        assertFalse(sessionAttributes.containsKey(ATTR));
+    }
+
+    @Test
+    public void keepsAnElevationGrantedWithinTheToleranceOfTheClocks() {
+        service.elevate(request, "password", "s3cret", null);
+        now -= 60_000L;
+
+        assertTrue(service.resolve(request, alice).isPresent());
+    }
+
+    @Test
     public void endsEveryElevationWhenAnOperatorRevokesThem() {
         service.elevate(request, "password", "s3cret", null);
         now += 1_000L;

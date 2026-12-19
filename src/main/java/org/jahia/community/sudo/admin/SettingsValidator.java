@@ -62,6 +62,16 @@ final class SettingsValidator {
      */
     static Validation validate(SettingsForm form, Map<String, String> current, Set<String> placeholderKeys,
             Set<Confirmation> confirmed) {
+        return validate(form, current, placeholderKeys, confirmed, Collections.emptySet());
+    }
+
+    /**
+     * @param removeKeys the keys that the file holds with an empty value and that the person chose to
+     *                   remove
+     * @see #validate(SettingsForm, Map, Set, Set)
+     */
+    static Validation validate(SettingsForm form, Map<String, String> current, Set<String> placeholderKeys,
+            Set<Confirmation> confirmed, Set<String> removeKeys) {
         List<FieldError> errors = new ArrayList<>();
         Map<String, Integer> indexById = checkRuleIds(form.getRules(), errors);
         Set<String> wrongIds = wrongIds(form.getRules(), indexById);
@@ -81,6 +91,7 @@ final class SettingsValidator {
                     "'" + RootLoginSettings.KEY_MODE + "' must be allow or deny"));
         }
         checkFilePlaceholders(written, current, placeholderKeys, indexById, errors);
+        checkEmptyInFile(written, current, removeKeys, indexById, errors);
         return new Validation(onlyPlaceholderWhereFound(errors), advisories,
                 missingConfirmations(form, read, current, confirmed));
     }
@@ -114,6 +125,25 @@ final class SettingsValidator {
         }
     }
 
+    /**
+     * A key that the file holds with an empty value shows empty on the page, as a key that is not
+     * there does. A save that leaves the field empty would remove the key, and give it its default,
+     * which can give more access: an empty target would become root. The save refuses it, unless
+     * the person removes the key on purpose or removes its rule.
+     */
+    private static void checkEmptyInFile(Map<String, String> written, Map<String, String> current,
+            Set<String> removeKeys, Map<String, Integer> indexById, List<FieldError> errors) {
+        for (String key : ConfigProperties.emptyKeys(current)) {
+            Matcher matcher = RULE_FIELD.matcher(key);
+            boolean isRemovedRule = matcher.matches() && !indexById.containsKey(matcher.group(ID_GROUP));
+            if (!written.containsKey(key) && !isRemovedRule && !removeKeys.contains(key)) {
+                errors.add(new FieldError(field(key, indexById), IssueCode.EMPTY_IN_FILE.name(),
+                        "The file holds '" + key + "' with an empty value, which the module refuses: give a value,"
+                                + " or remove the key on purpose"));
+            }
+        }
+    }
+
     /** @return the field of the form for a key: rules.&lt;index&gt;.&lt;attribute&gt; for a rule of the form */
     private static String field(String key, Map<String, Integer> indexById) {
         Matcher matcher = RULE_FIELD.matcher(key);
@@ -123,13 +153,20 @@ final class SettingsValidator {
         return key;
     }
 
-    /** A placeholder is the cause of the other errors of its field: the page names it alone. */
+    /**
+     * A placeholder is the cause of the other errors of its field: the page names it alone. The same
+     * error of the same field shows once: a rule with no user is named by the form and by the module.
+     */
     private static List<FieldError> onlyPlaceholderWhereFound(List<FieldError> errors) {
         Set<String> withPlaceholder = new HashSet<>();
         errors.stream().filter(error -> IssueCode.PLACEHOLDER.name().equals(error.getCode()))
                 .forEach(error -> withPlaceholder.add(error.getField()));
         List<FieldError> kept = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
         for (FieldError error : errors) {
+            if (!seen.add(error.getField() + " " + error.getCode())) {
+                continue;
+            }
             boolean isNoProof = IssueCode.NO_PROOF.name().equals(error.getCode());
             if (!withPlaceholder.contains(error.getField()) || isNoProof
                     || IssueCode.PLACEHOLDER.name().equals(error.getCode())

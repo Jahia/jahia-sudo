@@ -34,29 +34,30 @@ public class GqlSudoSettings {
 
     @GraphQLField
     @GraphQLName("durationSeconds")
-    @GraphQLDescription("Key elevation.durationSeconds: how long an elevation lasts, in seconds (30 to 3600)")
-    public int getDurationSeconds() {
+    @GraphQLDescription("Key elevation.durationSeconds: how long an elevation lasts, in seconds (30 to 3600);"
+            + " null when the file holds a value that is not a number")
+    public Integer getDurationSeconds() {
         return form.getDurationSeconds();
     }
 
     @GraphQLField
     @GraphQLName("maxAttempts")
-    @GraphQLDescription("Key elevation.maxAttempts: failed proofs allowed within the window (1 to 10)")
-    public int getMaxAttempts() {
+    @GraphQLDescription("Key elevation.maxAttempts: failed proofs allowed within the window (1 to 10); null when the file holds a value that is not a number")
+    public Integer getMaxAttempts() {
         return form.getMaxAttempts();
     }
 
     @GraphQLField
     @GraphQLName("attemptWindowSeconds")
-    @GraphQLDescription("Key elevation.attemptWindowSeconds: length of the window of the attempts, in seconds (60 to 86400)")
-    public int getAttemptWindowSeconds() {
+    @GraphQLDescription("Key elevation.attemptWindowSeconds: length of the window of the attempts, in seconds (60 to 86400); null when the file holds a value that is not a number")
+    public Integer getAttemptWindowSeconds() {
         return form.getAttemptWindowSeconds();
     }
 
     @GraphQLField
     @GraphQLName("factorMinAgeSeconds")
-    @GraphQLDescription("Key proof.factorMinAgeSeconds: minimum age of an enrolled authenticator, in seconds (0 to 2592000)")
-    public int getFactorMinAgeSeconds() {
+    @GraphQLDescription("Key proof.factorMinAgeSeconds: minimum age of an enrolled authenticator, in seconds (0 to 2592000); null when the file holds a value that is not a number")
+    public Integer getFactorMinAgeSeconds() {
         return form.getFactorMinAgeSeconds();
     }
 
@@ -71,7 +72,7 @@ public class GqlSudoSettings {
     @GraphQLField
     @GraphQLNonNull
     @GraphQLName("rootLogin")
-    @GraphQLDescription("Key rootLogin: allow or deny")
+    @GraphQLDescription("Key rootLogin: allow or deny; empty when the file holds another value")
     public String getRootLogin() {
         return form.getRootLoginMode();
     }
@@ -120,8 +121,27 @@ public class GqlSudoSettings {
     @GraphQLDescription("The warnings that sudo:status shows for this configuration")
     public List<GqlSudoIssue> getWarnings() {
         return view.getWarnings().stream()
-                .map(issue -> new GqlSudoIssue(issue.getField(), issue.getCode().name(), issue.getMessage()))
+                .map(issue -> new GqlSudoIssue(issue.getField(), issue.getCode().name(), issue.getMessage(),
+                        issue.getCode().isAdvisory()))
                 .collect(Collectors.toList());
+    }
+
+    @GraphQLField
+    @GraphQLNonNull
+    @GraphQLName("emptyKeys")
+    @GraphQLDescription("The keys that the file holds with an empty value, which the module refuses. A save keeps each"
+            + " of them until it gets a value, or until the save names it in removeKeys")
+    public List<String> getEmptyKeys() {
+        return view.getEmptyKeys();
+    }
+
+    @GraphQLField
+    @GraphQLNonNull
+    @GraphQLName("clusterState")
+    @GraphQLDescription("SINGLE_SERVER, READY, STARTING or UNAVAILABLE: a node of a cluster that does not hear the"
+            + " other nodes grants and honours no elevation")
+    public String getClusterState() {
+        return view.getClusterState().name();
     }
 
     @GraphQLField

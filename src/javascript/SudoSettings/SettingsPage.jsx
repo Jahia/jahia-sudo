@@ -11,7 +11,7 @@ import RulesSection from './RulesSection';
 import SaveMessage from './SaveMessage';
 import SettingsLayout from './SettingsLayout';
 import WarningsPanel from './WarningsPanel';
-import {fieldId, ruleField} from './settingsForm';
+import {configKeyOf, fieldId, isRemovableField, ruleField} from './settingsForm';
 import {isAccessDenied, MESSAGE, useSettingsForm} from './useSettingsForm';
 import {useLeavePrompt} from './useLeavePrompt';
 import styles from './settings.module.scss';
@@ -75,16 +75,32 @@ const SettingsPage = () => {
         );
     }
 
+    // A key that the file holds empty, and that the page may remove: the user chooses it on purpose.
+    const removalOf = (field, attribute) => {
+        const key = configKeyOf(form, field);
+        if (!key || !isRemovableField(field) || !(server.emptyKeys || []).includes(key)) {
+            return undefined;
+        }
+
+        return {
+            isChecked: state.removeKeys.includes(key),
+            label: t('settings.removeKey', {key, value: t(`settings.defaults.${attribute}`)}),
+            onChange: isRemoved => state.setRemoveKey(field, key, isRemoved)
+        };
+    };
+
     const bind = field => ({
         id: fieldId(form, field),
         value: form[field],
         errors: errors[field],
+        removal: removalOf(field, field),
         onChange: value => state.setField(field, value)
     });
     const bindRule = (index, attribute) => ({
         id: fieldId(form, ruleField(index, attribute)),
         value: form.rules[index][attribute],
         errors: errors[ruleField(index, attribute)],
+        removal: removalOf(ruleField(index, attribute), attribute),
         onChange: value => state.setRuleField(index, attribute, value)
     });
 
@@ -125,7 +141,7 @@ const SettingsPage = () => {
                     {t('settings.saveNotice')}
                 </Typography>
             </Paper>
-            <WarningsPanel warnings={server.warnings} isFileBacked={server.fileBacked}/>
+            <WarningsPanel warnings={server.warnings} isFileBacked={server.fileBacked} clusterState={server.clusterState}/>
             <SaveMessage ref={messageRef} message={message} onReloadSettings={state.reloadLatest}/>
             {message && message.type === MESSAGE.INVALID && <ErrorSummary form={form} errors={errors}/>}
             <form noValidate

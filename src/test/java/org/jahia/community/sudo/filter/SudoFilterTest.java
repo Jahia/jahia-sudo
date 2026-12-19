@@ -108,6 +108,8 @@ public class SudoFilterTest {
             properties.put(keyValues[i], keyValues[i + 1]);
         }
         when(elevationService.getSettings()).thenReturn(SudoSettings.fromProperties(properties));
+        // The service applies the settings of the direct login of root; these tests are about a node that hears its cluster.
+        doAnswer(invocation -> elevationService.getSettings().getRootLogin()).when(elevationService).getRootLogin();
     }
 
     /** A request of a visitor during which some code signs root in and stores it in the session. */

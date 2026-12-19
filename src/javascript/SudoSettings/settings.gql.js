@@ -27,7 +27,10 @@ export const SettingsQuery = gql`
                     field
                     code
                     message
+                    advisory
                 }
+                emptyKeys
+                clusterState
                 notificationStatus
                 canSendNotifications
                 fileBacked
@@ -40,10 +43,10 @@ export const SettingsQuery = gql`
 /** Saves every key. The revision is the one that the page read: a change made meanwhile is a conflict. */
 export const SaveSettingsMutation = gql`
     mutation JahiaSudoSaveSettings($settings: InputSudoSettingsForm!, $revision: String!,
-        $confirmRootLoginDeny: Boolean, $confirmNoRule: Boolean) {
+        $confirmRootLoginDeny: Boolean, $confirmNoRule: Boolean, $removeKeys: [String]) {
         sudo {
             saveSettings(settings: $settings, revision: $revision, confirmRootLoginDeny: $confirmRootLoginDeny,
-                confirmNoRule: $confirmNoRule) {
+                confirmNoRule: $confirmNoRule, removeKeys: $removeKeys) {
                 success
                 status
                 revision

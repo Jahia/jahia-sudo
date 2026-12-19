@@ -17,7 +17,9 @@ public enum MessageKind {
     /** A proof failed on the sending node: field user, the path of the real user. */
     FAILURE(Set.of(ClusterMessage.FIELD_USER)),
     /** The sending node saves the settings from the page: fields user and revision. */
-    SAVED(Set.of(ClusterMessage.FIELD_USER, ClusterMessage.FIELD_REVISION));
+    SAVED(Set.of(ClusterMessage.FIELD_USER, ClusterMessage.FIELD_REVISION)),
+    /** The sending node ended its elevations for a revocation of every elevation: field epoch. */
+    ACK(Set.of(ClusterMessage.FIELD_EPOCH));
 
     private final Set<String> fields;
 

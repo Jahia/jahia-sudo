@@ -24,7 +24,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
@@ -50,6 +52,8 @@ public class ElevationClusterTest {
     private static final String ALICE_PATH = "/users/ab/alice";
     private static final String ROOT_PATH = "/users/root";
     private static final String ATTR = SudoConstants.SESSION_ATTR_ELEVATION;
+    /** The tests do not wait for the acknowledgement of a node that cannot answer. */
+    private static final long ACK_WAIT_MILLIS = 20L;
 
     @Rule
     public TemporaryFolder folder = new TemporaryFolder();
@@ -138,9 +142,10 @@ public class ElevationClusterTest {
         service.setUserManager(userManager);
         service.setGroupManager(mock(JahiaGroupManagerService.class));
         service.addVerifier(passwordVerifier);
-        SudoCluster cluster = topic.node(nodeId, processing);
+        SudoCluster cluster = topic.node(nodeId, processing, () -> now);
         clusters.put(nodeId, cluster);
         service.setCluster(cluster);
+        service.setAckWaitMillis(ACK_WAIT_MILLIS);
         service.setRevocationStore(new RevocationStore(new KarafDataFile(store)));
         service.activate(properties);
         return service;
@@ -189,8 +194,8 @@ public class ElevationClusterTest {
         nodeB.revokeAll();
 
         assertFalse(isElevatedOn(nodeA));
-        assertTrue(audit.lines().contains("WARN sudo: REVOKED_ALL via=command node=node-b every elevation is ended;"
-                + " the other nodes are told"));
+        assertTrue(audit.lines().toString(), audit.lines().contains("WARN sudo: REVOKED_ALL via=command node=node-b"
+                + " every elevation is ended; the other nodes are told acknowledged=[node-a] silent=[]"));
         assertTrue(audit.lines().contains(
                 "WARN sudo: REVOKED_ALL via=cluster node=node-b every elevation granted before is ended"));
     }
@@ -453,7 +458,7 @@ public class ElevationClusterTest {
 
     @Test
     public void aRevocationSaysThatItReachedEveryNode() {
-        assertEquals(RevocationReach.EVERY_NODE, nodeA.revokeAll());
+        assertEquals(RevocationReach.EVERY_NODE, nodeA.revokeAll().getReach());
     }
 
     @Test
@@ -461,7 +466,7 @@ public class ElevationClusterTest {
         nodeA.elevate(request, "password", "s3cret", null);
         topic.failSends();
 
-        assertEquals(RevocationReach.THIS_NODE_ONLY, nodeA.revokeAll());
+        assertEquals(RevocationReach.THIS_NODE_ONLY, nodeA.revokeAll().getReach());
 
         assertFalse(isElevatedOn(nodeA));
         assertTrue(audit.lines().contains("WARN sudo: REVOKED_ALL via=command node=node-a every elevation of this node"
@@ -482,5 +487,169 @@ public class ElevationClusterTest {
         clusterOfB.bindTopic(topic);
 
         assertFalse(isElevatedOn(nodeA));
+    }
+
+    // ---------------------------------------------------------------- a node that cannot hear the others
+
+    @Test
+    public void aNodeThatCannotListenHonoursNoElevationAndGrantsNone() {
+        nodeA.elevate(request, "password", "s3cret", null);
+
+        clusters.get("node-b").unbindTopic(topic);
+
+        assertFalse("node B would not hear a revocation", isElevatedOn(nodeB));
+        assertTrue("the elevation is kept for the nodes that can hear", sessionAttributes.containsKey(ATTR));
+        assertEquals(ElevationError.CLUSTER_UNAVAILABLE, nodeB.elevate(request, "password", "s3cret", null).getError());
+        assertTrue(isElevatedOn(nodeA));
+    }
+
+    @Test
+    public void aNodeThatCanListenAgainHonoursTheElevationsAgain() {
+        nodeA.elevate(request, "password", "s3cret", null);
+        SudoCluster clusterOfB = clusters.get("node-b");
+        clusterOfB.unbindTopic(topic);
+        // Node A answers the question of a node at most once in this interval.
+        now += Revocation.SYNC_REPLY_INTERVAL_MILLIS;
+
+        clusterOfB.bindTopic(topic);
+
+        assertTrue(isElevatedOn(nodeB));
+    }
+
+    @Test
+    public void aNodeThatStartsHonoursNoElevationBeforeTheOthersAnsweredIt() throws IOException {
+        nodeA.elevate(request, "password", "s3cret", null);
+        topic.hold();
+
+        ElevationService nodeC = start("node-c", false, folder.newFolder("node-c").toPath()
+                .resolve(RevocationStore.FILE_NAME), settings());
+
+        assertFalse(isElevatedOn(nodeC));
+        topic.deliverHeld();
+        assertTrue(isElevatedOn(nodeC));
+    }
+
+    @Test
+    public void theLoginOfRootIsNotDeniedWhileNoElevationCanReachRoot() {
+        // With deny, root is reached through an elevation only: a node that grants none must not lock root out.
+        nodeB.configure(settings("rootLogin", "deny"));
+        assertTrue(nodeB.getRootLogin().isDenied());
+
+        clusters.get("node-b").unbindTopic(topic);
+
+        assertFalse(nodeB.getRootLogin().isDenied());
+        assertTrue("the settings stay as they are", nodeB.getSettings().getRootLogin().isDenied());
+    }
+
+    // ---------------------------------------------------------------- the timer
+
+    @Test
+    public void aRevocationThatANodeMissedReachesItWithTheTimerOfTheOtherNode() {
+        nodeA.elevate(request, "password", "s3cret", null);
+        topic.hold();
+        nodeB.revokeAll();
+        topic.dropHeld();
+        assertTrue("node A did not hear of the revocation", isElevatedOn(nodeA));
+
+        now += SudoCluster.HEARTBEAT_MILLIS;
+        clusters.get("node-b").tick();
+
+        assertFalse(isElevatedOn(nodeA));
+    }
+
+    @Test
+    public void aTimerThatChangesNothingWritesNoAuditLine() {
+        int before = topic.sent().size();
+        int linesBefore = audit.lines().size();
+        now += SudoCluster.HEARTBEAT_MILLIS;
+
+        clusters.get("node-a").tick();
+        clusters.get("node-b").tick();
+
+        assertEquals("one small message for each node", before + 2, topic.sent().size());
+        assertEquals(List.of(), audit.lines().subList(linesBefore, audit.lines().size()));
+    }
+
+    // ---------------------------------------------------------------- what revoke-all reports
+
+    @Test
+    public void aRevocationNamesTheNodesThatAcknowledgedItAndTheNodesThatDidNot() {
+        topic.deliver(ClusterMessage.sync("node-c").encode());
+
+        RevocationReport report = nodeA.revokeAll();
+
+        assertEquals(RevocationReach.EVERY_NODE, report.getReach());
+        assertTrue(report.isKept());
+        assertEquals(List.of("node-b"), report.getAcknowledged());
+        assertEquals("node C was heard but did not answer", List.of("node-c"), report.getSilent());
+    }
+
+    @Test
+    public void aRevocationWhoseStateCannotBeKeptSaysSo() {
+        nodeA.setRevocationStore(new RevocationStore(new KarafDataFile(storeOfA)) {
+            @Override
+            void write(long epoch, String settings) throws IOException {
+                throw new IOException("disk full");
+            }
+        });
+
+        RevocationReport report = nodeA.revokeAll();
+
+        assertFalse(report.isKept());
+        assertTrue(audit.lines().toString(), audit.lines().contains("WARN sudo: REVOKED_ALL via=command node=node-a"
+                + " every elevation is ended; the other nodes are told acknowledged=[node-b] silent=[] kept=false"));
+    }
+
+    // ---------------------------------------------------------------- what messages can cost
+
+    @Test
+    public void manyFailuresOfAnotherNodeWriteABoundedNumberOfAuditLines() {
+        for (int i = 0; i < 100; i++) {
+            topic.deliver(ClusterMessage.failure("node-x", "/users/x/user" + i).encode());
+        }
+        now += 60_000L;
+        topic.deliver(ClusterMessage.failure("node-x", "/users/x/last").encode());
+
+        List<String> counted = new ArrayList<>();
+        audit.lines().stream().filter(line -> line.contains("PROOF_FAILURE_COUNTED")).forEach(counted::add);
+        assertTrue("at most 11 lines on each of the two nodes: " + counted, counted.size() <= 2 * (10 + 1));
+        assertTrue(counted.toString(), counted.get(counted.size() - 1).endsWith(" silenced=90"));
+    }
+
+    @Test
+    public void manyEpochsOfAnotherNodeWriteTheStateAtABoundedRateAndEndElevationsWithFewLines() throws IOException {
+        int[] writes = {0};
+        nodeA.setRevocationStore(new RevocationStore(new KarafDataFile(storeOfA)) {
+            @Override
+            void write(long epoch, String settings) throws IOException {
+                writes[0]++;
+                super.write(epoch, settings);
+            }
+        });
+
+        for (int i = 1; i <= 100; i++) {
+            topic.deliver(ClusterMessage.epoch("node-x", now + i, EpochReason.SETTINGS).encode());
+        }
+        assertTrue("writes: " + writes[0], writes[0] <= 1);
+        now += 1_000L;
+        clusters.get("node-a").tick();
+
+        assertEquals("the last epoch is kept", now - 1_000L + 100L,
+                new RevocationStore(new KarafDataFile(storeOfA)).read().orElseThrow().getEpoch());
+        long ended = audit.lines().stream().filter(line -> line.contains("ELEVATIONS_ENDED via=cluster")
+                && line.contains("node=node-x")).count();
+        assertTrue("lines: " + ended, ended <= 2 * 10);
+    }
+
+    @Test
+    public void theAnswersToNodesThatStartAreBoundedForTheWholeNode() {
+        int before = topic.sent().size();
+
+        for (int i = 0; i < 50; i++) {
+            topic.deliver(ClusterMessage.sync("node-x" + i).encode());
+        }
+
+        assertTrue("answers: " + (topic.sent().size() - before),
+                topic.sent().size() - before <= 2 * Revocation.MAX_SYNC_REPLIES_PER_SECOND);
     }
 }

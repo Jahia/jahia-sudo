@@ -270,7 +270,7 @@ public class SudoFilter extends AbstractServletFilter {
      */
     private void endRootSessionIfRootIsDenied(HttpServletRequest request) {
         try {
-            RootLoginSettings rootLogin = elevationService.getSettings().getRootLogin();
+            RootLoginSettings rootLogin = elevationService.getRootLogin();
             if (RootLoginGate.isBlocked(rootLogin, request) && RootLoginGate.endRootSession(request)) {
                 auditRootRefusal(VIA_REQUEST, request, rootLogin);
             }
@@ -295,7 +295,7 @@ public class SudoFilter extends AbstractServletFilter {
             if (user == null || !user.isRoot()) {
                 return false;
             }
-            rootLogin = elevationService.getSettings().getRootLogin();
+            rootLogin = elevationService.getRootLogin();
             if (!RootLoginGate.isBlocked(rootLogin, request)) {
                 return false;
             }

@@ -61,6 +61,19 @@ public final class KarafDataFile {
         return Optional.of(values);
     }
 
+    /** @return true when the file is gone, or when nothing is kept; false when it cannot be removed */
+    public boolean delete() {
+        if (file == null) {
+            return true;
+        }
+        try {
+            Files.deleteIfExists(file);
+            return true;
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
     /**
      * Replaces the file at once: a temporary file, then an atomic move.
      *

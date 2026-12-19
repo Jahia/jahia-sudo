@@ -106,7 +106,8 @@ public class SudoAuthValve extends BaseAuthValve {
             // target account. This run gets the same clean start as the run of the session filter.
             authContext.getSessionFactory().setCurrentUser(null);
         }
-        RootLoginSettings rootLogin = settings.getRootLogin();
+        // Deny is ignored while this node of a cluster cannot grant an elevation: root is never locked out.
+        RootLoginSettings rootLogin = elevationService.getRootLogin();
         boolean rootRefused = request != null && RootLoginGate.isBlocked(rootLogin, request);
         if (rootRefused && refusesRootCredentials(authContext, rootLogin)) {
             // The other valves do not run: nothing checks the password.

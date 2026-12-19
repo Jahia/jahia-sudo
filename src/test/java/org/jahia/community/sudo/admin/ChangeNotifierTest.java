@@ -84,7 +84,7 @@ public class ChangeNotifierTest {
         assertTrue(body.getValue(), body.getValue().contains("Change 1 of 2:\n"));
         assertTrue(body.getValue(), body.getValue().contains("Origin: file, author unknown\n"));
         assertTrue(body.getValue(), body.getValue().contains("Origin: page of the administration, saved by alice\n"));
-        assertTrue(body.getValue(), body.getValue().contains("- elevation.maxAttempts: (not set) -> 5\n"));
+        assertTrue(body.getValue(), body.getValue().contains("- elevation.maxAttempts: (not set: the module uses its default, 3) -> 5\n"));
         assertEquals(List.of("INFO sudo: NOTIFICATION_SENT keys=[enabled, elevation.maxAttempts]"), audit.lines());
 
         notifier.notify(change(Map.of(), Map.of("enabled", "true")));
@@ -196,7 +196,7 @@ public class ChangeNotifierTest {
         ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
         verify(mail, times(1)).send(any(), any(), anyString(), body.capture());
         assertTrue(body.getValue(), body.getValue().contains("Change 2 of 3:\n"));
-        assertTrue(body.getValue(), body.getValue().contains("- rule.zzz.users: (not set) -> mallory\n"));
+        assertTrue(body.getValue(), body.getValue().contains("- rule.zzz.users: (not set: the module uses its default, no user) -> mallory\n"));
     }
 
     @Test
@@ -210,7 +210,7 @@ public class ChangeNotifierTest {
 
         ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
         verify(mail, times(1)).send(any(), any(), anyString(), body.capture());
-        assertTrue(body.getValue(), body.getValue().contains("- rule.zzz.users: (not set) -> mallory\n"));
+        assertTrue(body.getValue(), body.getValue().contains("- rule.zzz.users: (not set: the module uses its default, no user) -> mallory\n"));
         assertTrue(body.getValue(), body.getValue().contains("this is the last mail about a change"));
     }
 

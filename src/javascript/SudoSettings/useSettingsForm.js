@@ -5,6 +5,7 @@ import {
     checkForm,
     emptyRule,
     errorsFromServer,
+    errorsFromSettings,
     firstInvalidField,
     formFromSettings,
     formToInput,
@@ -49,6 +50,7 @@ export const useSettingsForm = () => {
     const [toConfirm, setToConfirm] = useState([]);
     const [isSaving, setSaving] = useState(false);
     const [focusRequest, setFocusRequest] = useState(null);
+    const [removeKeys, setRemoveKeys] = useState([]);
     const confirmed = useRef(new Set());
 
     const apply = useCallback(settings => {
@@ -57,7 +59,9 @@ export const useSettingsForm = () => {
         setServer(settings);
         setInitial(values);
         setForm(values);
-        setErrors({});
+        setRemoveKeys([]);
+        // Each value of the file that the module refuses shows on its field at once.
+        setErrors(errorsFromSettings(settings, values));
     }, []);
 
     useEffect(() => {
@@ -136,7 +140,8 @@ export const useSettingsForm = () => {
                 settings: formToInput(form),
                 revision: server.revision,
                 confirmRootLoginDeny: confirmed.current.has('ROOT_LOGIN_DENY'),
-                confirmNoRule: confirmed.current.has('NO_RULE')
+                confirmNoRule: confirmed.current.has('NO_RULE'),
+                removeKeys
             }});
             await handleResult(answer.sudo.saveSettings);
         } catch (saveError) {
@@ -144,7 +149,7 @@ export const useSettingsForm = () => {
         } finally {
             setSaving(false);
         }
-    }, [form, server, runSave, handleResult, showErrors]);
+    }, [form, server, removeKeys, runSave, handleResult, showErrors]);
 
     /**
      * The user confirmed the first risky change: ask the next one, or save. A confirmation covers
@@ -168,6 +173,14 @@ export const useSettingsForm = () => {
     const setField = useCallback((field, value) => {
         confirmed.current.clear();
         setForm(previous => ({...previous, [field]: value}));
+        setErrors(previous => withoutErrorsOf(previous, field));
+    }, []);
+
+    /** The user chose to remove, or to keep, a key that the file holds with an empty value. */
+    const setRemoveKey = useCallback((field, key, isRemoved) => {
+        confirmed.current.clear();
+        setRemoveKeys(previous => (isRemoved ? [...previous.filter(item => item !== key), key] :
+            previous.filter(item => item !== key)));
         setErrors(previous => withoutErrorsOf(previous, field));
     }, []);
 
@@ -196,9 +209,10 @@ export const useSettingsForm = () => {
     const discard = useCallback(() => {
         confirmed.current.clear();
         setForm(initial);
-        setErrors({});
+        setRemoveKeys([]);
+        setErrors(server ? errorsFromSettings(server, initial) : {});
         setMessage(null);
-    }, [initial]);
+    }, [initial, server]);
 
     return {
         loading,
@@ -208,7 +222,8 @@ export const useSettingsForm = () => {
         errors,
         message,
         isSaving,
-        isChanged: isFormChanged(form, initial),
+        isChanged: isFormChanged(form, initial) || removeKeys.length > 0,
+        removeKeys,
         confirmation: toConfirm[0] || null,
         focusRequest,
         save,
@@ -218,6 +233,7 @@ export const useSettingsForm = () => {
         discard,
         setField,
         setRuleField,
+        setRemoveKey,
         addRule,
         removeRule
     };

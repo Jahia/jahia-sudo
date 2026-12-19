@@ -29,7 +29,7 @@ public class ChangeMailTest {
         assertTrue(body, body.contains("Time: 2027-01-15T08:00:00Z (UTC)\n"));
         assertTrue(body, body.contains("Origin: page of the administration, saved by alice\n"));
         assertTrue(body, body.contains("- elevation.durationSeconds: 900 -> 600\n"));
-        assertTrue(body, body.contains("- rule.a.users: (not set) -> bob\n"));
+        assertTrue(body, body.contains("- rule.a.users: (not set: the module uses its default, no user) -> bob\n"));
         assertTrue(body, body.contains("This change ended every elevation."));
     }
 
@@ -59,7 +59,7 @@ public class ChangeMailTest {
         assertFalse(body, body.contains("\nOrigin: forged"));
         assertFalse(body, body.contains("\nTime: never"));
         assertFalse(body, body.contains("\r"));
-        assertTrue(body, body.contains("- rule.a.users: (not set) -> bob  Origin: forged x\n"));
+        assertTrue(body, body.contains("- rule.a.users: (not set: the module uses its default, no user) -> bob  Origin: forged x\n"));
         assertTrue(body, body.contains("saved by eve Time: never\n"));
     }
 
@@ -74,7 +74,7 @@ public class ChangeMailTest {
                 ConfigChange.Origin.PAGE, "alice"), SERVER);
 
         assertTrue(body, body.contains("this is the last mail about a change"));
-        assertTrue(body, body.contains("- notification.configChange: (not set) -> false\n"));
+        assertTrue(body, body.contains("- notification.configChange: (not set: the module uses its default, true) -> false\n"));
     }
 
     @Test
@@ -89,7 +89,7 @@ public class ChangeMailTest {
         String body = ChangeMail.body(change(Map.of(), Map.of("rule.ops.users", "alice", "rule.ops.target", ""),
                 ConfigChange.Origin.FILE, null), SERVER);
 
-        assertTrue(body, body.contains("- rule.ops.target: (not set) -> (empty)\n"));
+        assertTrue(body, body.contains("- rule.ops.target: (not set: the module uses its default, root) -> (empty: a value that the module refuses)\n"));
     }
 
     @Test

@@ -7,6 +7,7 @@ import org.apache.karaf.shell.api.action.lifecycle.Service;
 import org.jahia.community.sudo.admin.NotificationStatus;
 import org.jahia.community.sudo.admin.SettingsAdminService;
 import org.jahia.community.sudo.config.SudoSettings;
+import org.jahia.community.sudo.cluster.ClusterState;
 import org.jahia.community.sudo.elevation.ElevationService;
 import org.jahia.community.sudo.rootlogin.RootLoginSettings;
 
@@ -41,6 +42,7 @@ public class StatusCommand implements Action {
                 .append(settings.getAttemptWindowSeconds()).append(" s\n");
         out.append("Minimum age of an authenticator: ").append(settings.getFactorMinAgeSeconds()).append(" s\n");
         out.append("Proofs that can be checked: ").append(elevationService.getProofTypes()).append('\n');
+        describeCluster(elevationService.getClusterState(), out);
         RootLoginSettings rootLogin = settings.getRootLogin();
         out.append("Direct login of root: ").append(describe(rootLogin)).append('\n');
         if (rootLogin.isDenied() && !rootLogin.getAllowedIps().isEmpty()) {
@@ -57,6 +59,17 @@ public class StatusCommand implements Action {
         }
         settings.getWarnings().forEach(warning -> out.append("WARNING: ").append(warning).append('\n'));
         return out.toString();
+    }
+
+    private static void describeCluster(ClusterState state, StringBuilder out) {
+        if (state == ClusterState.READY) {
+            out.append("Cluster: this node hears the other nodes\n");
+        } else if (state == ClusterState.STARTING) {
+            out.append("Cluster: this node waits for the other nodes; it honours no elevation yet\n");
+        } else if (state == ClusterState.UNAVAILABLE) {
+            out.append("WARNING: this node cannot hear the other nodes of the cluster: it grants and honours no"
+                    + " elevation until it hears them again, and rootLogin = deny is ignored meanwhile\n");
+        }
     }
 
     private String describeNotifications(SudoSettings settings) {

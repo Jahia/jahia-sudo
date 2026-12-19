@@ -7,6 +7,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.LongSupplier;
 
 /**
  * The topic service of the clustering bundle, in memory, for the tests: a message reaches every
@@ -25,6 +26,11 @@ public final class FakeTopic implements HazelcastTopic {
     /** The next sends fail, as when Hazelcast stops. */
     public void failSends() {
         failing = true;
+    }
+
+    /** The sends work again, as when Hazelcast comes back. */
+    public void healSends() {
+        failing = false;
     }
 
     /** The next messages wait until {@link #deliverHeld()}: a message of the cluster takes some time. */
@@ -105,7 +111,13 @@ public final class FakeTopic implements HazelcastTopic {
 
     /** @return a node of a cluster that listens to this topic */
     public SudoCluster node(String nodeId, boolean processing) {
+        return node(nodeId, processing, System::currentTimeMillis);
+    }
+
+    /** @return a node of a cluster that listens to this topic, with the clock of the test */
+    public SudoCluster node(String nodeId, boolean processing, LongSupplier clock) {
         SudoCluster cluster = new SudoCluster();
+        cluster.setClock(clock);
         cluster.setRole(role(nodeId, processing));
         cluster.bindTopic(this);
         return cluster;

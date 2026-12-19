@@ -57,14 +57,14 @@ public class GqlSudoRuleInput {
 
     @GraphQLField
     @GraphQLName("target")
-    @GraphQLDescription("Account to act as; empty or omitted for root")
+    @GraphQLDescription("Account to act as: root or a user name; required, a save without it is refused")
     public String getTarget() {
         return target;
     }
 
     @GraphQLField
     @GraphQLName("proofs")
-    @GraphQLDescription("Accepted proofs; empty or omitted for the password")
+    @GraphQLDescription("Accepted proofs, for example password; required, a save without one is refused")
     public List<String> getProofs() {
         return proofs;
     }

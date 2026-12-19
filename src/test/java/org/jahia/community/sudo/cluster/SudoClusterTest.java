@@ -171,7 +171,8 @@ public class SudoClusterTest {
 
         cluster.publish(ClusterMessage.epoch("node-a", 3L, EpochReason.REVOKE));
 
-        assertEquals(List.of("WARN sudo: CLUSTER_SEND_FAILED kind=epoch reason=IllegalStateException"), audit.lines());
+        assertEquals(List.of("WARN sudo: CLUSTER_SEND_FAILED kind=epoch reason=IllegalStateException",
+                "WARN sudo: CLUSTER_UNAVAILABLE reason=SEND_FAILED every elevation is suspended on this node until it hears the other nodes again"), audit.lines());
     }
 
     @Test
@@ -184,7 +185,8 @@ public class SudoClusterTest {
         cluster.bindTopic(broken);
 
         assertFalse(cluster.isActive());
-        assertEquals(List.of("WARN sudo: CLUSTER_UNAVAILABLE reason=IllegalStateException"), audit.lines());
+        assertEquals(List.of("WARN sudo: CLUSTER_UNAVAILABLE reason=IllegalStateException every elevation is suspended on this node until it hears the other nodes again"),
+                audit.lines());
     }
 
     @Test
@@ -238,7 +240,7 @@ public class SudoClusterTest {
         assertTrue(cluster.isClusterOn());
         assertFalse(cluster.isActive());
         assertEquals(0, topic.listenerCount());
-        assertEquals(List.of("WARN sudo: CLUSTER_UNAVAILABLE reason=INVALID_NODE_ID"), audit.lines());
+        assertEquals(List.of("WARN sudo: CLUSTER_UNAVAILABLE reason=INVALID_NODE_ID every elevation is suspended on this node until it hears the other nodes again"), audit.lines());
     }
 
     @Test

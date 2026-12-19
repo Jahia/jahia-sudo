@@ -3,6 +3,7 @@ package org.jahia.community.sudo.elevation;
 import org.jahia.community.sudo.SudoConstants;
 import org.jahia.community.sudo.admin.ConfigProperties;
 import org.jahia.community.sudo.audit.SudoAudit;
+import org.jahia.community.sudo.cluster.ClusterState;
 import org.jahia.community.sudo.cluster.EpochReason;
 import org.jahia.community.sudo.cluster.SudoCluster;
 import org.jahia.community.sudo.config.FilePlaceholders;
@@ -11,6 +12,7 @@ import org.jahia.community.sudo.policy.GroupMembership;
 import org.jahia.community.sudo.policy.PolicyRule;
 import org.jahia.community.sudo.policy.SudoPolicy;
 import org.jahia.community.sudo.proof.ProofVerifier;
+import org.jahia.community.sudo.rootlogin.RootLoginSettings;
 import org.jahia.community.sudo.throttle.AttemptLimiter;
 import org.jahia.services.content.decorator.JCRUserNode;
 import org.jahia.services.usermanager.JahiaGroupManagerService;
@@ -35,6 +37,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
@@ -56,6 +59,11 @@ public class ElevationService {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ElevationService.class);
     private static final long MILLIS_PER_SECOND = 1000L;
+    /**
+     * How far in the future of the clock of this node an elevation may have been granted: the clocks
+     * of the nodes of a cluster differ a little. Beyond it, a clock ahead would extend the elevation.
+     */
+    static final long CLOCK_TOLERANCE_MILLIS = 60_000L;
     private static final int MAX_PROOF_TYPE_LENGTH = 32;
     private static final int MAX_PROOF_VALUE_LENGTH = 1024;
     private static final int MAX_TARGET_LENGTH = 255;
@@ -99,7 +107,7 @@ public class ElevationService {
     /** The messages between the nodes of a cluster; it sends nothing on a single server. */
     @Reference
     public void setCluster(SudoCluster sudoCluster) {
-        cluster.set(new ClusterElevations(sudoCluster, revocation, limiter, this::getSettings));
+        cluster.set(new ClusterElevations(sudoCluster, revocation, limiter, this::getSettings, this::now));
     }
 
     /** Replaces the clock; for tests. */
@@ -196,6 +204,20 @@ public class ElevationService {
 
     // ------------------------------------------------------------ elevate
 
+    /** @return why this user cannot start an elevation, before any rule is read; null when nothing refuses it yet */
+    private static ElevationError refusalOfTheUser(SudoSettings current, JahiaUser user, HttpSession session) {
+        if (!current.isEnabled()) {
+            return ElevationError.DISABLED;
+        }
+        if (user == null || session == null) {
+            return ElevationError.NOT_SESSION_AUTHENTICATED;
+        }
+        if (user.isRoot()) {
+            return ElevationError.ALREADY_ROOT;
+        }
+        return null;
+    }
+
     /**
      * Grants an elevation to the session of the request, if the user proves their identity again
      * and a rule allows it.
@@ -215,15 +237,10 @@ public class ElevationService {
         JahiaUser user = sessionUser(request);
         Attempt attempt = new Attempt(request, user, nameOfTheTarget(target), typeOfTheProof(proofType));
 
-        if (!current.isEnabled()) {
-            return refuse(attempt, ElevationError.DISABLED);
-        }
         HttpSession session = existingSession(request);
-        if (user == null || session == null) {
-            return refuse(attempt, ElevationError.NOT_SESSION_AUTHENTICATED);
-        }
-        if (user.isRoot()) {
-            return refuse(attempt, ElevationError.ALREADY_ROOT);
+        ElevationError refusal = refusalOfTheUser(current, user, session);
+        if (refusal != null) {
+            return refuse(attempt, refusal);
         }
         String realPath = user.getLocalPath();
         JCRUserNode realNode = lookupByPath(realPath);
@@ -236,6 +253,10 @@ public class ElevationService {
         Optional<PolicyRule> rule = findRule(current, attempt);
         if (rule.isEmpty()) {
             return refuse(attempt, ElevationError.NOT_ALLOWED);
+        }
+        // A node of a cluster that cannot hear a revocation of the other nodes grants nothing.
+        if (!allowsElevations()) {
+            return refuse(attempt, ElevationError.CLUSTER_UNAVAILABLE);
         }
         ProofVerifier verifier = findVerifier(attempt.proof);
         if (verifier == null) {
@@ -360,11 +381,14 @@ public class ElevationService {
         if (sessionUser.isRoot()) {
             return end(session, sessionUser, elevation, "root needs no elevation");
         }
-        if (!valid.revision.equals(elevation.getGeneration()) || elevation.getEpoch() < revocation.current()) {
-            return end(session, sessionUser, elevation, "revoked");
+        if (!allowsElevations()) {
+            // The node cannot hear a revocation: it honours nothing, and keeps the record for the
+            // nodes that can, and for itself once it hears them again.
+            return Optional.empty();
         }
-        if (elevation.isExpiredAt(now())) {
-            return end(session, sessionUser, elevation, "expired");
+        String outdated = whyOutdated(valid, elevation);
+        if (outdated != null) {
+            return end(session, sessionUser, elevation, outdated);
         }
         PolicyRule rule = current.getRules().stream()
                 .filter(candidate -> candidate.getId().equals(elevation.getRuleId())).findFirst().orElse(null);
@@ -382,6 +406,27 @@ public class ElevationService {
             return end(session, sessionUser, elevation, "target unavailable");
         }
         return Optional.of(new ActiveElevation(elevation, targetUser));
+    }
+
+    /**
+     * @return why the elevation is no longer valid in time: revoked, granted too far in the future of
+     *         the clock of this node, or expired; null when it is still valid
+     */
+    private String whyOutdated(State valid, Elevation elevation) {
+        if (!valid.revision.equals(elevation.getGeneration()) || elevation.getEpoch() < revocation.current()) {
+            return "revoked";
+        }
+        long now = now();
+        long ahead = elevation.getGrantedAt() - now;
+        if (ahead > CLOCK_TOLERANCE_MILLIS) {
+            return "granted " + ahead / MILLIS_PER_SECOND
+                    + " s in the future of the clock of this node, more than the tolerance of "
+                    + CLOCK_TOLERANCE_MILLIS / MILLIS_PER_SECOND + " s";
+        }
+        if (elevation.isExpiredAt(now)) {
+            return "expired";
+        }
+        return null;
     }
 
     /** The session holds another user than the one that elevated. */
@@ -488,25 +533,78 @@ public class ElevationService {
 
     /**
      * Ends every elevation, on every node of a cluster: the other nodes get the new epoch of this
-     * node. Each record is removed from its session at the next request of that session.
+     * node. Each record is removed from its session at the next request of that session. In a
+     * cluster, it waits a few seconds for the nodes that this node heard lately to acknowledge it.
      *
-     * @return which elevations the revocation reached
+     * @return which nodes the revocation reached, and whether this node kept it for its next start
      */
-    public synchronized RevocationReach revokeAll() {
-        long epoch = revocation.advance(state.get().revision);
+    public RevocationReport revokeAll() {
         ClusterElevations messages = cluster.get();
-        if (messages == null || !messages.isClusterOn()) {
-            SudoAudit.warn("sudo: REVOKED_ALL every elevation is ended");
-            return RevocationReach.THIS_SERVER;
+        long epoch;
+        boolean kept;
+        boolean announced;
+        Set<String> expected;
+        synchronized (this) {
+            epoch = revocation.advance(state.get().revision);
+            kept = revocation.isKept();
+            String notKept = kept ? "" : " kept=false";
+            if (messages == null || !messages.isClusterOn()) {
+                SudoAudit.warn("sudo: REVOKED_ALL every elevation is ended{}", notKept);
+                return new RevocationReport(RevocationReach.THIS_SERVER, kept, List.of(), List.of());
+            }
+            expected = messages.recentNodes();
+            messages.expectAcks(epoch);
+            announced = messages.announceEpoch(epoch, EpochReason.REVOKE);
+            if (!announced) {
+                SudoAudit.warn("sudo: REVOKED_ALL via=command node={} every elevation of this node is ended; the other"
+                        + " nodes were not told{}", messages.nodeId(), notKept);
+                return new RevocationReport(RevocationReach.THIS_NODE_ONLY, kept, List.of(), List.copyOf(expected));
+            }
         }
-        if (messages.announceEpoch(epoch, EpochReason.REVOKE)) {
-            SudoAudit.warn("sudo: REVOKED_ALL via=command node={} every elevation is ended; the other nodes are told",
-                    messages.nodeId());
-            return RevocationReach.EVERY_NODE;
+        // Outside the lock: the answers come on the threads of the cluster.
+        List<String> acknowledged = messages.awaitAcks(expected);
+        List<String> silent = new ArrayList<>(expected);
+        silent.removeAll(acknowledged);
+        SudoAudit.warn("sudo: REVOKED_ALL via=command node={} every elevation is ended; the other nodes are told"
+                + " acknowledged={} silent={}{}", messages.nodeId(), acknowledged, silent, kept ? "" : " kept=false");
+        return new RevocationReport(RevocationReach.EVERY_NODE, kept, acknowledged, silent);
+    }
+
+    /** Replaces how long a revocation waits for the answers of the other nodes; for tests. */
+    void setAckWaitMillis(long millis) {
+        ClusterElevations messages = cluster.get();
+        if (messages != null) {
+            messages.setAckWaitMillis(millis);
         }
-        SudoAudit.warn("sudo: REVOKED_ALL via=command node={} every elevation of this node is ended; the other nodes"
-                + " were not told", messages.nodeId());
-        return RevocationReach.THIS_NODE_ONLY;
+    }
+
+    /**
+     * The direct login of root that applies now. With deny, root is reached through an elevation
+     * only: while this node of a cluster cannot hear the other nodes, it grants no elevation, so
+     * deny is ignored, as when no rule reaches root. The administrator is never locked out because
+     * the cluster is down.
+     *
+     * @return the settings of the direct login of root that the valve and the filter apply
+     */
+    public RootLoginSettings getRootLogin() {
+        RootLoginSettings configured = getSettings().getRootLogin();
+        ClusterElevations messages = cluster.get();
+        if (configured.isDenied() && messages != null && messages.state() == ClusterState.UNAVAILABLE) {
+            return RootLoginSettings.open();
+        }
+        return configured;
+    }
+
+    /** @return whether this node can hear the other nodes of a cluster */
+    public ClusterState getClusterState() {
+        ClusterElevations messages = cluster.get();
+        return messages == null ? ClusterState.SINGLE_SERVER : messages.state();
+    }
+
+    /** @return true when this node may grant and honour elevations: a single server, or a node that hears the others */
+    private boolean allowsElevations() {
+        ClusterElevations messages = cluster.get();
+        return messages == null || messages.allowsElevations();
     }
 
     // ------------------------------------------------------------ helpers

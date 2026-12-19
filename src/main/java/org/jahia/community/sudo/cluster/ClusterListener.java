@@ -15,4 +15,22 @@ public interface ClusterListener {
     default void onConnected() {
         // nothing to do by default
     }
+
+    /**
+     * @return true for the listener that merges the epochs of the other nodes: the node honours
+     *         elevations once such a listener heard an epoch of another node
+     */
+    default boolean readsEpochs() {
+        return false;
+    }
+
+    /** The timer of the node: about every 30 seconds while the node can talk to the others. */
+    default void onHeartbeat() {
+        // nothing to do by default
+    }
+
+    /** The clock of the node: about every 5 seconds. */
+    default void onTick() {
+        // nothing to do by default
+    }
 }

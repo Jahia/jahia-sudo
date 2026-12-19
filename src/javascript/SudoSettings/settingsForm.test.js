@@ -1,7 +1,10 @@
 import {describe, it, expect} from 'vitest';
 import {
     checkForm,
+    configKeyOf,
+    emptyRule,
     errorsFromServer,
+    errorsFromSettings,
     fieldId,
     fieldOrder,
     firstInvalidField,
@@ -22,7 +25,7 @@ describe('the values of the form', () => {
 
         expect(form.durationSeconds).toBe('900');
         expect(form.allowedIps).toBe('127.0.0.1, ::1');
-        expect(form.rules[0]).toMatchObject({id: 'admins', users: 'alice, bob', groups: 'sudoers', target: '',
+        expect(form.rules[0]).toMatchObject({id: 'admins', users: 'alice, bob', groups: 'sudoers', target: 'root',
             proofs: 'password, totp'});
         expect(form.rules[0].key).toMatch(/^rule\d+$/);
     });
@@ -34,7 +37,7 @@ describe('the values of the form', () => {
 
         expect(input.durationSeconds).toBe(60);
         expect(input.allowedIps).toEqual(['10.0.0.1', '10.0.0.2']);
-        expect(input.rules).toEqual([{id: 'admins', users: ['alice', 'bob'], groups: ['sudoers'], target: '',
+        expect(input.rules).toEqual([{id: 'admins', users: ['alice', 'bob'], groups: ['sudoers'], target: 'root',
             proofs: ['password', 'totp']}]);
         expect(input).not.toHaveProperty('revision');
     });
@@ -47,6 +50,17 @@ describe('the values of the form', () => {
         expect(isFormChanged({...initial, maxAttempts: '4'}, initial)).toBe(true);
         expect(isFormChanged({...initial, rules: []}, initial)).toBe(true);
         expect(isFormChanged(null, initial)).toBe(false);
+    });
+
+    it('never show another value than the one of the file: an unusable mode or number shows empty', () => {
+        const form = formFromSettings({...SETTINGS, rootLogin: '', durationSeconds: null});
+
+        expect(form.rootLogin).toBe('');
+        expect(form.durationSeconds).toBe('');
+    });
+
+    it('start a new rule with explicit values: root, and the password', () => {
+        expect(emptyRule()).toMatchObject({id: '', users: '', groups: '', target: 'root', proofs: 'password'});
     });
 
     it('splits a list and drops the empty items', () => {
@@ -98,6 +112,31 @@ describe('the errors of a save', () => {
 
         expect(Object.keys(withoutErrorsOf(errors, 'maxAttempts'))).toEqual(['rules.0.id', 'rules.1.users']);
         expect(Object.keys(withoutRuleErrors(errors))).toEqual(['maxAttempts']);
+    });
+
+    it('show at the start each value that the module refuses, on its field, with the empty keys of the file', () => {
+        const settings = {...SETTINGS, rules: [{...SETTINGS.rules[0], id: 'ops', target: ''}],
+            warnings: [
+                {field: 'rule.ops.target', code: 'INVALID_TARGET', message: 'empty target', advisory: false},
+                {field: 'rootLogin', code: 'DENY_IGNORED', message: 'ignored', advisory: true},
+                {field: 'elevation.durationSeconds', code: 'OUT_OF_RANGE', message: 'too long', advisory: false},
+                {field: 'rule.gone.users', code: 'INVALID_USER', message: 'not on the page', advisory: false}
+            ],
+            emptyKeys: ['rule.ops.target', 'rootLogin.clientIpHeader']};
+        const form = formFromSettings(settings);
+
+        const errors = errorsFromSettings(settings, form);
+
+        expect(Object.keys(errors).sort()).toEqual(['clientIpHeader', 'durationSeconds', 'rules.0.target']);
+        expect(errors['rules.0.target'].map(error => error.code)).toEqual(['INVALID_TARGET', 'EMPTY_IN_FILE']);
+        expect(errors.clientIpHeader.map(error => error.code)).toEqual(['EMPTY_IN_FILE']);
+    });
+
+    it('name the key of the file of a field, for a rule too', () => {
+        const form = formFromSettings({...SETTINGS, rules: [{...SETTINGS.rules[0], id: 'ops'}]});
+
+        expect(configKeyOf(form, 'clientIpHeader')).toBe('rootLogin.clientIpHeader');
+        expect(configKeyOf(form, 'rules.0.groups')).toBe('rule.ops.groups');
     });
 
     it('tell the key of a rule from another key', () => {

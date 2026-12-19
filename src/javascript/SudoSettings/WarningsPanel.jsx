@@ -7,6 +7,12 @@ import {errorText, keyLabel} from './settingsText';
 import {isRuleKey} from './settingsForm';
 import styles from './settings.module.scss';
 
+/** A node of a cluster that cannot hear the other nodes grants and honours no elevation. */
+const CLUSTER_WARNINGS = Object.freeze({
+    UNAVAILABLE: 'settings.warnings.clusterUnavailable',
+    STARTING: 'settings.warnings.clusterStarting'
+});
+
 const warningKeyLabel = (t, key) => {
     if (isRuleKey(key)) {
         const [, id, attribute] = key.split('.');
@@ -19,12 +25,13 @@ const warningKeyLabel = (t, key) => {
 
 /**
  * What the module says about the configuration that it reads now: the warnings that sudo:status
- * shows, and a configuration that no file holds. Each line starts with the word "Warning", so
+ * shows, a node of a cluster that cannot hear the other nodes, and a configuration that no file holds. Each line starts with the word "Warning", so
  * that the colour is never the only sign.
  */
-const WarningsPanel = ({warnings, isFileBacked}) => {
+const WarningsPanel = ({warnings, isFileBacked, clusterState}) => {
     const {t} = useTranslation(I18N_NAMESPACE);
-    if (warnings.length === 0 && isFileBacked) {
+    const clusterKey = CLUSTER_WARNINGS[clusterState];
+    if (warnings.length === 0 && isFileBacked && !clusterKey) {
         return null;
     }
 
@@ -37,6 +44,9 @@ const WarningsPanel = ({warnings, isFileBacked}) => {
                 {t('settings.warnings.title')}
             </Typography>
             <ul className={styles.list}>
+                {clusterKey && (
+                    <li data-sel-role="jahia-sudo-settings-cluster-state">{t(clusterKey)}</li>
+                )}
                 {!isFileBacked && (
                     <li data-sel-role="jahia-sudo-settings-not-file-backed">{t('settings.warnings.notFileBacked')}</li>
                 )}
@@ -53,7 +63,8 @@ const WarningsPanel = ({warnings, isFileBacked}) => {
 WarningsPanel.propTypes = {
     warnings: PropTypes.arrayOf(PropTypes.shape({field: PropTypes.string, code: PropTypes.string,
         message: PropTypes.string})).isRequired,
-    isFileBacked: PropTypes.bool.isRequired
+    isFileBacked: PropTypes.bool.isRequired,
+    clusterState: PropTypes.string
 };
 
 export default WarningsPanel;

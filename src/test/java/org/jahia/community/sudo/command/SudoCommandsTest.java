@@ -4,15 +4,20 @@ import org.jahia.community.sudo.admin.NotificationStatus;
 import org.jahia.community.sudo.admin.SettingsAdminService;
 import org.jahia.community.sudo.config.SudoSettings;
 import org.jahia.community.sudo.elevation.ElevationService;
+import org.jahia.community.sudo.cluster.ClusterState;
 import org.jahia.community.sudo.elevation.RevocationReach;
+import org.jahia.community.sudo.elevation.RevocationReport;
 import org.junit.Before;
 import org.junit.Test;
 
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -121,6 +126,32 @@ public class SudoCommandsTest {
     }
 
     @Test
+    public void statusSaysPlainlyWhenThisNodeCannotHearTheOtherNodes() {
+        when(service.getSettings()).thenReturn(SudoSettings.disabled());
+        when(service.getClusterState()).thenReturn(ClusterState.UNAVAILABLE);
+        StatusCommand command = new StatusCommand();
+        command.setElevationService(service);
+
+        String output = String.valueOf(command.execute());
+
+        assertTrue(output, output.contains("WARNING: this node cannot hear the other nodes of the cluster: it grants"
+                + " and honours no elevation until it hears them again, and rootLogin = deny is ignored meanwhile"));
+    }
+
+    @Test
+    public void statusSaysWhenANodeStillWaitsForTheOtherNodes() {
+        when(service.getSettings()).thenReturn(SudoSettings.disabled());
+        when(service.getClusterState()).thenReturn(ClusterState.STARTING);
+        StatusCommand command = new StatusCommand();
+        command.setElevationService(service);
+
+        String output = String.valueOf(command.execute());
+
+        assertTrue(output, output.contains("Cluster: this node waits for the other nodes; it honours no elevation"
+                + " yet"));
+    }
+
+    @Test
     public void statusSaysWhenNobodyCanElevate() {
         when(service.getSettings()).thenReturn(SudoSettings.disabled());
         StatusCommand command = new StatusCommand();
@@ -133,30 +164,58 @@ public class SudoCommandsTest {
     }
 
     @Test
-    public void revokeAllEndsEveryElevationOfTheCluster() {
-        when(service.revokeAll()).thenReturn(RevocationReach.EVERY_NODE);
+    public void revokeAllEndsEveryElevationOfTheClusterAndNamesTheNodesThatAcknowledged() {
+        when(service.revokeAll()).thenReturn(new RevocationReport(RevocationReach.EVERY_NODE, true,
+                List.of("node-b", "node-c"), List.of()));
 
         String output = revokeAll();
 
         verify(service).revokeAll();
-        assertTrue(output, output.contains("Every elevation is ended"));
-        assertTrue(output, output.contains("The other nodes of the cluster end theirs"));
-        assertTrue(output, output.contains("learns it when it starts"));
+        assertTrue(output, output.startsWith("Every elevation is ended on this node."));
+        assertTrue(output, output.contains("Nodes that acknowledged within 3 seconds: node-b, node-c."));
+        assertFalse(output, output.contains("did not acknowledge"));
+        assertTrue(output, output.contains("Jahia does not give the number of nodes of the cluster"));
+        assertTrue(output, output.contains("when it hears the other nodes again: within 30 seconds once it is"
+                + " connected, or when it starts"));
     }
 
     @Test
-    public void revokeAllSaysWhenTheOtherNodesWereNotTold() {
-        when(service.revokeAll()).thenReturn(RevocationReach.THIS_NODE_ONLY);
+    public void revokeAllNamesTheNodesThatDidNotAcknowledge() {
+        when(service.revokeAll()).thenReturn(new RevocationReport(RevocationReach.EVERY_NODE, true, List.of(),
+                List.of("node-d")));
 
         String output = revokeAll();
 
-        assertTrue(output, output.contains("Every elevation of this node is ended"));
-        assertTrue(output, output.contains("run the command on each node"));
+        assertTrue(output, output.contains("Nodes that acknowledged within 3 seconds: none."));
+        assertTrue(output, output.contains("Nodes heard in the last 90 seconds that did not acknowledge: node-d."));
+    }
+
+    @Test
+    public void revokeAllFailsLoudlyWhenTheOtherNodesWereNotTold() {
+        when(service.revokeAll()).thenReturn(new RevocationReport(RevocationReach.THIS_NODE_ONLY, true, List.of(),
+                List.of()));
+
+        IllegalStateException failure = assertThrows(IllegalStateException.class, this::revokeAll);
+
+        assertTrue(failure.getMessage(), failure.getMessage().contains("every elevation of this node is ended"));
+        assertTrue(failure.getMessage(), failure.getMessage().contains("run the command on each node"));
+    }
+
+    @Test
+    public void revokeAllFailsLoudlyWhenTheStateCouldNotBeKept() {
+        when(service.revokeAll()).thenReturn(new RevocationReport(RevocationReach.THIS_SERVER, false, List.of(),
+                List.of()));
+
+        IllegalStateException failure = assertThrows(IllegalStateException.class, this::revokeAll);
+
+        assertTrue(failure.getMessage(), failure.getMessage().startsWith("Every elevation is ended."));
+        assertTrue(failure.getMessage(), failure.getMessage().contains("could not keep the revocation"));
     }
 
     @Test
     public void revokeAllOnASingleServerSpeaksOfNoNode() {
-        when(service.revokeAll()).thenReturn(RevocationReach.THIS_SERVER);
+        when(service.revokeAll()).thenReturn(new RevocationReport(RevocationReach.THIS_SERVER, true, List.of(),
+                List.of()));
 
         String output = revokeAll();
 

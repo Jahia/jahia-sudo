@@ -23,10 +23,10 @@ public final class SettingsForm {
     private static final String LIST_SEPARATOR = ", ";
 
     private final boolean enabled;
-    private final int durationSeconds;
-    private final int maxAttempts;
-    private final int attemptWindowSeconds;
-    private final int factorMinAgeSeconds;
+    private final Integer durationSeconds;
+    private final Integer maxAttempts;
+    private final Integer attemptWindowSeconds;
+    private final Integer factorMinAgeSeconds;
     private final List<RuleForm> rules;
     private final String rootLoginMode;
     private final List<String> allowedIps;
@@ -57,8 +57,10 @@ public final class SettingsForm {
 
     /**
      * The values that the page shows: what the file holds, so that the operator sees and fixes a
-     * value that the module cannot use. A number that cannot be read shows the value that the
-     * module uses instead; the warnings of the module say why.
+     * value that the module cannot use. The page never shows another value instead of the one of
+     * the file: a number that is not a number shows no value, a mode that is neither allow nor deny
+     * shows no choice, and an empty value shows empty. A key that is not there shows the value
+     * that the module uses for it. The warnings of the module say what is wrong.
      *
      * @param raw       the properties of the configuration
      * @param effective what the module read from them
@@ -66,13 +68,12 @@ public final class SettingsForm {
     public static SettingsForm fromProperties(Map<String, String> raw, SudoSettings effective) {
         return builder()
                 .enabled(effective.isEnabled())
-                .durationSeconds(effective.getDurationSeconds())
-                .maxAttempts(effective.getMaxAttempts())
-                .attemptWindowSeconds(effective.getAttemptWindowSeconds())
-                .factorMinAgeSeconds(effective.getFactorMinAgeSeconds())
+                .durationSeconds(number(raw, SudoSettings.KEY_DURATION, effective.getDurationSeconds()))
+                .maxAttempts(number(raw, SudoSettings.KEY_MAX_ATTEMPTS, effective.getMaxAttempts()))
+                .attemptWindowSeconds(number(raw, SudoSettings.KEY_ATTEMPT_WINDOW, effective.getAttemptWindowSeconds()))
+                .factorMinAgeSeconds(number(raw, SudoSettings.KEY_FACTOR_MIN_AGE, effective.getFactorMinAgeSeconds()))
                 .rules(RuleReader.read(raw))
-                .rootLoginMode(RootLoginSettings.MODE_DENY.equalsIgnoreCase(trim(raw.get(RootLoginSettings.KEY_MODE)))
-                        ? RootLoginSettings.MODE_DENY : RootLoginSettings.MODE_ALLOW)
+                .rootLoginMode(mode(raw.get(RootLoginSettings.KEY_MODE)))
                 .allowedIps(RuleReader.split(raw.get(RootLoginSettings.KEY_ALLOWED_IPS)))
                 .clientIpHeader(raw.get(ClientAddressSource.KEY_HEADER))
                 .clientIpPosition(raw.get(ClientAddressSource.KEY_POSITION))
@@ -81,18 +82,42 @@ public final class SettingsForm {
                 .build();
     }
 
+    /** @return the number that the file writes, even out of range; null when it is not a number; the value in use when there is no key */
+    private static Integer number(Map<String, String> raw, String key, int inUse) {
+        String value = raw.get(key);
+        if (value == null) {
+            return inUse;
+        }
+        try {
+            return Integer.valueOf(value.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /** @return allow or deny as the file writes it; allow when there is no key; empty for a mode that cannot be read */
+    private static String mode(String value) {
+        if (value == null) {
+            return RootLoginSettings.MODE_ALLOW;
+        }
+        String mode = value.trim().toLowerCase(Locale.ROOT);
+        return RootLoginSettings.MODE_ALLOW.equals(mode) || RootLoginSettings.MODE_DENY.equals(mode) ? mode : "";
+    }
+
     /**
-     * @return every key that the form sets, with its value as the file holds it. A value that is
-     *         not set writes no key: the module refuses an empty value, and uses its default only for
-     *         a key that is not there. A rule writes only the attributes that it sets.
+     * @return every key that the form sets, with its value as the file holds it. A number, the
+     *         target and the proofs of a rule are always written, so that the check of the module
+     *         refuses a missing value instead of taking its default. Any other value that is not set
+     *         writes no key, so that a save may remove it: the users or the groups of a rule, the
+     *         mode, the addresses and the header.
      */
     public Map<String, String> toProperties() {
         Map<String, String> properties = new LinkedHashMap<>();
         properties.put(SudoSettings.KEY_ENABLED, String.valueOf(enabled));
-        properties.put(SudoSettings.KEY_DURATION, String.valueOf(durationSeconds));
-        properties.put(SudoSettings.KEY_MAX_ATTEMPTS, String.valueOf(maxAttempts));
-        properties.put(SudoSettings.KEY_ATTEMPT_WINDOW, String.valueOf(attemptWindowSeconds));
-        properties.put(SudoSettings.KEY_FACTOR_MIN_AGE, String.valueOf(factorMinAgeSeconds));
+        properties.put(SudoSettings.KEY_DURATION, text(durationSeconds));
+        properties.put(SudoSettings.KEY_MAX_ATTEMPTS, text(maxAttempts));
+        properties.put(SudoSettings.KEY_ATTEMPT_WINDOW, text(attemptWindowSeconds));
+        properties.put(SudoSettings.KEY_FACTOR_MIN_AGE, text(factorMinAgeSeconds));
         properties.put(SudoSettings.KEY_NOTIFY_CONFIG_CHANGE, String.valueOf(notifyOnConfigChange));
         putIfSet(properties, RootLoginSettings.KEY_MODE, rootLoginMode);
         putIfSet(properties, RootLoginSettings.KEY_ALLOWED_IPS, String.join(LIST_SEPARATOR, allowedIps));
@@ -104,11 +129,15 @@ public final class SettingsForm {
                     String.join(LIST_SEPARATOR, rule.getUsers()));
             putIfSet(properties, SudoSettings.ruleKey(rule.getId(), SudoSettings.ATTR_GROUPS),
                     String.join(LIST_SEPARATOR, rule.getGroups()));
-            putIfSet(properties, SudoSettings.ruleKey(rule.getId(), SudoSettings.ATTR_TARGET), rule.getTarget());
-            putIfSet(properties, SudoSettings.ruleKey(rule.getId(), SudoSettings.ATTR_PROOFS),
+            properties.put(SudoSettings.ruleKey(rule.getId(), SudoSettings.ATTR_TARGET), rule.getTarget());
+            properties.put(SudoSettings.ruleKey(rule.getId(), SudoSettings.ATTR_PROOFS),
                     String.join(LIST_SEPARATOR, rule.getProofs()));
         }
         return properties;
+    }
+
+    private static String text(Integer number) {
+        return number == null ? "" : String.valueOf(number);
     }
 
     private static void putIfSet(Map<String, String> properties, String key, String value) {
@@ -129,19 +158,19 @@ public final class SettingsForm {
         return enabled;
     }
 
-    public int getDurationSeconds() {
+    public Integer getDurationSeconds() {
         return durationSeconds;
     }
 
-    public int getMaxAttempts() {
+    public Integer getMaxAttempts() {
         return maxAttempts;
     }
 
-    public int getAttemptWindowSeconds() {
+    public Integer getAttemptWindowSeconds() {
         return attemptWindowSeconds;
     }
 
-    public int getFactorMinAgeSeconds() {
+    public Integer getFactorMinAgeSeconds() {
         return factorMinAgeSeconds;
     }
 
@@ -176,10 +205,10 @@ public final class SettingsForm {
     /** Collects the values of a form. Not thread-safe; used once. */
     public static final class Builder {
         private boolean enabled = true;
-        private int durationSeconds = SudoSettings.DEFAULT_DURATION_SECONDS;
-        private int maxAttempts = SudoSettings.DEFAULT_MAX_ATTEMPTS;
-        private int attemptWindowSeconds = SudoSettings.DEFAULT_ATTEMPT_WINDOW_SECONDS;
-        private int factorMinAgeSeconds = SudoSettings.DEFAULT_FACTOR_MIN_AGE_SECONDS;
+        private Integer durationSeconds = SudoSettings.DEFAULT_DURATION_SECONDS;
+        private Integer maxAttempts = SudoSettings.DEFAULT_MAX_ATTEMPTS;
+        private Integer attemptWindowSeconds = SudoSettings.DEFAULT_ATTEMPT_WINDOW_SECONDS;
+        private Integer factorMinAgeSeconds = SudoSettings.DEFAULT_FACTOR_MIN_AGE_SECONDS;
         private List<RuleForm> rules = Collections.emptyList();
         private String rootLoginMode = RootLoginSettings.MODE_ALLOW;
         private List<String> allowedIps = Collections.emptyList();
@@ -196,22 +225,22 @@ public final class SettingsForm {
             return this;
         }
 
-        public Builder durationSeconds(int value) {
+        public Builder durationSeconds(Integer value) {
             durationSeconds = value;
             return this;
         }
 
-        public Builder maxAttempts(int value) {
+        public Builder maxAttempts(Integer value) {
             maxAttempts = value;
             return this;
         }
 
-        public Builder attemptWindowSeconds(int value) {
+        public Builder attemptWindowSeconds(Integer value) {
             attemptWindowSeconds = value;
             return this;
         }
 
-        public Builder factorMinAgeSeconds(int value) {
+        public Builder factorMinAgeSeconds(Integer value) {
             factorMinAgeSeconds = value;
             return this;
         }

@@ -80,6 +80,23 @@ describe('SettingsPage - reading', () => {
         expect(sel('jahia-sudo-settings-mail-status')).toHaveTextContent('Warning: no mail can be sent');
     });
 
+    it('warns at the top when this server cannot hear the other servers of its cluster', async () => {
+        renderPage({reads: [settingsAnswer({clusterState: 'UNAVAILABLE'})]});
+        await loaded();
+
+        expect(sel('jahia-sudo-settings-warnings')).toHaveTextContent('Warning: this server cannot hear the other' +
+            ' servers of the cluster. It grants and honours no elevation until it hears them again, and Deny is' +
+            ' ignored meanwhile.');
+    });
+
+    it('warns at the top while this server waits for the other servers of its cluster', async () => {
+        renderPage({reads: [settingsAnswer({clusterState: 'STARTING'})]});
+        await loaded();
+
+        expect(sel('jahia-sudo-settings-warnings')).toHaveTextContent('Warning: this server waits for the other' +
+            ' servers of the cluster. It honours no elevation yet.');
+    });
+
     it('says plainly that the user lacks the permission, and shows no setting', async () => {
         renderPage({reads: [denied()]});
 
@@ -346,6 +363,65 @@ describe('SettingsPage - saving', () => {
 
         expect(field('Users')).toHaveValue('alice, bob');
         expect(saveButton()).toBeDisabled();
+    });
+});
+
+describe('SettingsPage - a value of the file that the module refuses', () => {
+    const emptyTarget = () => settingsAnswer({
+        rules: [{id: 'ops', users: ['alice'], groups: [], target: '', proofs: ['password']}],
+        warnings: [{field: 'rule.ops.target', code: 'INVALID_TARGET', message: 'Rule \'ops\' has an empty target',
+            advisory: false}],
+        emptyKeys: ['rule.ops.target']
+    });
+
+    it('shows an empty target as empty, with its error at once, and never says that empty means root', async () => {
+        renderPage({reads: [emptyTarget()]});
+        await loaded();
+
+        const target = field('Account to act as');
+        expect(target).toHaveValue('');
+        expect(target).toHaveAttribute('aria-invalid', 'true');
+        expect(target).toHaveAccessibleDescription(/The file holds this key with an empty value/);
+        expect(target).toHaveAccessibleDescription(/Required/);
+        expect(document.body).not.toHaveTextContent(/Empty for root/);
+    });
+
+    it('starts a new rule with root and the password, written in its fields', async () => {
+        const {user} = renderPage();
+        await loaded();
+
+        await user.click(screen.getByRole('button', {name: 'Add a rule'}));
+
+        expect(screen.getAllByLabelText('Account to act as')[1]).toHaveValue('root');
+        expect(screen.getAllByLabelText('Accepted proofs')[1]).toHaveValue('password');
+    });
+
+    it('removes an empty header only when the user asks for it, and sends that choice', async () => {
+        const {calls, user} = renderPage({
+            reads: [settingsAnswer({emptyKeys: ['rootLogin.clientIpHeader']}), settingsAnswer({revision: 'rev-2'})],
+            saves: [saveAnswer('SAVED')]
+        });
+        await loaded();
+        expect(field('Header with the address of a client')).toHaveAttribute('aria-invalid', 'true');
+
+        await user.click(screen.getByRole('checkbox', {name: /Remove the key rootLogin.clientIpHeader/}));
+        await user.click(saveButton());
+
+        await waitFor(() => expect(sel('jahia-sudo-settings-message')).toHaveAttribute('data-type', 'saved'));
+        expect(calls).toHaveBeenCalledWith(expect.objectContaining({removeKeys: ['rootLogin.clientIpHeader']}));
+    });
+
+    it('sends no key to remove when the user did not ask', async () => {
+        const {calls, user} = renderPage({reads: [settingsAnswer()], saves: [saveAnswer('INVALID')]});
+        await loaded();
+
+        await user.clear(field('Failed proofs allowed'));
+        await user.type(field('Failed proofs allowed'), '5');
+        await user.click(saveButton());
+
+        await waitFor(() => expect(calls).toHaveBeenCalled());
+        expect(calls).toHaveBeenCalledWith(expect.objectContaining({removeKeys: []}));
+        expect(screen.queryByRole('checkbox', {name: /Remove the key/})).not.toBeInTheDocument();
     });
 });
 

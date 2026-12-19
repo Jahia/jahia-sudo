@@ -2,6 +2,7 @@ package org.jahia.community.sudo.admin;
 
 import org.jahia.community.sudo.SudoConstants;
 import org.jahia.community.sudo.audit.SudoAudit;
+import org.jahia.community.sudo.cluster.ClusterState;
 import org.jahia.community.sudo.cluster.SudoCluster;
 import org.jahia.community.sudo.config.FilePlaceholders;
 import org.jahia.community.sudo.config.SudoSettings;
@@ -165,16 +166,18 @@ public class SettingsAdminService {
         }
         SudoCluster messages = cluster.get();
         boolean isCluster = messages != null && messages.isActive();
+        // A key that is not set any more takes its default: the audit names it apart, so that the change shows.
+        String removed = change.getRemovedKeys().isEmpty() ? "" : " removed=" + SudoAudit.list(change.getRemovedKeys());
         if (change.getOrigin() == ConfigChange.Origin.CLUSTER) {
-            SudoAudit.info("sudo: SETTINGS_CHANGED via=cluster user={} node={} keys={}", change.getUser(),
-                    change.getNode(), SudoAudit.list(change.getKeys()));
+            SudoAudit.info("sudo: SETTINGS_CHANGED via=cluster user={} node={} keys={}{}", change.getUser(),
+                    change.getNode(), SudoAudit.list(change.getKeys()), removed);
         } else if (isCluster && change.getOrigin() != ConfigChange.Origin.PAGE) {
             // The module cannot tell a change of the file of this node from one that the cluster brought.
-            SudoAudit.info("sudo: SETTINGS_CHANGED via={} user={} keys={} file=\"this node or another node of the cluster\"",
-                    change.getOrigin().label(), change.getUser(), SudoAudit.list(change.getKeys()));
+            SudoAudit.info("sudo: SETTINGS_CHANGED via={} user={} keys={}{} file=\"this node or another node of the cluster\"",
+                    change.getOrigin().label(), change.getUser(), SudoAudit.list(change.getKeys()), removed);
         } else {
-            SudoAudit.info("sudo: SETTINGS_CHANGED via={} user={} keys={}", change.getOrigin().label(),
-                    change.getUser(), SudoAudit.list(change.getKeys()));
+            SudoAudit.info("sudo: SETTINGS_CHANGED via={} user={} keys={}{}", change.getOrigin().label(),
+                    change.getUser(), SudoAudit.list(change.getKeys()), removed);
         }
         ChangeNotifier current = notifier.get();
         if (current != null && (messages == null || messages.isProcessingServer())) {
@@ -229,7 +232,14 @@ public class SettingsAdminService {
         Map<String, String> properties = stored.getProperties();
         SudoSettings settings = SudoSettings.fromProperties(properties);
         return new SettingsView(SettingsForm.fromProperties(properties, settings), settings.getIssues(),
-                ConfigProperties.revision(properties), stored.isFileBacked(), notificationStatus());
+                ConfigProperties.revision(properties), stored.isFileBacked(), notificationStatus(),
+                ConfigProperties.emptyKeys(properties)).withClusterState(clusterState());
+    }
+
+    private ClusterState clusterState() {
+        SudoCluster messages = cluster.get();
+        ClusterState state = messages == null ? null : messages.state();
+        return state == null ? ClusterState.SINGLE_SERVER : state;
     }
 
     /**
@@ -256,7 +266,7 @@ public class SettingsAdminService {
                 return SaveOutcome.refused(SaveOutcome.Status.CONFLICT, revision, null);
             }
             validation = SettingsValidator.validate(save.getForm(), stored.getProperties(), stored.getPlaceholderKeys(),
-                    save.getConfirmed());
+                    save.getConfirmed(), save.getRemoveKeys());
             SaveOutcome refusal = refusal(validation, revision, user, ip);
             if (refusal != null) {
                 return refusal;

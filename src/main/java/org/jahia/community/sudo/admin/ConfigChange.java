@@ -120,6 +120,13 @@ public final class ConfigChange {
         return keys;
     }
 
+    /** @return the names of the keys that the change removed, ordered: each one now takes its default */
+    public List<String> getRemovedKeys() {
+        List<String> keys = new ArrayList<>();
+        changes.stream().filter(change -> change.getNewValue() == null).forEach(change -> keys.add(change.getKey()));
+        return keys;
+    }
+
     public Origin getOrigin() {
         return origin;
     }

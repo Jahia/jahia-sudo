@@ -5,11 +5,12 @@ import FieldErrors from './FieldErrors';
 import styles from './settings.module.scss';
 
 /**
- * A field of text with its visible label, its help and its errors. The help states what the
+ * A field of text with its visible label, its help and its errors. When the file holds its key with
+ * an empty value, a check box under it lets the user remove the key on purpose. The help states what the
  * module accepts; the field refers to the help and to the errors. The label and the help have the
  * size of the body text of Moonstone; the field is of the big size of Moonstone, with the same text.
  */
-const TextField = ({id, label, help, value, errors, isRequired, inputMode, onChange}) => {
+const TextField = ({id, label, help, value, errors, isRequired, inputMode, removal, onChange}) => {
     const hasErrors = Boolean(errors && errors.length > 0);
     const describedBy = hasErrors ? `${id}-help ${id}-error` : `${id}-help`;
 
@@ -30,6 +31,17 @@ const TextField = ({id, label, help, value, errors, isRequired, inputMode, onCha
                    onChange={event => onChange(event.target.value)}/>
             <Typography component="p" variant="body" id={`${id}-help`}>{help}</Typography>
             <FieldErrors id={`${id}-error`} errors={errors}/>
+            {removal && (
+                <Typography component="label" variant="body" htmlFor={`${id}-remove`} className={styles.choice}>
+                    <input id={`${id}-remove`}
+                           type="checkbox"
+                           data-sel-role={`${id}-remove`}
+                           className={styles.checkbox}
+                           checked={removal.isChecked}
+                           onChange={event => removal.onChange(event.target.checked)}/>
+                    <span>{removal.label}</span>
+                </Typography>
+            )}
         </div>
     );
 };
@@ -42,6 +54,7 @@ TextField.propTypes = {
     errors: PropTypes.array,
     isRequired: PropTypes.bool,
     inputMode: PropTypes.string,
+    removal: PropTypes.shape({isChecked: PropTypes.bool, label: PropTypes.string, onChange: PropTypes.func}),
     onChange: PropTypes.func.isRequired
 };
 

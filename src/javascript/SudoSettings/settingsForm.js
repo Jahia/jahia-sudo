@@ -9,6 +9,11 @@ export const NUMBER_FIELDS = Object.freeze(['durationSeconds',
     'factorMinAgeSeconds']);
 export const RULE_ATTRIBUTES = Object.freeze(['id', 'users', 'groups', 'target', 'proofs']);
 const RULE_LIST_ATTRIBUTES = Object.freeze(['users', 'groups', 'proofs']);
+/** The fields whose key the user may remove from the file when the file holds it with an empty value. */
+const REMOVABLE_FIELDS = Object.freeze(['allowedIps', 'clientIpHeader', 'clientIpPosition']);
+const REMOVABLE_RULE_ATTRIBUTES = Object.freeze(['users', 'groups']);
+/** The code of a key that the file holds with an empty value, which the module refuses. */
+export const EMPTY_IN_FILE = 'EMPTY_IN_FILE';
 
 /** The fields of the page in their order on the screen; the rules come after the general fields. */
 const FIELDS_BEFORE_RULES = Object.freeze(['enabled', ...NUMBER_FIELDS]);
@@ -57,6 +62,7 @@ export const splitList = text => String(text || '').split(LIST_SEPARATOR)
 
 const ruleFromServer = rule => ({
     key: newRuleKey(),
+    sourceId: rule.id,
     id: rule.id,
     users: joinList(rule.users),
     groups: joinList(rule.groups),
@@ -64,15 +70,21 @@ const ruleFromServer = rule => ({
     proofs: joinList(rule.proofs)
 });
 
-/** @returns {object} the values of the fields, from the answer of the server */
+/** A number that the file holds and that is not a number comes as null: the field shows it empty. */
+const numberText = value => (value === null || value === undefined ? '' : String(value));
+
+/**
+ * @returns {object} the values of the fields, from the answer of the server. The page never shows
+ * another value than the one of the file: an empty mode stays empty, it never becomes allow.
+ */
 export const formFromSettings = settings => ({
     enabled: Boolean(settings.enabled),
-    durationSeconds: String(settings.durationSeconds),
-    maxAttempts: String(settings.maxAttempts),
-    attemptWindowSeconds: String(settings.attemptWindowSeconds),
-    factorMinAgeSeconds: String(settings.factorMinAgeSeconds),
+    durationSeconds: numberText(settings.durationSeconds),
+    maxAttempts: numberText(settings.maxAttempts),
+    attemptWindowSeconds: numberText(settings.attemptWindowSeconds),
+    factorMinAgeSeconds: numberText(settings.factorMinAgeSeconds),
     rules: (settings.rules || []).map(ruleFromServer),
-    rootLogin: settings.rootLogin || 'allow',
+    rootLogin: typeof settings.rootLogin === 'string' ? settings.rootLogin : 'allow',
     allowedIps: joinList(settings.allowedIps),
     clientIpHeader: settings.clientIpHeader || '',
     clientIpPosition: settings.clientIpPosition || '',
@@ -80,7 +92,9 @@ export const formFromSettings = settings => ({
     notifyOnConfigChange: Boolean(settings.notifyOnConfigChange)
 });
 
-export const emptyRule = () => ({key: newRuleKey(), id: '', users: '', groups: '', target: '', proofs: ''});
+/** A new rule starts with explicit values: the root account and the password. */
+export const emptyRule = () => ({key: newRuleKey(), sourceId: null, id: '', users: '', groups: '', target: 'root',
+    proofs: 'password'});
 
 const ruleToInput = rule => ({
     id: rule.id.trim(),
@@ -166,3 +180,48 @@ export const withoutRuleErrors = errors => Object.fromEntries(Object.entries(err
 
 /** @returns {boolean} true if the field of a warning of the module is about a rule: rule.<id>.<attribute> */
 export const isRuleKey = key => /^rule\.[^.]+\.\w+$/.test(key);
+
+/** @returns {string|null} the field of the page for a key of the file; null when the page does not show it */
+const fieldOfKey = (form, key) => {
+    if (isRuleKey(key)) {
+        const [, id, attribute] = key.split('.');
+        const index = form.rules.findIndex(rule => rule.sourceId === id);
+        return index < 0 || !RULE_ATTRIBUTES.includes(attribute) ? null : ruleField(index, attribute);
+    }
+
+    return FIELD_BY_CONFIG_KEY[key] || null;
+};
+
+/** @returns {string|null} the key of the file of a field of the page, as the server read it */
+export const configKeyOf = (form, field) => {
+    const match = /^rules\.(\d+)\.(\w+)$/.exec(field);
+    if (match) {
+        const rule = form.rules[Number(match[1])];
+        return rule && rule.sourceId ? `rule.${rule.sourceId}.${match[2]}` : null;
+    }
+
+    return CONFIG_KEYS[field] || null;
+};
+
+/** @returns {boolean} true if the user may remove the key of this field from the file */
+export const isRemovableField = field => {
+    const match = /^rules\.\d+\.(\w+)$/.exec(field);
+    return match ? REMOVABLE_RULE_ATTRIBUTES.includes(match[1]) : REMOVABLE_FIELDS.includes(field);
+};
+
+const addError = (errors, field, error) => (field ? {...errors, [field]: [...(errors[field] || []), error]} : errors);
+
+/**
+ * @returns {object} the errors to show when the page opens, by field: each value of the file that
+ * the module refuses, with the words of the module, and each key that the file holds empty
+ */
+export const errorsFromSettings = (settings, form) => {
+    const addWarning = (errors, warning) => {
+        const error = {code: warning.code, message: warning.message};
+        return addError(errors, fieldOfKey(form, warning.field), error);
+    };
+
+    const addEmptyKey = (errors, key) => addError(errors, fieldOfKey(form, key), {code: EMPTY_IN_FILE, message: ''});
+    const fromWarnings = (settings.warnings || []).filter(warning => !warning.advisory).reduce(addWarning, {});
+    return (settings.emptyKeys || []).reduce(addEmptyKey, fromWarnings);
+};

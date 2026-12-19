@@ -47,33 +47,29 @@ public class GqlSudoSettingsInput {
     }
 
     @GraphQLField
-    @GraphQLNonNull
     @GraphQLName("durationSeconds")
-    @GraphQLDescription("Key elevation.durationSeconds, in seconds (30 to 3600)")
+    @GraphQLDescription("Key elevation.durationSeconds, in seconds (30 to 3600); a save without a value is refused")
     public Integer getDurationSeconds() {
         return values.durationSeconds;
     }
 
     @GraphQLField
-    @GraphQLNonNull
     @GraphQLName("maxAttempts")
-    @GraphQLDescription("Key elevation.maxAttempts (1 to 10)")
+    @GraphQLDescription("Key elevation.maxAttempts (1 to 10); a save without a value is refused")
     public Integer getMaxAttempts() {
         return values.maxAttempts;
     }
 
     @GraphQLField
-    @GraphQLNonNull
     @GraphQLName("attemptWindowSeconds")
-    @GraphQLDescription("Key elevation.attemptWindowSeconds, in seconds (60 to 86400)")
+    @GraphQLDescription("Key elevation.attemptWindowSeconds, in seconds (60 to 86400); a save without a value is refused")
     public Integer getAttemptWindowSeconds() {
         return values.attemptWindowSeconds;
     }
 
     @GraphQLField
-    @GraphQLNonNull
     @GraphQLName("factorMinAgeSeconds")
-    @GraphQLDescription("Key proof.factorMinAgeSeconds, in seconds (0 to 2592000)")
+    @GraphQLDescription("Key proof.factorMinAgeSeconds, in seconds (0 to 2592000); a save without a value is refused")
     public Integer getFactorMinAgeSeconds() {
         return values.factorMinAgeSeconds;
     }
@@ -155,10 +151,10 @@ public class GqlSudoSettingsInput {
     /** The values of the input. Immutable. */
     private static final class Values {
         private final Boolean enabled;
-        private final int durationSeconds;
-        private final int maxAttempts;
-        private final int attemptWindowSeconds;
-        private final int factorMinAgeSeconds;
+        private final Integer durationSeconds;
+        private final Integer maxAttempts;
+        private final Integer attemptWindowSeconds;
+        private final Integer factorMinAgeSeconds;
         private final List<GqlSudoRuleInput> rules;
         private final String rootLogin;
         private final List<String> allowedIps;
@@ -173,11 +169,11 @@ public class GqlSudoSettingsInput {
                 String clientIpHeader, String clientIpPosition, Boolean trustContainerAddress,
                 Boolean notifyOnConfigChange) {
             this.enabled = enabled;
-            // A number that is missing is out of every range: the check of the module refuses it.
-            this.durationSeconds = durationSeconds == null ? Integer.MIN_VALUE : durationSeconds;
-            this.maxAttempts = maxAttempts == null ? Integer.MIN_VALUE : maxAttempts;
-            this.attemptWindowSeconds = attemptWindowSeconds == null ? Integer.MIN_VALUE : attemptWindowSeconds;
-            this.factorMinAgeSeconds = factorMinAgeSeconds == null ? Integer.MIN_VALUE : factorMinAgeSeconds;
+            // A number that is missing writes an empty value: the check of the module refuses it.
+            this.durationSeconds = durationSeconds;
+            this.maxAttempts = maxAttempts;
+            this.attemptWindowSeconds = attemptWindowSeconds;
+            this.factorMinAgeSeconds = factorMinAgeSeconds;
             this.rules = rules;
             this.rootLogin = rootLogin;
             this.allowedIps = allowedIps;

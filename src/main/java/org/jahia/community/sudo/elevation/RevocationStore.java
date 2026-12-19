@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
  * {@code karaf/data/jahia-sudo/revocation.properties}: a restart of the node keeps the revocations
  * that it knew, and tells it whether the settings changed while it was stopped.
  */
-final class RevocationStore {
+class RevocationStore {
 
     static final String FILE_NAME = "revocation.properties";
     static final String KEY_EPOCH = "epoch";
@@ -59,6 +59,11 @@ final class RevocationStore {
     void write(long epoch, String settings) throws IOException {
         file.write(Map.of(KEY_EPOCH, Long.toString(epoch), KEY_SETTINGS, settings),
                 "The revocations that the sudo module knows. Do not edit.");
+    }
+
+    /** @return true when no state is left: the file is removed, or Karaf names no data folder */
+    boolean remove() {
+        return file.delete();
     }
 
     /** What the node kept. Immutable. */

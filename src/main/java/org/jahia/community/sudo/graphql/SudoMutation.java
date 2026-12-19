@@ -10,6 +10,8 @@ import org.jahia.community.sudo.admin.SaveRequest;
 import org.jahia.community.sudo.admin.SettingsAccessDeniedException;
 
 import java.util.EnumSet;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -50,6 +52,8 @@ public class SudoMutation {
             @GraphQLName("revision") @GraphQLNonNull @GraphQLDescription("The revision that the page read") String revision,
             @GraphQLName("confirmRootLoginDeny") @GraphQLDescription("Confirms that root is then reached through an elevation only") Boolean confirmRootLoginDeny,
             @GraphQLName("confirmNoRule") @GraphQLDescription("Confirms that nobody can elevate any more") Boolean confirmNoRule,
+            @GraphQLName("removeKeys") @GraphQLDescription("Keys that the file holds with an empty value, to remove on"
+                    + " purpose: the module then uses their default") List<String> removeKeys,
             DataFetchingEnvironment environment) {
         Set<Confirmation> confirmed = EnumSet.noneOf(Confirmation.class);
         if (Boolean.TRUE.equals(confirmRootLoginDeny)) {
@@ -60,7 +64,8 @@ public class SudoMutation {
         }
         try {
             return new GqlSudoSaveResult(SudoGraphQL.settingsService().save(SudoGraphQL.request(environment),
-                    new SaveRequest(settings.toForm(), revision, confirmed)));
+                    new SaveRequest(settings.toForm(), revision, confirmed,
+                            removeKeys == null ? Set.of() : new HashSet<>(removeKeys))));
         } catch (SettingsAccessDeniedException e) {
             throw SudoGraphQL.accessDenied();
         }

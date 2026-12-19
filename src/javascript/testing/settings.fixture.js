@@ -5,7 +5,7 @@ export const SETTINGS = Object.freeze({
     maxAttempts: 3,
     attemptWindowSeconds: 600,
     factorMinAgeSeconds: 86400,
-    rules: [{id: 'admins', users: ['alice', 'bob'], groups: ['sudoers'], target: '', proofs: ['password', 'totp']}],
+    rules: [{id: 'admins', users: ['alice', 'bob'], groups: ['sudoers'], target: 'root', proofs: ['password', 'totp']}],
     rootLogin: 'allow',
     allowedIps: ['127.0.0.1', '::1'],
     clientIpHeader: '',
@@ -21,6 +21,8 @@ export const settingsAnswer = (overrides = {}) => ({
             settings: {
                 ...SETTINGS,
                 warnings: [],
+                emptyKeys: [],
+                clusterState: 'SINGLE_SERVER',
                 notificationStatus: 'READY',
                 canSendNotifications: true,
                 fileBacked: true,

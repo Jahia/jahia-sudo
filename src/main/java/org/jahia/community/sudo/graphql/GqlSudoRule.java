@@ -48,7 +48,8 @@ public class GqlSudoRule {
     @GraphQLField
     @GraphQLNonNull
     @GraphQLName("target")
-    @GraphQLDescription("Account to act as; empty for root")
+    @GraphQLDescription("Account to act as: root when the file has no key; empty when the file holds an empty value,"
+            + " which the module refuses")
     public String getTarget() {
         return rule.getTarget();
     }
@@ -56,7 +57,8 @@ public class GqlSudoRule {
     @GraphQLField
     @GraphQLNonNull
     @GraphQLName("proofs")
-    @GraphQLDescription("Accepted proofs; empty for the password")
+    @GraphQLDescription("Accepted proofs: the password when the file has no key; empty when the file holds no proof,"
+            + " which the module refuses")
     public List<String> getProofs() {
         return rule.getProofs();
     }

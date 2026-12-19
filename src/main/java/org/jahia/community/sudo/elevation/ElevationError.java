@@ -19,5 +19,7 @@ public enum ElevationError {
     /** Too many wrong proofs: wait for the end of the attempt window. */
     THROTTLED,
     /** The target account does not exist or is locked. */
-    TARGET_UNAVAILABLE
+    TARGET_UNAVAILABLE,
+    /** A node of a cluster that cannot hear the other nodes grants no elevation. */
+    CLUSTER_UNAVAILABLE
 }

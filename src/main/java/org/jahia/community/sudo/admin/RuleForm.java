@@ -47,12 +47,12 @@ public final class RuleForm {
         return groups;
     }
 
-    /** @return the account to act as; empty for root */
+    /** @return the account to act as, as it is written; a rule needs one, root included */
     public String getTarget() {
         return target;
     }
 
-    /** @return the accepted proofs; empty for the password */
+    /** @return the accepted proofs, as they are written; a rule needs at least one */
     public List<String> getProofs() {
         return proofs;
     }

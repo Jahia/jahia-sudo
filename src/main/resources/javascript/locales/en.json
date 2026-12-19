@@ -71,6 +71,7 @@
     "DISABLED": "Elevation is switched off on this server.",
     "ALREADY_ROOT": "You are already the root account.",
     "NOT_SESSION_AUTHENTICATED": "Your session cannot start an elevation. Sign in again, then try again.",
+    "CLUSTER_UNAVAILABLE": "This server cannot reach the other servers of the cluster now, so it grants no elevation. Try again in a minute, or tell your administrator.",
     "generic": "The server did not answer. Try again."
   },
   "settings": {
@@ -130,11 +131,11 @@
       },
       "target": {
         "label": "Account to act as",
-        "help": "A user name. Empty for root."
+        "help": "Required. A user name, or root."
       },
       "proofs": {
         "label": "Accepted proofs",
-        "help": "Separated by commas, for example password or totp. Empty for the password."
+        "help": "Required. Separated by commas, for example password or totp."
       }
     },
     "rootLogin": {
@@ -151,7 +152,7 @@
       },
       "clientIpHeader": {
         "label": "Header with the address of a client",
-        "help": "Empty to use the address of the network peer. Behind a reverse proxy, name the header in which the proxy writes the address, for example X-Real-IP. The Forwarded header is refused."
+        "help": "Leave empty to use the address of the network peer. Behind a reverse proxy, name the header in which the proxy writes the address, for example X-Real-IP. The Forwarded header is refused."
       },
       "clientIpPosition": {
         "label": "Place of the address in this header",
@@ -177,8 +178,18 @@
     "warnings": {
       "title": "Warnings about the settings in use",
       "notFileBacked": "Warning: no file of karaf/etc holds these settings. A change saved here is kept by Karaf only, and can be lost when the module is installed again.",
+      "clusterUnavailable": "Warning: this server cannot hear the other servers of the cluster. It grants and honours no elevation until it hears them again, and Deny is ignored meanwhile.",
+      "clusterStarting": "Warning: this server waits for the other servers of the cluster. It honours no elevation yet.",
       "line": "Warning: {{key}}: {{text}}",
       "ruleKey": "rule {{id}}, {{attribute}}"
+    },
+    "removeKey": "Remove the key {{key}} from the file. The module then uses its default: {{value}}.",
+    "defaults": {
+      "allowedIps": "no address",
+      "clientIpHeader": "the address of the network peer",
+      "clientIpPosition": "last",
+      "users": "no user",
+      "groups": "no group"
     },
     "keys": {
       "enabled": "Elevation is switched on",
@@ -278,7 +289,8 @@
       "HEADER_READ_BY_CONTAINER": "The RemoteIpValve of Tomcat already reads this header.",
       "PLACEHOLDER": "A value may not hold ${: the file would read it as a placeholder.",
       "FILE_PLACEHOLDER": "The file writes this value with a placeholder ${...}. Change it in the file, not here.",
-      "VALUE_TOO_LONG": "This value is too long."
+      "VALUE_TOO_LONG": "This value is too long.",
+      "EMPTY_IN_FILE": "The file holds this key with an empty value, which the module refuses. Give a value, or remove the key on purpose."
     }
   }
 }

@@ -130,7 +130,9 @@ describe('ElevateDialog - a refusal', () => {
         ['TARGET_UNAVAILABLE', 'This account does not exist or is locked.'],
         ['DISABLED', 'Elevation is switched off on this server.'],
         ['ALREADY_ROOT', 'You are already the root account.'],
-        ['NOT_SESSION_AUTHENTICATED', 'Your session cannot start an elevation. Sign in again, then try again.']
+        ['NOT_SESSION_AUTHENTICATED', 'Your session cannot start an elevation. Sign in again, then try again.'],
+        ['CLUSTER_UNAVAILABLE', 'This server cannot reach the other servers of the cluster now, so it grants no' +
+            ' elevation. Try again in a minute, or tell your administrator.']
     ])('%s keeps the dialog open, announces the reason and empties the field', async (code, message) => {
         const user = userEvent.setup();
         renderDialog({answers: [answer(false, code)]});
