@@ -141,7 +141,11 @@ const SettingsPage = () => {
                     {t('settings.saveNotice')}
                 </Typography>
             </Paper>
-            <WarningsPanel warnings={server.warnings} isFileBacked={server.fileBacked} clusterState={server.clusterState}/>
+            <WarningsPanel warnings={server.warnings}
+                           isFileBacked={server.fileBacked}
+                           clusterState={server.clusterState}
+                           rootLogin={server.rootLogin}
+                           allowedIps={server.allowedIps}/>
             <SaveMessage ref={messageRef} message={message} onReloadSettings={state.reloadLatest}/>
             {message && message.type === MESSAGE.INVALID && <ErrorSummary form={form} errors={errors}/>}
             <form noValidate

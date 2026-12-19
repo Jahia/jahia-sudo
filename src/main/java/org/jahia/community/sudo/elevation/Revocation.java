@@ -14,6 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -32,7 +33,15 @@ import java.util.function.LongSupplier;
  * session that brings back such an elevation must not bring it back, so the node refuses it until
  * its expiry, plus a margin. The list is bounded. When it is full, the node does not forget an
  * ended elevation: it moves the epoch beyond every elevation of the list, which ends every
- * elevation. The list is kept in the same file as the epoch. Thread-safe.
+ * elevation. The list is kept in the same file as the epoch.
+ * <p>
+ * It also counts the grants of each real user, on every node, for the budget of grants: a user
+ * cannot fill the list alone by ending its elevations again and again.
+ * <p>
+ * No file is written under the lock that the requests take: a request that reads the state never
+ * waits for a write. A change that ends every elevation is written before the caller goes on; an end
+ * one by one, an epoch of another node and a grant are written by another thread, at most once a
+ * second. Thread-safe.
  */
 final class Revocation {
 
@@ -54,6 +63,12 @@ final class Revocation {
     static final long MAX_ENDED_LIFE_MILLIS = SudoSettings.MAX_DURATION_SECONDS * 1_000L + 2 * ENDED_MARGIN_MILLIS;
     /** The list forgets what no longer matters at most this often, or at once when it is full. */
     static final long ENDED_PURGE_INTERVAL_MILLIS = 1_000L;
+    /** The grants of a user in the window of the budget: a few elevations in a few minutes never reach it. */
+    static final int MAX_GRANTS = 10;
+    /** The users whose grants the node counts; the user whose last grant is the oldest leaves first. */
+    static final int MAX_GRANT_USERS = MAX_ENDED;
+    /** The users that the audit of a full list names, with the most grants first. */
+    private static final int LARGEST_IN_THE_AUDIT = 3;
     private static final int FULL_LINES_PER_MINUTE = 10;
     private static final long MINUTE_MILLIS = 60_000L;
 
@@ -81,8 +96,30 @@ final class Revocation {
         REFUSED
     }
 
+    /** Runs a write of the state on another thread, after a delay. */
+    @FunctionalInterface
+    interface WriteScheduler {
+        /** Writes in the thread that changes the state when the write is due now; for tests. */
+        WriteScheduler INLINE = (write, delayMillis) -> {
+            if (delayMillis <= 0L) {
+                write.run();
+            }
+        };
+
+        void schedule(Runnable write, long delayMillis);
+    }
+
     private final LongSupplier clock;
     private final AtomicReference<RevocationStore> store;
+    private final AtomicReference<WriteScheduler> scheduler;
+    /** Taken before the lock of the state, never under it: one write at a time, outside that lock. */
+    private final Object writeLock = new Object();
+    /** The changes of the state: guarded by this. */
+    private long changes;
+    /** The changes that the last write took: guarded by {@link #writeLock}. */
+    private long writtenChanges;
+    private boolean writeScheduled;
+    private final GrantLedger grants = new GrantLedger(MAX_GRANT_USERS, MAX_GRANTS, MAX_ENDED_LIFE_MILLIS);
     private final AtomicLong epoch = new AtomicLong();
     /** When this node may answer each node again; bounded, the oldest entry leaves first. */
     private final Map<String, Long> nextSyncReplyAt = new LinkedHashMap<>();
@@ -90,8 +127,9 @@ final class Revocation {
     private final AtomicBoolean kept = new AtomicBoolean(true);
     /** The answers to nodes that start, whoever asks: a flood of questions costs a bounded number of messages. */
     private final RateBudget syncReplies;
-    /** A merge waits for its write when the last write is less than a second old. */
+    /** A change waits for its write when the last write is less than a second old. */
     private long nextMergeWriteAt = Long.MIN_VALUE;
+    /** A change that the writer of the state has not written yet: guarded by this. */
     private boolean pendingWrite;
     private final EndedElevations ended = new EndedElevations(MAX_ENDED);
     private long nextPurgeAt = Long.MIN_VALUE;
@@ -100,7 +138,12 @@ final class Revocation {
     private final RateBudget fullLines;
 
     Revocation(LongSupplier clock, RevocationStore store) {
+        this(clock, store, WriteScheduler.INLINE);
+    }
+
+    Revocation(LongSupplier clock, RevocationStore store, WriteScheduler writes) {
         this.clock = clock;
+        this.scheduler = new AtomicReference<>(writes);
         this.fullLines = new RateBudget(clock, FULL_LINES_PER_MINUTE, MINUTE_MILLIS);
         this.store = new AtomicReference<>(store);
         this.syncReplies = new RateBudget(clock, MAX_SYNC_REPLIES_PER_SECOND, MERGE_WRITE_INTERVAL_MILLIS);
@@ -109,6 +152,11 @@ final class Revocation {
     /** Replaces where the state is kept; for tests. */
     void setStore(RevocationStore revocationStore) {
         store.set(revocationStore);
+    }
+
+    /** Replaces what runs the delayed writes: the module gives its own thread. */
+    void setScheduler(WriteScheduler writes) {
+        scheduler.set(writes);
     }
 
     /** @return true if the last change of the epoch is kept for the next start of the node */
@@ -151,6 +199,7 @@ final class Revocation {
             epoch.accumulateAndGet(stored.get().getEpoch(), Math::max);
             revision.set(stored.get().getSettings());
             restoreEnded(stored.get().getEnded());
+            grants.restore(stored.get().getGrants(), clock.getAsLong());
             return Optional.of(stored.get().getSettings());
         } catch (IOException | RuntimeException e) {
             failed("read", e);
@@ -165,26 +214,34 @@ final class Revocation {
      * @param settings the revision of the settings now
      * @return the new epoch
      */
-    synchronized long advance(String settings) {
-        long now = clock.getAsLong();
-        long moved = epoch.updateAndGet(value -> Math.max(now, value == Long.MAX_VALUE ? value : value + 1));
-        revision.set(settings);
-        ended.forgetOutdated(now, moved);
-        keep();
+    long advance(String settings) {
+        long moved;
+        synchronized (this) {
+            long now = clock.getAsLong();
+            moved = epoch.updateAndGet(value -> Math.max(now, value == Long.MAX_VALUE ? value : value + 1));
+            revision.set(settings);
+            ended.forgetOutdated(now, moved);
+            changes++;
+        }
+        // Written before the caller goes on, but outside the lock: the requests do not wait for it.
+        writeNow();
         return moved;
     }
 
     /** Takes the epoch of another node, if it is higher and not too far in the future. */
-    synchronized Merge merge(long other) {
-        if (other > futureBound()) {
-            return Merge.REFUSED;
+    Merge merge(long other) {
+        synchronized (this) {
+            if (other > futureBound()) {
+                return Merge.REFUSED;
+            }
+            if (other <= epoch.get()) {
+                return Merge.KNOWN;
+            }
+            epoch.set(other);
+            ended.forgetOutdated(clock.getAsLong(), other);
+            keepSoon();
         }
-        if (other <= epoch.get()) {
-            return Merge.KNOWN;
-        }
-        epoch.set(other);
-        ended.forgetOutdated(clock.getAsLong(), other);
-        keepSoon();
+        scheduleTheWrite();
         return Merge.MOVED;
     }
 
@@ -192,11 +249,21 @@ final class Revocation {
      * Remembers an elevation that the module ended one by one, on this node or on another one.
      *
      * @param elevation the ended elevation
-     * @param local     true for an end of this node, which is written at once; an end of another node
-     *                  is written at most once a second, as an epoch of another node
+     * @param local     true for an end of this node; an end of another node with an epoch too far in
+     *                  the future is refused. Both are written by the writer of the state, at most
+     *                  once a second
      * @return what the node did with it
      */
-    synchronized Remember rememberEnded(EndedElevation elevation, boolean local) {
+    Remember rememberEnded(EndedElevation elevation, boolean local) {
+        Remember outcome;
+        synchronized (this) {
+            outcome = remember(elevation, local);
+        }
+        scheduleTheWrite();
+        return outcome;
+    }
+
+    private Remember remember(EndedElevation elevation, boolean local) {
         if (!local && elevation.getEpoch() > futureBound()) {
             return Remember.REFUSED;
         }
@@ -207,16 +274,56 @@ final class Revocation {
             return Remember.KNOWN;
         }
         if (ended.isFull()) {
-            endEveryElevationInsteadOfForgetting(elevation, forgetAt, now, local);
+            endEveryElevationInsteadOfForgetting(elevation, forgetAt, now);
             return Remember.FULL;
         }
         ended.add(elevation, forgetAt);
-        if (local) {
-            keep();
-        } else {
+        keepSoon();
+        return Remember.ADDED;
+    }
+
+    /**
+     * Takes a grant of the budget of the user: at most {@link #MAX_GRANTS} grants in the window, on
+     * every node that heard of them.
+     *
+     * @param userPath     the path of the real user
+     * @param windowMillis the window of the budget: the duration of an elevation and two margins of the clock
+     * @return the instant of the grant, to give it back if the elevation does not happen; empty when
+     *         the budget of the user is spent
+     */
+    OptionalLong reserveGrant(String userPath, long windowMillis) {
+        OptionalLong reserved;
+        synchronized (this) {
+            reserved = grants.reserve(userPath, clock.getAsLong(), windowMillis);
+            if (reserved.isPresent()) {
+                keepSoon();
+            }
+        }
+        scheduleTheWrite();
+        return reserved;
+    }
+
+    /** Gives back a grant of the budget: the proof failed, or the session ended meanwhile. */
+    void cancelGrant(String userPath, long at) {
+        synchronized (this) {
+            grants.cancel(userPath, at);
             keepSoon();
         }
-        return Remember.ADDED;
+        scheduleTheWrite();
+    }
+
+    /** Counts a grant that another node made, for a user whose path a message checked. */
+    void recordGrant(String userPath) {
+        synchronized (this) {
+            grants.countRemote(userPath, clock.getAsLong());
+            keepSoon();
+        }
+        scheduleTheWrite();
+    }
+
+    /** @return the number of grants of each user in the window */
+    synchronized Map<String, Integer> grantCounts(long windowMillis) {
+        return grants.counts(clock.getAsLong() - windowMillis);
     }
 
     /** @return true if the module ended this elevation one by one, and it still matters */
@@ -272,8 +379,7 @@ final class Revocation {
      * this bound came from a wrong clock or a false message: the new epoch refuses every elevation
      * granted until then anyway.
      */
-    private void endEveryElevationInsteadOfForgetting(EndedElevation elevation, long forgetAt, long now,
-            boolean local) {
+    private void endEveryElevationInsteadOfForgetting(EndedElevation elevation, long forgetAt, long now) {
         long floor = Math.max(ended.highestEpoch(), elevation.getEpoch());
         long above = floor == Long.MAX_VALUE ? floor : floor + 1;
         long bound = futureBound();
@@ -283,17 +389,25 @@ final class Revocation {
         if (elevation.getEpoch() >= epoch.get()) {
             ended.add(elevation, forgetAt);
         }
-        if (local) {
-            keep();
-        } else {
-            keepSoon();
-        }
+        keepSoon();
         long silenced = fullLines.admit();
         if (silenced != RateBudget.REFUSED) {
             LOGGER.warn("The list of the elevations ended one by one is full ({}): every elevation is ended", MAX_ENDED);
-            SudoAudit.warn("sudo: ENDED_LIST_FULL size={} every elevation is ended instead of forgetting an ended one{}",
-                    MAX_ENDED, silenced > 0 ? " silenced=" + silenced : "");
+            SudoAudit.warn("sudo: ENDED_LIST_FULL size={} every elevation is ended instead of forgetting an ended one{}{}",
+                    MAX_ENDED, largestGrants(now), silenced > 0 ? " silenced=" + silenced : "");
         }
+    }
+
+    /** @return the users with the most grants that an ended elevation of the list can come from, for the audit */
+    private String largestGrants(long now) {
+        List<Map.Entry<String, Integer>> largest = grants.largest(now - MAX_ENDED_LIFE_MILLIS, LARGEST_IN_THE_AUDIT);
+        if (largest.isEmpty()) {
+            return "";
+        }
+        StringBuilder text = new StringBuilder(" largest-grants=");
+        largest.forEach(entry -> text.append(text.charAt(text.length() - 1) == '=' ? "" : ",").append(entry.getKey())
+                .append(':').append(entry.getValue()));
+        return text.toString();
     }
 
     /** @return when the node forgets an ended elevation: after its expiry and a margin, and never later than the longest elevation */
@@ -318,31 +432,79 @@ final class Revocation {
         }
     }
 
-    /** A write that the messages of other nodes cause waits up to a second: many messages cause few writes. */
+    /** A change for the writer of the state: guarded by this. The caller schedules the write once it left the lock. */
     private void keepSoon() {
-        long now = clock.getAsLong();
-        if (now >= nextMergeWriteAt || now < nextMergeWriteAt - MERGE_WRITE_INTERVAL_MILLIS) {
-            nextMergeWriteAt = now + MERGE_WRITE_INTERVAL_MILLIS;
-            keep();
-        } else {
-            pendingWrite = true;
-        }
+        changes++;
+        pendingWrite = true;
     }
 
-    /** Writes the epoch that a merge left to write, once its second is over. */
-    synchronized void flush() {
-        long now = clock.getAsLong();
-        if (pendingWrite && now >= nextMergeWriteAt) {
-            nextMergeWriteAt = now + MERGE_WRITE_INTERVAL_MILLIS;
-            keep();
+    /** @return true when the last write is a second old: guarded by this */
+    private boolean isWriteDue(long now) {
+        return now >= nextMergeWriteAt || now < nextMergeWriteAt - MERGE_WRITE_INTERVAL_MILLIS;
+    }
+
+    /**
+     * Asks the writer of the state to write what waits: at once when the last write is a second old,
+     * at the end of that second otherwise. Many changes in a second cause one write. Never under the
+     * lock of the state.
+     */
+    private void scheduleTheWrite() {
+        long delay;
+        synchronized (this) {
+            if (!pendingWrite || writeScheduled) {
+                return;
+            }
+            writeScheduled = true;
+            long now = clock.getAsLong();
+            delay = isWriteDue(now) ? 0L : nextMergeWriteAt - now;
         }
+        scheduler.get().schedule(this::writeScheduled, delay);
+    }
+
+    /** The write that the writer of the state runs. */
+    private void writeScheduled() {
+        synchronized (this) {
+            writeScheduled = false;
+            if (!pendingWrite) {
+                return;
+            }
+            nextMergeWriteAt = clock.getAsLong() + MERGE_WRITE_INTERVAL_MILLIS;
+        }
+        writeNow();
+    }
+
+    /** Writes what waits for its write, once its second is over: the timer of the node calls it. */
+    void flush() {
+        synchronized (this) {
+            long now = clock.getAsLong();
+            if (!pendingWrite || !isWriteDue(now)) {
+                return;
+            }
+            nextMergeWriteAt = now + MERGE_WRITE_INTERVAL_MILLIS;
+            writeScheduled = false;
+        }
+        writeNow();
+    }
+
+    /** Writes what waits for its write at once: the module stops. */
+    void writeWhatWaits() {
+        synchronized (this) {
+            if (!pendingWrite) {
+                return;
+            }
+        }
+        writeNow();
     }
 
     /** Keeps the revision of the settings that the node reads now, without a revocation. */
-    synchronized void remember(String settings) {
-        if (!settings.equals(revision.getAndSet(settings))) {
-            keep();
+    void remember(String settings) {
+        synchronized (this) {
+            if (settings.equals(revision.getAndSet(settings))) {
+                return;
+            }
+            changes++;
         }
+        writeNow();
     }
 
     /**
@@ -377,22 +539,37 @@ final class Revocation {
     }
 
     /**
-     * Writes the state. When the write fails, the old state is removed: a next start then finds no
-     * state and ends every elevation, instead of reading an older epoch that would bring back the
-     * elevations that this change ended.
+     * Writes the newest state, outside the lock of the state: a request that reads it never waits
+     * for the file. One write at a time; a write that comes after a newer one writes nothing. When
+     * the write fails, the old state is removed: a next start then finds no state and ends every
+     * elevation, instead of reading an older epoch that would bring back the elevations that this
+     * change ended.
      */
-    private void keep() {
-        RevocationStore current = store.get();
-        pendingWrite = false;
-        try {
-            current.write(epoch.get(), revision.get(), ended.all());
-            kept.set(true);
-        } catch (IOException | RuntimeException e) {
-            kept.set(false);
-            boolean removed = current.remove();
-            LOGGER.warn("The revocation state of the sudo module could not be written", e);
-            SudoAudit.warn("sudo: REVOCATION_STATE_FAILED operation=write reason={} next-start={}",
-                    e.getClass().getSimpleName(), removed ? "ends-every-elevation" : "may-miss-this-change");
+    private void writeNow() {
+        synchronized (writeLock) {
+            RevocationStore.Kept state;
+            long taken;
+            synchronized (this) {
+                if (changes == writtenChanges) {
+                    return;
+                }
+                taken = changes;
+                pendingWrite = false;
+                long now = clock.getAsLong();
+                state = new RevocationStore.Kept(epoch.get(), revision.get(), ended.all(), grants.all(now));
+            }
+            writtenChanges = taken;
+            RevocationStore current = store.get();
+            try {
+                current.write(state);
+                kept.set(true);
+            } catch (IOException | RuntimeException e) {
+                kept.set(false);
+                boolean removed = current.remove();
+                LOGGER.warn("The revocation state of the sudo module could not be written", e);
+                SudoAudit.warn("sudo: REVOCATION_STATE_FAILED operation=write reason={} next-start={}",
+                        e.getClass().getSimpleName(), removed ? "ends-every-elevation" : "may-miss-this-change");
+            }
         }
     }
 

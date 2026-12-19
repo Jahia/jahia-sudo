@@ -24,7 +24,12 @@ public enum MessageKind {
      * The sending node ended these elevations one by one, before their expiry: field elevations, a
      * list of identifiers with their expiry and epoch. A node refuses them until they expire.
      */
-    ENDED(Set.of(ClusterMessage.FIELD_ELEVATIONS));
+    ENDED(Set.of(ClusterMessage.FIELD_ELEVATIONS)),
+    /**
+     * The sending node granted an elevation to a user: field user, the path of the real user. Each
+     * node counts it in the budget of grants of that user.
+     */
+    GRANTED(Set.of(ClusterMessage.FIELD_USER));
 
     private final Set<String> fields;
 

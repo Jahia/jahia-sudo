@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Every key of the configuration of the module, as the page of the administration edits it.
@@ -80,6 +81,55 @@ public final class SettingsForm {
                 .trustContainerAddress(isTrue(raw.get(ClientAddressSource.KEY_TRUST_CONTAINER)))
                 .notifyOnConfigChange(effective.isNotifyOnConfigChange())
                 .build();
+    }
+
+    /**
+     * A request of the API may give only the fields that it changes: each field that it omits takes
+     * the value of the stored form, so a removal is always explicit.
+     *
+     * @param stored  the form of the configuration now, as {@link #fromProperties} reads it
+     * @param omitted the fields that the request omits
+     * @return a new form; this form when nothing is omitted
+     */
+    public SettingsForm keeping(SettingsForm stored, Set<FormField> omitted) {
+        if (omitted.isEmpty()) {
+            return this;
+        }
+        Builder kept = toBuilder();
+        Builder source = stored.toBuilder();
+        if (omitted.contains(FormField.DURATION)) {
+            kept.durationSeconds(source.durationSeconds);
+        }
+        if (omitted.contains(FormField.MAX_ATTEMPTS)) {
+            kept.maxAttempts(source.maxAttempts);
+        }
+        if (omitted.contains(FormField.ATTEMPT_WINDOW)) {
+            kept.attemptWindowSeconds(source.attemptWindowSeconds);
+        }
+        if (omitted.contains(FormField.FACTOR_MIN_AGE)) {
+            kept.factorMinAgeSeconds(source.factorMinAgeSeconds);
+        }
+        if (omitted.contains(FormField.RULES)) {
+            kept.rules(source.rules);
+        }
+        if (omitted.contains(FormField.ALLOWED_IPS)) {
+            kept.allowedIps(source.allowedIps);
+        }
+        if (omitted.contains(FormField.CLIENT_IP_HEADER)) {
+            kept.clientIpHeader(source.clientIpHeader);
+        }
+        if (omitted.contains(FormField.CLIENT_IP_POSITION)) {
+            kept.clientIpPosition(source.clientIpPosition);
+        }
+        return kept.build();
+    }
+
+    private Builder toBuilder() {
+        return builder().enabled(enabled).durationSeconds(durationSeconds).maxAttempts(maxAttempts)
+                .attemptWindowSeconds(attemptWindowSeconds).factorMinAgeSeconds(factorMinAgeSeconds).rules(rules)
+                .rootLoginMode(rootLoginMode).allowedIps(allowedIps).clientIpHeader(clientIpHeader)
+                .clientIpPosition(clientIpPosition).trustContainerAddress(trustContainerAddress)
+                .notifyOnConfigChange(notifyOnConfigChange);
     }
 
     /** @return the number that the file writes, even out of range; null when it is not a number; the value in use when there is no key */

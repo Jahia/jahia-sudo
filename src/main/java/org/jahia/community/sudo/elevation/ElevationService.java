@@ -40,6 +40,10 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
 
@@ -86,6 +90,9 @@ public class ElevationService {
     private final Revocation revocation = new Revocation(this::now, RevocationStore.inKarafData());
     private final AtomicReference<ClusterElevations> cluster = new AtomicReference<>();
     private final AtomicReference<Runnable> subscription = new AtomicReference<>();
+    /** The thread that writes the revocation state, so that no request waits for the file. */
+    private final AtomicReference<ScheduledExecutorService> writer = new AtomicReference<>();
+    private volatile boolean hasGivenWriteScheduler;
     private final AtomicReference<JahiaUserManagerService> userManager = new AtomicReference<>();
     private final AtomicReference<JahiaGroupManagerService> groupManager = new AtomicReference<>();
 
@@ -126,6 +133,12 @@ public class ElevationService {
         revocation.setStore(store);
     }
 
+    /** Replaces the thread that writes the revocation state; for tests. */
+    void setWriteScheduler(Revocation.WriteScheduler writes) {
+        hasGivenWriteScheduler = true;
+        revocation.setScheduler(writes);
+    }
+
     /**
      * Reads the configuration when the module starts. The elevations of the sessions survive a
      * restart of the module or of the node, unless they were revoked, or unless the settings changed
@@ -135,6 +148,9 @@ public class ElevationService {
      */
     @Activate
     public synchronized void activate(Map<String, Object> properties) {
+        if (!hasGivenWriteScheduler) {
+            startTheWriter();
+        }
         Optional<String> before = revocation.load();
         String revision = apply(properties);
         if (before.isPresent() && !before.get().equals(revision)) {
@@ -153,6 +169,35 @@ public class ElevationService {
         Runnable stop = subscription.getAndSet(null);
         if (stop != null) {
             stop.run();
+        }
+        // What waits for the writer is written now: a stop loses no end and no grant.
+        revocation.writeWhatWaits();
+        ScheduledExecutorService running = writer.getAndSet(null);
+        if (running != null) {
+            running.shutdown();
+        }
+    }
+
+    private void startTheWriter() {
+        ScheduledExecutorService started = Executors.newSingleThreadScheduledExecutor(runnable -> {
+            Thread thread = new Thread(runnable, "jahia-sudo-state");
+            thread.setDaemon(true);
+            return thread;
+        });
+        ScheduledExecutorService previous = writer.getAndSet(started);
+        if (previous != null) {
+            previous.shutdown();
+        }
+        revocation.setScheduler((write, delayMillis) -> schedule(started, write, delayMillis));
+    }
+
+    private static void schedule(ScheduledExecutorService on, Runnable write, long delayMillis) {
+        try {
+            on.schedule(write, delayMillis, TimeUnit.MILLISECONDS);
+        } catch (RejectedExecutionException e) {
+            // The module stops: the thread that changed the state writes it.
+            LOGGER.debug("The writer of the revocation state is stopped", e);
+            write.run();
         }
     }
 
@@ -283,19 +328,54 @@ public class ElevationService {
         if (enrolledBefore.isEmpty()) {
             return refuse(attempt, ElevationError.NOT_SESSION_AUTHENTICATED);
         }
+        // Each grant takes one of the budget of the user, on every node: a user who elevates and
+        // ends again and again cannot fill the list of ended elevations alone. Taken before the
+        // proof, so that grants at the same time cannot pass the budget; a refusal costs no attempt.
+        OptionalLong reserved = revocation.reserveGrant(realPath, budgetWindowMillis(current));
+        if (reserved.isEmpty()) {
+            return refuse(attempt, ElevationError.ELEVATION_LIMIT);
+        }
+        ElevationResult result = checkTheProofAndGrant(attempt, realNode, verifier, proofValue,
+                new Grant(granting, epoch), new Granted(session, targetAccount.get(), rule.get(),
+                        enrolledBefore.getAsLong()));
+        if (result.isSuccess()) {
+            ClusterElevations messages = cluster.get();
+            if (messages != null) {
+                messages.announceGranted(realPath);
+            }
+        } else {
+            revocation.cancelGrant(realPath, reserved.getAsLong());
+        }
+        return result;
+    }
+
+    /**
+     * The window of the budget of grants: an ended elevation stays in the list until its expiry and a
+     * margin, and the clocks of the nodes differ by up to another margin. So the ended elevations of
+     * one user in the list never outnumber the grants of the budget.
+     */
+    static long budgetWindowMillis(SudoSettings current) {
+        return current.getDurationSeconds() * MILLIS_PER_SECOND + 2 * CLOCK_TOLERANCE_MILLIS;
+    }
+
+    private ElevationResult checkTheProofAndGrant(Attempt attempt, JCRUserNode realNode, ProofVerifier verifier,
+            String proofValue, Grant granting, Granted granted) {
+        String realPath = attempt.user.getLocalPath();
+        SudoSettings current = granting.state.settings;
         // The attempt is counted before the proof is checked; a proof that is accepted clears the
         // count. Proofs sent at the same time cannot all be checked.
-        if (!limiter.tryAcquire(realPath, current.getMaxAttempts(), windowMillis)) {
+        if (!limiter.tryAcquire(realPath, current.getMaxAttempts(),
+                current.getAttemptWindowSeconds() * MILLIS_PER_SECOND)) {
             return refuse(attempt, ElevationError.THROTTLED);
         }
-        if (!isProofValid(verifier, realNode, proofValue, enrolledBefore.getAsLong())) {
+        if (!isProofValid(verifier, realNode, proofValue, granted.enrolledBefore)) {
             ClusterElevations messages = cluster.get();
             if (messages != null) {
                 messages.announceFailure(realPath);
             }
             return refuse(attempt, ElevationError.PROOF_FAILED);
         }
-        return grant(attempt, session, targetAccount.get(), rule.get(), new Grant(granting, epoch));
+        return grant(attempt, granted.session, granted.target, granted.rule, granting);
     }
 
     private ElevationResult grant(Attempt attempt, HttpSession session, Target target, PolicyRule rule,
@@ -647,17 +727,17 @@ public class ElevationService {
     }
 
     /**
-     * The direct login of root that applies now. With deny, root is reached through an elevation
-     * only: while this node of a cluster cannot hear the other nodes, it grants no elevation, so
-     * deny is ignored, as when no rule reaches root. The administrator is never locked out because
-     * the cluster is down.
+     * The direct login of root that applies now. With deny and no allowed address, root is reached
+     * through an elevation only: while this node of a cluster cannot hear the other nodes, it grants
+     * no elevation, so deny is ignored, as when no rule reaches root, and the audit says so. With
+     * allowed addresses, root can still sign in from them: deny is kept in every state.
      *
      * @return the settings of the direct login of root that the valve and the filter apply
      */
     public RootLoginSettings getRootLogin() {
         RootLoginSettings configured = getSettings().getRootLogin();
         ClusterElevations messages = cluster.get();
-        if (configured.isDenied() && messages != null && messages.state() == ClusterState.UNAVAILABLE) {
+        if (configured.opensWhileUnavailable() && messages != null && messages.state() == ClusterState.UNAVAILABLE) {
             return RootLoginSettings.open();
         }
         return configured;
@@ -700,6 +780,21 @@ public class ElevationService {
         private Grant(State state, long epoch) {
             this.state = state;
             this.epoch = epoch;
+        }
+    }
+
+    /** What a valid proof grants: the session, the account to act as, the rule and the age of the factors. Immutable. */
+    private static final class Granted {
+        private final HttpSession session;
+        private final Target target;
+        private final PolicyRule rule;
+        private final long enrolledBefore;
+
+        private Granted(HttpSession session, Target target, PolicyRule rule, long enrolledBefore) {
+            this.session = session;
+            this.target = target;
+            this.rule = rule;
+            this.enrolledBefore = enrolledBefore;
         }
     }
 

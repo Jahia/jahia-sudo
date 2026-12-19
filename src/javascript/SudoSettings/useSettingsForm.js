@@ -141,6 +141,7 @@ export const useSettingsForm = () => {
                 revision: server.revision,
                 confirmRootLoginDeny: confirmed.current.has('ROOT_LOGIN_DENY'),
                 confirmNoRule: confirmed.current.has('NO_RULE'),
+                confirmClientAddress: confirmed.current.has('CLIENT_ADDRESS'),
                 removeKeys
             }});
             await handleResult(answer.sudo.saveSettings);

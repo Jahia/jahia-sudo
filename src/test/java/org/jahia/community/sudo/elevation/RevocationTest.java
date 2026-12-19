@@ -16,6 +16,11 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -143,7 +148,7 @@ public class RevocationTest {
         store.write(100L, SETTINGS);
         RevocationStore failing = new RevocationStore(new KarafDataFile(file)) {
             @Override
-            void write(long epoch, String settings, List<EndedElevation> ended) throws IOException {
+            void write(Kept state) throws IOException {
                 throw new IOException("disk full");
             }
         };
@@ -166,7 +171,7 @@ public class RevocationTest {
     public void aStateThatIsWrittenAgainIsKeptAgain() {
         RevocationStore failing = new RevocationStore(new KarafDataFile(file)) {
             @Override
-            void write(long epoch, String settings, List<EndedElevation> ended) throws IOException {
+            void write(Kept state) throws IOException {
                 throw new IOException("disk full");
             }
         };
@@ -335,7 +340,30 @@ public class RevocationTest {
     }
 
     @Test
-    public void anEndOfThisNodeIsWrittenAtOnceAndAnEndOfAnotherNodeAtABoundedRate() throws IOException {
+    public void anEndIsWrittenByTheWriterOfTheStateAtABoundedRateNeverByTheRequestThatEndsIt() throws IOException {
+        ManualWrites writes = new ManualWrites();
+        revocation = new Revocation(() -> now, store, writes);
+        revocation.load();
+        revocation.remember(SETTINGS);
+        now += Revocation.MERGE_WRITE_INTERVAL_MILLIS;
+
+        revocation.rememberEnded(ended(1, now + 900_000L), true);
+        assertEquals("the request that ends it does not write", 0, store.read().orElseThrow().getEnded().size());
+        revocation.rememberEnded(ended(2, now + 900_000L), true);
+        revocation.rememberEnded(ended(3, now + 900_000L), false);
+        assertEquals("one write takes them all", List.of(0L), writes.delays);
+        writes.runAll();
+        assertEquals(3, store.read().orElseThrow().getEnded().size());
+
+        revocation.rememberEnded(ended(4, now + 900_000L), true);
+        assertEquals("the next write waits for its second", List.of(0L, Revocation.MERGE_WRITE_INTERVAL_MILLIS),
+                writes.delays);
+        writes.runAll();
+        assertEquals(4, store.read().orElseThrow().getEnded().size());
+    }
+
+    @Test
+    public void anEndOfAnotherNodeIsWrittenAtABoundedRate() throws IOException {
         revocation.load();
         revocation.remember(SETTINGS);
         now += Revocation.MERGE_WRITE_INTERVAL_MILLIS;
@@ -343,13 +371,148 @@ public class RevocationTest {
         revocation.rememberEnded(ended(2, now + 900_000L), false);
         assertEquals("the second waits for its second", 1, store.read().orElseThrow().getEnded().size());
 
-        revocation.rememberEnded(ended(3, now + 900_000L), true);
-        assertEquals("an end of this node is written at once", 3, store.read().orElseThrow().getEnded().size());
-
-        revocation.rememberEnded(ended(4, now + 900_000L), false);
         now += Revocation.MERGE_WRITE_INTERVAL_MILLIS;
         revocation.flush();
-        assertEquals(4, store.read().orElseThrow().getEnded().size());
+        assertEquals(2, store.read().orElseThrow().getEnded().size());
+    }
+
+    @Test
+    public void aWriteOfTheStateNeverHoldsTheRequestsThatReadIt() throws Exception {
+        revocation.load();
+        revocation.rememberEnded(ended(1, now + 900_000L), true);
+        CountDownLatch writing = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        revocation.setStore(new RevocationStore(new KarafDataFile(file)) {
+            @Override
+            void write(Kept state) throws IOException {
+                writing.countDown();
+                awaitQuietly(release);
+                super.write(state);
+            }
+        });
+        ExecutorService threads = Executors.newFixedThreadPool(2);
+        try {
+            Future<Long> advance = threads.submit(() -> revocation.advance(SETTINGS));
+            assertTrue(writing.await(5, TimeUnit.SECONDS));
+
+            // A request asks the state while the file is written: it gets its answer at once.
+            Future<Boolean> asked = threads.submit(() -> revocation.isEnded(id(1)));
+            assertFalse("the advance covers the end", asked.get(2, TimeUnit.SECONDS));
+
+            release.countDown();
+            assertTrue(advance.get(5, TimeUnit.SECONDS) > 0);
+            assertTrue(revocation.isKept());
+        } finally {
+            release.countDown();
+            threads.shutdownNow();
+        }
+    }
+
+    @Test
+    public void whatWaitsForItsWriteIsWrittenWhenTheModuleStops() throws IOException {
+        ManualWrites writes = new ManualWrites();
+        revocation = new Revocation(() -> now, store, writes);
+        revocation.load();
+        revocation.remember(SETTINGS);
+        revocation.rememberEnded(ended(1, now + 900_000L), true);
+
+        revocation.writeWhatWaits();
+
+        assertEquals(1, store.read().orElseThrow().getEnded().size());
+    }
+
+    // ---------------------------------------------------------------- the grants of each user
+
+    private static final String ALICE = "/users/ab/alice";
+    private static final String BOB = "/users/cd/bob";
+    private static final long WINDOW = 1_020_000L;
+
+    @Test
+    public void theGrantsOfAUserAreBoundedInTheirWindow() {
+        revocation.load();
+        for (int i = 0; i < Revocation.MAX_GRANTS; i++) {
+            assertTrue(revocation.reserveGrant(ALICE, WINDOW).isPresent());
+            now += 1_000L;
+        }
+
+        assertTrue(revocation.reserveGrant(ALICE, WINDOW).isEmpty());
+        assertTrue("another user has a budget of its own", revocation.reserveGrant(BOB, WINDOW).isPresent());
+        now += WINDOW - Revocation.MAX_GRANTS * 1_000L + 1L;
+        assertTrue("the first grant left the window", revocation.reserveGrant(ALICE, WINDOW).isPresent());
+        assertTrue(revocation.reserveGrant(ALICE, WINDOW).isEmpty());
+    }
+
+    @Test
+    public void aGrantThatDidNotHappenGivesItsPlaceBack() {
+        revocation.load();
+        long reserved = 0L;
+        for (int i = 0; i < Revocation.MAX_GRANTS; i++) {
+            reserved = revocation.reserveGrant(ALICE, WINDOW).orElseThrow();
+        }
+
+        revocation.cancelGrant(ALICE, reserved);
+
+        assertTrue(revocation.reserveGrant(ALICE, WINDOW).isPresent());
+    }
+
+    @Test
+    public void theGrantsOfAnotherNodeCountAndStayBounded() {
+        revocation.load();
+        for (int i = 0; i < Revocation.MAX_GRANTS * 3; i++) {
+            revocation.recordGrant(ALICE);
+        }
+
+        assertTrue(revocation.reserveGrant(ALICE, WINDOW).isEmpty());
+        assertEquals(Map.of(ALICE, Revocation.MAX_GRANTS), revocation.grantCounts(WINDOW));
+    }
+
+    @Test
+    public void theGrantsAreKeptWithTheEpochAndReadAgainAtTheNextStart() throws IOException {
+        revocation.load();
+        revocation.remember(SETTINGS);
+        for (int i = 0; i < Revocation.MAX_GRANTS; i++) {
+            revocation.reserveGrant(ALICE, WINDOW);
+        }
+        now += Revocation.MERGE_WRITE_INTERVAL_MILLIS;
+        revocation.flush();
+
+        Revocation restarted = new Revocation(() -> now, store);
+        restarted.load();
+
+        assertTrue("a restart does not give the budget back", restarted.reserveGrant(ALICE, WINDOW).isEmpty());
+        assertEquals(Revocation.MAX_GRANTS, store.read().orElseThrow().getGrants().get(ALICE).size());
+    }
+
+    @Test
+    public void theStoreRefusesGrantsThatAreNotValid() throws IOException {
+        KarafDataFile data = new KarafDataFile(file);
+        data.write(Map.of("epoch", "5", "settings", SETTINGS, "granted./users/a", "x"), "test");
+        assertThrows(IOException.class, store::read);
+
+        data.write(Map.of("epoch", "5", "settings", SETTINGS, "granted.users/a", "5"), "test");
+        assertThrows(IOException.class, store::read);
+
+        String tooMany = String.join(",", java.util.Collections.nCopies(Revocation.MAX_GRANTS + 1, "5"));
+        data.write(Map.of("epoch", "5", "settings", SETTINGS, "granted./users/a", tooMany), "test");
+        assertThrows(IOException.class, store::read);
+    }
+
+    @Test
+    public void aFullListNamesTheUsersWithTheMostGrants() {
+        revocation.load();
+        for (int i = 0; i < Revocation.MAX_GRANTS; i++) {
+            revocation.reserveGrant(ALICE, WINDOW);
+        }
+        for (int i = 0; i < 3; i++) {
+            revocation.reserveGrant(BOB, WINDOW);
+        }
+        for (int i = 0; i <= Revocation.MAX_ENDED; i++) {
+            revocation.rememberEnded(new EndedElevation(id(i), now + 900_000L, revocation.current()), false);
+        }
+
+        assertEquals(List.of("WARN sudo: ENDED_LIST_FULL size=" + Revocation.MAX_ENDED
+                + " every elevation is ended instead of forgetting an ended one largest-grants=" + ALICE + ":"
+                + Revocation.MAX_GRANTS + "," + BOB + ":3"), audit.lines());
     }
 
     @Test
@@ -506,6 +669,32 @@ public class RevocationTest {
         assertEquals(Optional.empty(), revocation.load());
 
         assertEquals(now, revocation.current());
+    }
+
+    private static void awaitQuietly(CountDownLatch latch) {
+        try {
+            latch.await(10, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** Runs the writes that the state schedules when the test says so. */
+    private static final class ManualWrites implements Revocation.WriteScheduler {
+        private final List<Runnable> tasks = new java.util.ArrayList<>();
+        private final List<Long> delays = new java.util.ArrayList<>();
+
+        @Override
+        public void schedule(Runnable write, long delayMillis) {
+            tasks.add(write);
+            delays.add(delayMillis);
+        }
+
+        void runAll() {
+            List<Runnable> due = new java.util.ArrayList<>(tasks);
+            tasks.clear();
+            due.forEach(Runnable::run);
+        }
     }
 
     @Test

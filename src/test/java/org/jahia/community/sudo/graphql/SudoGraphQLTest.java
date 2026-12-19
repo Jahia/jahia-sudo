@@ -6,7 +6,10 @@ import graphql.annotations.annotationTypes.GraphQLName;
 import graphql.annotations.annotationTypes.GraphQLTypeExtension;
 import graphql.schema.DataFetchingEnvironment;
 import org.jahia.community.sudo.admin.Confirmation;
+import org.jahia.community.sudo.admin.FormField;
+import org.jahia.community.sudo.admin.InvalidInputException;
 import org.jahia.community.sudo.admin.SaveOutcome;
+import org.jahia.community.sudo.admin.SaveInput;
 import org.jahia.community.sudo.admin.SaveRequest;
 import org.jahia.community.sudo.admin.SettingsAccessDeniedException;
 import org.jahia.community.sudo.admin.SettingsAdminService;
@@ -231,13 +234,13 @@ public class SudoGraphQLTest {
 
     @Test
     public void aSaveOfAUserWithoutThePermissionIsAPlainRefusal() {
-        when(settingsService().save(eq(request), any())).thenThrow(new SettingsAccessDeniedException());
+        when(settingsService().save(eq(request), any(SaveInput.class))).thenThrow(new SettingsAccessDeniedException());
 
         GqlSudoSettingsInput form = input();
         SudoMutation mutation = new SudoMutation();
 
         DataFetchingException refused = assertThrows(DataFetchingException.class,
-                () -> mutation.saveSettings(form, "rev", null, null, null, environment));
+                () -> mutation.saveSettings(form, "rev", null, null, null, null, environment));
 
         assertEquals("Access denied", refused.getMessage());
     }
@@ -247,18 +250,18 @@ public class SudoGraphQLTest {
         SettingsAdminService settings = settingsService();
         SaveOutcome outcome = mock(SaveOutcome.class);
         when(outcome.getStatus()).thenReturn(SaveOutcome.Status.SAVED);
-        when(settings.save(eq(request), any())).thenReturn(outcome);
+        when(settings.save(eq(request), any(SaveInput.class))).thenReturn(outcome);
 
-        GqlSudoSaveResult result = new SudoMutation().saveSettings(input(), "rev-1", true, false, null, environment);
+        GqlSudoSaveResult result = new SudoMutation().saveSettings(input(), "rev-1", true, false, null, null, environment);
 
-        ArgumentCaptor<SaveRequest> save = ArgumentCaptor.forClass(SaveRequest.class);
-        verify(settings).save(eq(request), save.capture());
+        SaveRequest save = sentRequest(settings);
         assertEquals("SAVED", result.getStatus());
-        assertEquals("rev-1", save.getValue().getRevision());
-        assertEquals(Set.of(Confirmation.ROOT_LOGIN_DENY), save.getValue().getConfirmed());
-        assertEquals(Integer.valueOf(600), save.getValue().getForm().getDurationSeconds());
-        assertEquals("alice", save.getValue().getForm().getRules().get(0).getUsers().get(0));
-        assertEquals("root", save.getValue().getForm().getRules().get(0).getTarget());
+        assertEquals("rev-1", save.getRevision());
+        assertEquals(Set.of(Confirmation.ROOT_LOGIN_DENY), save.getConfirmed());
+        assertEquals(Integer.valueOf(600), save.getForm().getDurationSeconds());
+        assertEquals("alice", save.getForm().getRules().get(0).getUsers().get(0));
+        assertEquals("root", save.getForm().getRules().get(0).getTarget());
+        assertTrue("without the arguments of GraphQL, every field counts as given", save.getOmitted().isEmpty());
     }
 
     @Test
@@ -268,5 +271,78 @@ public class SudoGraphQLTest {
 
         // No value: the form writes an empty value, which the check of the module refuses.
         assertEquals(null, missing.toForm().getDurationSeconds());
+    }
+
+    /** @return what the service reads from the input that the mutation gave it */
+    private SaveRequest sentRequest(SettingsAdminService settings) {
+        ArgumentCaptor<SaveInput> input = ArgumentCaptor.forClass(SaveInput.class);
+        verify(settings).save(eq(request), input.capture());
+        return input.getValue().toRequest();
+    }
+
+    private SettingsAdminService savingService() {
+        SettingsAdminService settings = settingsService();
+        SaveOutcome outcome = mock(SaveOutcome.class);
+        when(outcome.getStatus()).thenReturn(SaveOutcome.Status.INVALID);
+        when(settings.save(eq(request), any(SaveInput.class))).thenReturn(outcome);
+        return settings;
+    }
+
+    @Test
+    public void aNullKeyToRemoveGivesAccessDeniedToAUserWithoutThePermission() {
+        when(settingsService().save(eq(request), any(SaveInput.class))).thenThrow(new SettingsAccessDeniedException());
+        GqlSudoSettingsInput form = input();
+        SudoMutation mutation = new SudoMutation();
+        List<String> withNull = Arrays.asList("rootLogin.clientIpHeader", null);
+
+        DataFetchingException refused = assertThrows(DataFetchingException.class,
+                () -> mutation.saveSettings(form, "rev", null, null, null, withNull, environment));
+
+        assertEquals("Access denied", refused.getMessage());
+    }
+
+    @Test
+    public void aNullItemOrAListTooLongIsInputThatCannotBeRead() {
+        SettingsAdminService settings = savingService();
+        List<String> manyAddresses = java.util.Collections.nCopies(SudoMutation.MAX_LIST_ITEMS + 1, "10.0.0.1");
+        GqlSudoSettingsInput nullRule = new GqlSudoSettingsInput(true, 600, 3, 600, 0,
+                Arrays.asList((GqlSudoRuleInput) null), "allow", null, null, null, false, true);
+        GqlSudoSettingsInput tooMany = new GqlSudoSettingsInput(true, 600, 3, 600, 0, null, "allow", manyAddresses,
+                null, null, false, true);
+        GqlSudoSettingsInput nullUser = new GqlSudoSettingsInput(true, 600, 3, 600, 0,
+                List.of(new GqlSudoRuleInput("admins", Arrays.asList("alice", null), null, "root", List.of("password"))),
+                "allow", null, null, null, false, true);
+
+        SudoMutation mutation = new SudoMutation();
+        mutation.saveSettings(input(), "rev", null, null, null, Arrays.asList((String) null), environment);
+        mutation.saveSettings(nullRule, "rev", null, null, null, null, environment);
+        mutation.saveSettings(tooMany, "rev", null, null, null, null, environment);
+        mutation.saveSettings(nullUser, "rev", null, null, null, null, environment);
+
+        ArgumentCaptor<SaveInput> inputs = ArgumentCaptor.forClass(SaveInput.class);
+        verify(settings, org.mockito.Mockito.times(4)).save(eq(request), inputs.capture());
+        List<String> fields = inputs.getAllValues().stream().map(input -> assertThrows(InvalidInputException.class,
+                input::toRequest).getField()).collect(Collectors.toList());
+        assertEquals(List.of("removeKeys", "rules.0", "allowedIps", "rules.0.users"), fields);
+    }
+
+    @Test
+    public void aFieldThatTheRequestOmitsIsNamedAndAnExplicitNullIsNot() {
+        SettingsAdminService settings = savingService();
+        java.util.Map<String, Object> given = new java.util.HashMap<>();
+        given.put("enabled", true);
+        given.put("rootLogin", "deny");
+        given.put("trustContainerAddress", false);
+        given.put("notifyOnConfigChange", true);
+        given.put("maxAttempts", 3);
+        given.put("clientIpHeader", null);
+        when(environment.getArgument("settings")).thenReturn(given);
+
+        new SudoMutation().saveSettings(input(), "rev", null, null, true, null, environment);
+
+        SaveRequest save = sentRequest(settings);
+        assertEquals(java.util.EnumSet.of(FormField.DURATION, FormField.ATTEMPT_WINDOW, FormField.FACTOR_MIN_AGE,
+                FormField.RULES, FormField.ALLOWED_IPS, FormField.CLIENT_IP_POSITION), save.getOmitted());
+        assertEquals(Set.of(Confirmation.CLIENT_ADDRESS), save.getConfirmed());
     }
 }

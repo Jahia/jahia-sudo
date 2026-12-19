@@ -204,6 +204,8 @@ public class ClusterStateTest {
         now += SudoCluster.TICK_MILLIS;
         node.tick();
         assertFalse("the question cannot leave either, and the audit does not repeat it", node.allowsElevations());
+        assertEquals("a failure that does not last is not yet a node that cannot send", ClusterState.STARTING,
+                node.state());
 
         topic.healSends();
         now += SudoCluster.TICK_MILLIS;
@@ -211,8 +213,24 @@ public class ClusterStateTest {
 
         assertTrue("the question of the node got an answer", node.allowsElevations());
         assertEquals(List.of("WARN sudo: CLUSTER_SEND_FAILED kind=epoch reason=IllegalStateException",
-                "WARN sudo: CLUSTER_UNAVAILABLE reason=SEND_FAILED" + SUSPENDED,
                 "INFO sudo: CLUSTER_AVAILABLE elevations are honoured again on this node"), audit.lines());
+    }
+
+    @Test
+    public void aMessageThatCannotLeaveForTheGraceMakesTheNodeUnavailable() {
+        SudoCluster node = started("node-a");
+        topic.failSends();
+
+        node.publish(ClusterMessage.epoch("node-a", 3L, EpochReason.REVOKE));
+        for (long waited = 0; waited < SudoCluster.SEND_FAILURE_GRACE_MILLIS; waited += SudoCluster.TICK_MILLIS) {
+            assertEquals(ClusterState.STARTING, node.state());
+            now += SudoCluster.TICK_MILLIS;
+            node.tick();
+        }
+
+        assertEquals(ClusterState.UNAVAILABLE, node.state());
+        assertEquals(List.of("WARN sudo: CLUSTER_SEND_FAILED kind=epoch reason=IllegalStateException",
+                "WARN sudo: CLUSTER_UNAVAILABLE reason=SEND_FAILED" + SUSPENDED), audit.lines());
     }
 
     @Test

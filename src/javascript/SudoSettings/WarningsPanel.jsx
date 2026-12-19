@@ -13,6 +13,24 @@ const CLUSTER_WARNINGS = Object.freeze({
     STARTING: 'settings.warnings.clusterStarting'
 });
 
+/** What such a node does with the direct login of root, as the audit and sudo:status name it. */
+const ROOT_LOGIN_WARNINGS = Object.freeze({
+    'open-while-unavailable': 'settings.warnings.rootLoginOpen',
+    'deny-kept': 'settings.warnings.rootLoginKept'
+});
+
+/**
+ * @returns {string} allowed, deny-kept or open-while-unavailable: deny with no allowed address
+ *          opens the login of root while the node grants no elevation, so that root is not locked out
+ */
+export const rootLoginWhileUnavailable = (rootLogin, allowedIps) => {
+    if (rootLogin !== 'deny') {
+        return 'allowed';
+    }
+
+    return allowedIps.length === 0 ? 'open-while-unavailable' : 'deny-kept';
+};
+
 const warningKeyLabel = (t, key) => {
     if (isRuleKey(key)) {
         const [, id, attribute] = key.split('.');
@@ -25,12 +43,15 @@ const warningKeyLabel = (t, key) => {
 
 /**
  * What the module says about the configuration that it reads now: the warnings that sudo:status
- * shows, a node of a cluster that cannot hear the other nodes, and a configuration that no file holds. Each line starts with the word "Warning", so
- * that the colour is never the only sign.
+ * shows, a node of a cluster that cannot hear the other nodes, with what it does with the direct
+ * login of root meanwhile, and a configuration that no file holds. Each line starts with the word
+ * "Warning", so that the colour is never the only sign.
  */
-const WarningsPanel = ({warnings, isFileBacked, clusterState}) => {
+const WarningsPanel = ({warnings, isFileBacked, clusterState, rootLogin, allowedIps}) => {
     const {t} = useTranslation(I18N_NAMESPACE);
     const clusterKey = CLUSTER_WARNINGS[clusterState];
+    const rootLoginState = rootLoginWhileUnavailable(rootLogin, allowedIps);
+    const rootLoginKey = clusterState === 'UNAVAILABLE' ? ROOT_LOGIN_WARNINGS[rootLoginState] : null;
     if (warnings.length === 0 && isFileBacked && !clusterKey) {
         return null;
     }
@@ -45,7 +66,10 @@ const WarningsPanel = ({warnings, isFileBacked, clusterState}) => {
             </Typography>
             <ul className={styles.list}>
                 {clusterKey && (
-                    <li data-sel-role="jahia-sudo-settings-cluster-state">{t(clusterKey)}</li>
+                    <li data-sel-role="jahia-sudo-settings-cluster-state" data-root-login={rootLoginState}>
+                        {t(clusterKey)}
+                        {rootLoginKey && ` ${t(rootLoginKey)}`}
+                    </li>
                 )}
                 {!isFileBacked && (
                     <li data-sel-role="jahia-sudo-settings-not-file-backed">{t('settings.warnings.notFileBacked')}</li>
@@ -64,7 +88,14 @@ WarningsPanel.propTypes = {
     warnings: PropTypes.arrayOf(PropTypes.shape({field: PropTypes.string, code: PropTypes.string,
         message: PropTypes.string})).isRequired,
     isFileBacked: PropTypes.bool.isRequired,
-    clusterState: PropTypes.string
+    clusterState: PropTypes.string,
+    rootLogin: PropTypes.string,
+    allowedIps: PropTypes.arrayOf(PropTypes.string)
+};
+
+WarningsPanel.defaultProps = {
+    rootLogin: 'allow',
+    allowedIps: []
 };
 
 export default WarningsPanel;

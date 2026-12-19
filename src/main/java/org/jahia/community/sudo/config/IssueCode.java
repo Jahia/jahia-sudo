@@ -65,7 +65,9 @@ public enum IssueCode {
      * The file holds this key with an empty value, which the module refuses, and the save would
      * remove it: the person must give a value, remove the key on purpose, or remove its rule.
      */
-    EMPTY_IN_FILE;
+    EMPTY_IN_FILE,
+    /** The input of the settings API cannot be read: a null item, or a list that is too long. */
+    INVALID_INPUT;
 
     private final boolean advisory;
 

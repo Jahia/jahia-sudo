@@ -72,6 +72,7 @@
     "ALREADY_ROOT": "You are already the root account.",
     "NOT_SESSION_AUTHENTICATED": "Your session cannot start an elevation. Sign in again, then try again.",
     "CLUSTER_UNAVAILABLE": "This server cannot reach the other servers of the cluster now, so it grants no elevation. Try again in a minute, or tell your administrator.",
+    "ELEVATION_LIMIT": "You started too many elevations in a short time. Wait a few minutes, then try again.",
     "generic": "The server did not answer. Try again."
   },
   "settings": {
@@ -178,7 +179,9 @@
     "warnings": {
       "title": "Warnings about the settings in use",
       "notFileBacked": "Warning: no file of karaf/etc holds these settings. A change saved here is kept by Karaf only, and can be lost when the module is installed again.",
-      "clusterUnavailable": "Warning: this server cannot hear the other servers of the cluster. It grants and honours no elevation until it hears them again, and Deny is ignored meanwhile.",
+      "clusterUnavailable": "Warning: this server cannot hear the other servers of the cluster. It grants and honours no elevation until it hears them again.",
+      "rootLoginOpen": "Deny is ignored meanwhile: root can sign in directly on this server from any address.",
+      "rootLoginKept": "Deny is kept: root can still sign in directly only from the allowed addresses.",
       "clusterStarting": "Warning: this server waits for the other servers of the cluster. It honours no elevation yet.",
       "line": "Warning: {{key}}: {{text}}",
       "ruleKey": "rule {{id}}, {{attribute}}"
@@ -246,6 +249,12 @@
         "title": "Deny the direct login of root?",
         "text": "After the save, nobody can sign in as root any more, by any means, except from the addresses that you listed. Root is then reached only through an elevation. Scripts that sign in as root stop working.",
         "confirm": "Deny the login of root and save",
+        "cancel": "Go back"
+      },
+      "CLIENT_ADDRESS": {
+        "title": "Compare the allowed addresses of root with another address?",
+        "text": "Root is denied outside a list of addresses. This change of the header, of its place, or of the trust in the address of the container needs a confirmation: it changes which address the allow-list is compared with. If the new address is the one of a proxy, every client behind the proxy can sign in as root.",
+        "confirm": "Use the new address and save",
         "cancel": "Go back"
       },
       "NO_RULE": {

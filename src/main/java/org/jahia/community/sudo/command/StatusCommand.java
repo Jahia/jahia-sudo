@@ -42,9 +42,16 @@ public class StatusCommand implements Action {
                 .append(settings.getAttemptWindowSeconds()).append(" s\n");
         out.append("Minimum age of an authenticator: ").append(settings.getFactorMinAgeSeconds()).append(" s\n");
         out.append("Proofs that can be checked: ").append(elevationService.getProofTypes()).append('\n');
-        describeCluster(elevationService.getClusterState(), out);
+        ClusterState state = elevationService.getClusterState();
         RootLoginSettings rootLogin = settings.getRootLogin();
-        out.append("Direct login of root: ").append(describe(rootLogin)).append('\n');
+        describeCluster(state, rootLogin, out);
+        out.append("Direct login of root: ");
+        if (state == ClusterState.UNAVAILABLE && rootLogin.opensWhileUnavailable()) {
+            out.append("allowed from any address while this node cannot hear the other nodes (the configuration"
+                    + " says: ").append(describe(rootLogin)).append(")\n");
+        } else {
+            out.append(describe(rootLogin)).append('\n');
+        }
         if (rootLogin.isDenied() && !rootLogin.getAllowedIps().isEmpty()) {
             out.append("Address of a client: ").append(rootLogin.getClientAddressSource().describe()).append('\n');
         }
@@ -61,15 +68,26 @@ public class StatusCommand implements Action {
         return out.toString();
     }
 
-    private static void describeCluster(ClusterState state, StringBuilder out) {
+    private static void describeCluster(ClusterState state, RootLoginSettings rootLogin, StringBuilder out) {
         if (state == ClusterState.READY) {
             out.append("Cluster: this node hears the other nodes\n");
         } else if (state == ClusterState.STARTING) {
             out.append("Cluster: this node waits for the other nodes; it honours no elevation yet\n");
         } else if (state == ClusterState.UNAVAILABLE) {
             out.append("WARNING: this node cannot hear the other nodes of the cluster: it grants and honours no"
-                    + " elevation until it hears them again, and rootLogin = deny is ignored meanwhile\n");
+                    + " elevation until it hears them again (root-login=").append(rootLogin.whileUnavailable())
+                    .append(')').append(consequence(rootLogin)).append('\n');
         }
+    }
+
+    /** @return what the state means for the direct login of root, as the audit line names it */
+    private static String consequence(RootLoginSettings rootLogin) {
+        if (!rootLogin.isDenied()) {
+            return "";
+        }
+        return rootLogin.opensWhileUnavailable()
+                ? ": rootLogin = deny is ignored meanwhile, and root can sign in directly from any address"
+                : ": root still signs in directly only from the allowed addresses";
     }
 
     private String describeNotifications(SudoSettings settings) {

@@ -5,6 +5,7 @@ import org.jahia.community.sudo.audit.SudoAudit;
 import org.jahia.community.sudo.cluster.ClusterState;
 import org.jahia.community.sudo.cluster.SudoCluster;
 import org.jahia.community.sudo.config.FilePlaceholders;
+import org.jahia.community.sudo.config.IssueCode;
 import org.jahia.community.sudo.config.SudoSettings;
 import org.osgi.service.cm.ConfigurationAdmin;
 import org.osgi.service.component.annotations.Activate;
@@ -17,8 +18,10 @@ import org.slf4j.LoggerFactory;
 
 import javax.servlet.http.HttpServletRequest;
 import java.io.IOException;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -244,13 +247,23 @@ public class SettingsAdminService {
 
     /**
      * Saves the form, if the configuration did not change since the page read it, if the module
-     * would use each value as it is, and if the request confirms each risky change.
+     * would use each value as it is, and if the request confirms each risky change. The input is
+     * read after the check of the permission: a user without it gets the same refusal for any
+     * input. A field that the request omits keeps the value that the configuration holds.
      *
      * @throws SettingsAccessDeniedException without the permission of the settings
      */
-    public SaveOutcome save(HttpServletRequest request, SaveRequest save) {
+    public SaveOutcome save(HttpServletRequest request, SaveInput input) {
         String user = checkAccess(request, "SAVE");
         String ip = request.getRemoteAddr();
+        SaveRequest save;
+        try {
+            // Read only now: input that cannot be read is refused as invalid, after the check of the permission.
+            save = input.toRequest();
+        } catch (InvalidInputException e) {
+            FieldError error = new FieldError(e.getField(), IssueCode.INVALID_INPUT.name(), e.getMessage());
+            return refusal(new Validation(List.of(error), List.of(), Set.of()), null, user, ip);
+        }
         String written;
         Validation validation;
         synchronized (saveLock) {
@@ -265,13 +278,14 @@ public class SettingsAdminService {
                 SudoAudit.warn("sudo: SETTINGS_SAVE_REFUSED reason=CONFLICT user={} ip={}", user, ip);
                 return SaveOutcome.refused(SaveOutcome.Status.CONFLICT, revision, null);
             }
-            validation = SettingsValidator.validate(save.getForm(), stored.getProperties(), stored.getPlaceholderKeys(),
+            SettingsForm form = save.getForm().keeping(storedForm(stored.getProperties()), save.getOmitted());
+            validation = SettingsValidator.validate(form, stored.getProperties(), stored.getPlaceholderKeys(),
                     save.getConfirmed(), save.getRemoveKeys());
             SaveOutcome refusal = refusal(validation, revision, user, ip);
             if (refusal != null) {
                 return refusal;
             }
-            Map<String, String> merged = ConfigProperties.merge(stored.getProperties(), save.getForm().toProperties());
+            Map<String, String> merged = ConfigProperties.merge(stored.getProperties(), form.toProperties());
             written = ConfigProperties.revision(merged);
             if (written.equals(revision)) {
                 return SaveOutcome.unchanged(revision);
@@ -285,6 +299,11 @@ public class SettingsAdminService {
             }
         }
         return SaveOutcome.saved(written, validation, awaitApplied(written));
+    }
+
+    /** @return the form of the configuration now, as the page shows it: what an omitted field keeps */
+    private static SettingsForm storedForm(Map<String, String> properties) {
+        return SettingsForm.fromProperties(properties, SudoSettings.fromProperties(properties));
     }
 
     /** Tells this node, and the other nodes of a cluster, who saves the revision. */

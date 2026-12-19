@@ -147,7 +147,26 @@ public class SudoClusterTest {
         ignored.ignored("NOT_TEXT");
 
         assertEquals(List.of("WARN sudo: CLUSTER_MESSAGE_IGNORED reason=BAD_FIELD count=1",
-                "WARN sudo: CLUSTER_MESSAGE_IGNORED reason=NOT_TEXT count=3"), audit.lines());
+                "WARN sudo: CLUSTER_MESSAGE_IGNORED reason=NOT_TEXT count=3 reasons=BAD_FIELD:1,NOT_TEXT:1,TOO_LONG:1"),
+                audit.lines());
+    }
+
+    @Test
+    public void countsABoundedNumberOfReasons() {
+        long[] now = {0L};
+        IgnoredMessages ignored = new IgnoredMessages(() -> now[0]);
+        ignored.ignored("FIRST");
+
+        for (int i = 0; i < IgnoredMessages.MAX_REASONS + 5; i++) {
+            ignored.ignored("R" + (char) ('A' + i));
+        }
+        now[0] += IgnoredMessages.WARNING_INTERVAL_MILLIS;
+        ignored.ignored("RA");
+
+        String last = audit.lines().get(1);
+        assertTrue(last, last.startsWith("WARN sudo: CLUSTER_MESSAGE_IGNORED reason=RA count="
+                + (IgnoredMessages.MAX_REASONS + 6) + " reasons=OTHER:5,RA:2,RB:1,"));
+        assertEquals(last, IgnoredMessages.MAX_REASONS + 1, last.substring(last.indexOf("reasons=")).split(",").length);
     }
 
     @Test
@@ -171,8 +190,9 @@ public class SudoClusterTest {
 
         cluster.publish(ClusterMessage.epoch("node-a", 3L, EpochReason.REVOKE));
 
-        assertEquals(List.of("WARN sudo: CLUSTER_SEND_FAILED kind=epoch reason=IllegalStateException",
-                "WARN sudo: CLUSTER_UNAVAILABLE reason=SEND_FAILED every elevation is suspended on this node until it hears the other nodes again"), audit.lines());
+        // The node fails closed at once; it says that it cannot send only once the failures last.
+        assertEquals(List.of("WARN sudo: CLUSTER_SEND_FAILED kind=epoch reason=IllegalStateException"), audit.lines());
+        assertFalse(cluster.allowsElevations());
     }
 
     @Test

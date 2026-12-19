@@ -51,7 +51,7 @@ final class MessageFields {
             case ClusterMessage.FIELD_REVISION:
                 return REVISION.matcher(value).matches();
             case ClusterMessage.FIELD_USER:
-                return kind == MessageKind.FAILURE ? isPath(value) : isName(value);
+                return kind == MessageKind.FAILURE || kind == MessageKind.GRANTED ? isPath(value) : isName(value);
             case ClusterMessage.FIELD_ELEVATIONS:
                 return !parseEnded(value).isEmpty();
             default:
@@ -115,7 +115,7 @@ final class MessageFields {
     }
 
     /** A JCR path of a user: absolute, of a bounded length, with no character that hides text. */
-    private static boolean isPath(String value) {
+    static boolean isPath(String value) {
         return value.length() <= MAX_PATH_LENGTH && value.startsWith("/") && isSafe(value);
     }
 

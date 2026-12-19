@@ -13,7 +13,8 @@ const CODES = ['PROOF_FAILED',
     'DISABLED',
     'ALREADY_ROOT',
     'NOT_SESSION_AUTHENTICATED',
-    'CLUSTER_UNAVAILABLE'];
+    'CLUSTER_UNAVAILABLE',
+    'ELEVATION_LIMIT'];
 
 const keysOf = (object, prefix = '') => Object.entries(object).flatMap(([key, value]) => (
     typeof value === 'object' ? keysOf(value, `${prefix}${key}.`) : [`${prefix}${key}`]

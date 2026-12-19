@@ -69,7 +69,20 @@ public class GqlSudoRuleInput {
         return proofs;
     }
 
-    RuleForm toForm() {
+    /**
+     * @param field the field of this rule in the input, such as rules.0
+     * @throws org.jahia.community.sudo.admin.InvalidInputException for a null item or a list that is too long
+     */
+    RuleForm toForm(String field) {
+        checkList(field + ".users", users);
+        checkList(field + ".groups", groups);
+        checkList(field + ".proofs", proofs);
         return new RuleForm(id, users, groups, target, proofs);
+    }
+
+    private static void checkList(String field, List<String> values) {
+        if (values != null) {
+            SudoMutation.checkList(field, values);
+        }
     }
 }

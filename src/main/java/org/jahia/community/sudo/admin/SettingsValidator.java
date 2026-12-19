@@ -3,6 +3,7 @@ package org.jahia.community.sudo.admin;
 import org.jahia.community.sudo.config.IssueCode;
 import org.jahia.community.sudo.config.SettingsIssue;
 import org.jahia.community.sudo.config.SudoSettings;
+import org.jahia.community.sudo.rootlogin.ClientAddressSource;
 import org.jahia.community.sudo.rootlogin.RootLoginSettings;
 
 import java.util.ArrayList;
@@ -237,7 +238,8 @@ final class SettingsValidator {
 
     /**
      * A risky change needs a confirmation when the save makes it: deny when the file does not say
-     * deny yet, no rule when the module uses a rule now.
+     * deny yet, no rule when the module uses a rule now, and another address to compare with the
+     * allowed addresses while root is denied outside them.
      */
     private static Set<Confirmation> missingConfirmations(SettingsForm form, SudoSettings read,
             Map<String, String> current, Set<Confirmation> confirmed) {
@@ -250,7 +252,45 @@ final class SettingsValidator {
         if (read.getRules().isEmpty() && !SudoSettings.fromProperties(current).getRules().isEmpty()) {
             missing.add(Confirmation.NO_RULE);
         }
+        if (changesTheComparedAddress(form, currentMode, current)) {
+            missing.add(Confirmation.CLIENT_ADDRESS);
+        }
         missing.removeAll(confirmed);
         return missing;
+    }
+
+    /**
+     * While root is denied outside a list of addresses, the header of the address, its position and
+     * the trust in the address of the container say which address the list is compared with. A
+     * change of one of them can let every client match the list, for example when the list holds
+     * the address of the proxy: it needs a confirmation. Allow, or deny with no address, compares
+     * no address, so nothing is asked there.
+     */
+    private static boolean changesTheComparedAddress(SettingsForm form, String currentMode, Map<String, String> current) {
+        boolean isDeniedWithAddresses = RootLoginSettings.MODE_DENY.equals(currentMode)
+                && !RuleReader.split(current.get(RootLoginSettings.KEY_ALLOWED_IPS)).isEmpty();
+        boolean staysDeniedWithAddresses = RootLoginSettings.MODE_DENY.equals(form.getRootLoginMode())
+                && !form.getAllowedIps().isEmpty();
+        if (!isDeniedWithAddresses || !staysDeniedWithAddresses) {
+            return false;
+        }
+        return !header(current.get(ClientAddressSource.KEY_HEADER)).equals(header(form.getClientIpHeader()))
+                || !position(current.get(ClientAddressSource.KEY_POSITION)).equals(position(form.getClientIpPosition()))
+                || isTrue(current.get(ClientAddressSource.KEY_TRUST_CONTAINER)) != form.isTrustContainerAddress();
+    }
+
+    /** @return the name of a header as HTTP compares it: without case and spaces */
+    private static String header(String value) {
+        return value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
+    }
+
+    /** @return the place of the address, with the three ways to write the last one as one */
+    private static String position(String value) {
+        String position = value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
+        return position.isEmpty() || "1".equals(position) ? "last" : position;
+    }
+
+    private static boolean isTrue(String value) {
+        return value != null && "true".equalsIgnoreCase(value.trim());
     }
 }

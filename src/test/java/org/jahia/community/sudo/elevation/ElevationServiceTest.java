@@ -293,6 +293,101 @@ public class ElevationServiceTest {
         assertTrue(service.elevate(request, "password", "s3cret", null).isSuccess());
     }
 
+    // ---------------------------------------------------------------- the budget of grants of a user
+
+    /** The window of the budget with the duration of the tests, 900 s, and two margins of the clock. */
+    private static final long BUDGET_WINDOW_MILLIS = 900_000L + 2 * ElevationService.CLOCK_TOLERANCE_MILLIS;
+
+    @Test
+    public void aLoopOfElevationsAndEndsMeetsTheBudgetOfTheUser() {
+        for (int i = 0; i < Revocation.MAX_GRANTS; i++) {
+            assertTrue("grant " + i, service.elevate(request, "password", "s3cret", null).isSuccess());
+            assertTrue(service.drop(request).isSuccess());
+        }
+
+        ElevationResult refused;
+        AuditTrail trail = AuditTrail.open();
+        try {
+            refused = service.elevate(request, "password", "s3cret", null);
+            assertEquals(List.of("WARN sudo: REFUSED reason=ELEVATION_LIMIT user=alice path=/users/ab/alice target=root"
+                    + " proof=password ip=192.0.2.10"), trail.lines());
+        } finally {
+            trail.close();
+        }
+
+        assertEquals(ElevationError.ELEVATION_LIMIT, refused.getError());
+        assertTrue(sessionAttributes.isEmpty());
+        verify(passwordVerifier, times(Revocation.MAX_GRANTS)).verify(any(), anyString(), anyLong());
+    }
+
+    @Test
+    public void aFewElevationsInAFewMinutesAreNeverRefused() {
+        for (int i = 0; i < 6; i++) {
+            assertTrue(service.elevate(request, "password", "s3cret", null).isSuccess());
+            assertTrue(service.drop(request).isSuccess());
+            now += 60_000L;
+        }
+    }
+
+    @Test
+    public void theBudgetComesBackWhenItsWindowHasPassed() {
+        for (int i = 0; i < Revocation.MAX_GRANTS; i++) {
+            service.elevate(request, "password", "s3cret", null);
+            service.drop(request);
+        }
+        now += BUDGET_WINDOW_MILLIS;
+
+        assertTrue(service.elevate(request, "password", "s3cret", null).isSuccess());
+    }
+
+    @Test
+    public void aProofThatFailsTakesNoGrantOfTheBudget() {
+        for (int i = 0; i < Revocation.MAX_GRANTS; i++) {
+            assertEquals(ElevationError.PROOF_FAILED, service.elevate(request, "password", "wrong", null).getError());
+            now += 600_000L;
+        }
+        now -= 600_000L * Revocation.MAX_GRANTS;
+
+        for (int i = 0; i < Revocation.MAX_GRANTS; i++) {
+            assertTrue(service.elevate(request, "password", "s3cret", null).isSuccess());
+            service.drop(request);
+        }
+    }
+
+    @Test
+    public void theBudgetOfOneUserLeavesTheElevationOfAnotherUserValid() {
+        JahiaUser bob = user("bob", "/users/cd/bob", false);
+        JCRUserNode bobNode = mock(JCRUserNode.class);
+        when(bobNode.getPath()).thenReturn("/users/cd/bob");
+        when(userManager.lookupUserByPath("/users/cd/bob")).thenReturn(bobNode);
+        when(passwordVerifier.verify(eq(bobNode), eq("b0b"), anyLong())).thenReturn(true);
+        service.configure(rules("rule.admins.users", "alice, bob"));
+        Map<String, Object> bobAttributes = new HashMap<>();
+        HttpServletRequest bobRequest = requestOf(bob, bobAttributes);
+        assertTrue(service.elevate(bobRequest, "password", "b0b", null).isSuccess());
+
+        for (int i = 0; i <= Revocation.MAX_GRANTS; i++) {
+            service.elevate(request, "password", "s3cret", null);
+            service.drop(request);
+        }
+
+        assertTrue("one user cannot end the elevation of another", service.resolve(bobRequest, bob).isPresent());
+        assertEquals(ElevationError.ELEVATION_LIMIT, service.elevate(request, "password", "s3cret", null).getError());
+    }
+
+    private static HttpServletRequest requestOf(JahiaUser user, Map<String, Object> attributes) {
+        HttpSession other = mock(HttpSession.class);
+        when(other.getAttribute(anyString())).thenAnswer(i -> attributes.get(i.<String>getArgument(0)));
+        doAnswer(i -> attributes.put(i.getArgument(0), i.getArgument(1))).when(other).setAttribute(anyString(), any());
+        doAnswer(i -> attributes.remove(i.<String>getArgument(0))).when(other).removeAttribute(anyString());
+        when(other.getCreationTime()).thenReturn(SESSION_STARTED_AT);
+        HttpServletRequest otherRequest = mock(HttpServletRequest.class);
+        when(otherRequest.getSession(false)).thenReturn(other);
+        when(otherRequest.getRemoteAddr()).thenReturn("192.0.2.20");
+        when(otherRequest.getAttribute(SudoConstants.REQUEST_ATTR_SESSION_USER)).thenReturn(user);
+        return otherRequest;
+    }
+
     @Test
     public void refusesAUserThatNoRuleAllowsEvenWithAValidProof() {
         service.configure(rules("rule.admins.users", "carol"));

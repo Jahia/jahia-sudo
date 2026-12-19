@@ -135,7 +135,40 @@ public class SudoCommandsTest {
         String output = String.valueOf(command.execute());
 
         assertTrue(output, output.contains("WARNING: this node cannot hear the other nodes of the cluster: it grants"
-                + " and honours no elevation until it hears them again, and rootLogin = deny is ignored meanwhile"));
+                + " and honours no elevation until it hears them again (root-login=allowed)"));
+    }
+
+    private String statusWhileUnavailable(String... rootLogin) {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put("rule.admins.groups", "sudoers");
+        for (int i = 0; i < rootLogin.length; i += 2) {
+            properties.put(rootLogin[i], rootLogin[i + 1]);
+        }
+        SudoSettings settings = SudoSettings.fromProperties(properties);
+        when(service.getSettings()).thenReturn(settings);
+        when(service.getClusterState()).thenReturn(ClusterState.UNAVAILABLE);
+        StatusCommand command = new StatusCommand();
+        command.setElevationService(service);
+        return String.valueOf(command.execute());
+    }
+
+    @Test
+    public void statusSaysThatDenyWithAllowedAddressesIsKeptWhileThisNodeCannotHearTheOthers() {
+        String output = statusWhileUnavailable("rootLogin", "deny", "rootLogin.allowedIps", "10.0.0.0/8");
+
+        assertTrue(output, output.contains("until it hears them again (root-login=deny-kept): root still signs in"
+                + " directly only from the allowed addresses"));
+        assertTrue(output, output.contains("Direct login of root: denied, except from [10.0.0.0/8]"));
+    }
+
+    @Test
+    public void statusSaysLoudlyThatDenyWithNoAddressIsOpenWhileThisNodeCannotHearTheOthers() {
+        String output = statusWhileUnavailable("rootLogin", "deny");
+
+        assertTrue(output, output.contains("until it hears them again (root-login=open-while-unavailable): rootLogin"
+                + " = deny is ignored meanwhile, and root can sign in directly from any address"));
+        assertTrue(output, output.contains("Direct login of root: allowed from any address while this node cannot"
+                + " hear the other nodes (the configuration says: denied from every address)"));
     }
 
     @Test

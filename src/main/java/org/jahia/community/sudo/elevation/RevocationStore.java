@@ -1,23 +1,28 @@
 package org.jahia.community.sudo.elevation;
 
+import org.jahia.community.sudo.cluster.ClusterMessage;
 import org.jahia.community.sudo.cluster.EndedElevation;
 import org.jahia.community.sudo.config.KarafDataFile;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Keeps the revocation epoch of the node, and the revision of the settings that it last read, in
  * {@code karaf/data/jahia-sudo/revocation.properties}: a restart of the node keeps the revocations
  * that it knew, and tells it whether the settings changed while it was stopped. The file also keeps
  * the elevations that the node knows to be ended one by one, as {@code ended.<id>=<expiry>.<epoch>}:
- * a restart does not forget them, and they fail with the epoch when the file cannot be written.
+ * a restart does not forget them, and they fail with the epoch when the file cannot be written. It
+ * keeps the recent grants of each real user too, as {@code granted.<path>=<instant>,...}: a restart
+ * does not give a user its budget of grants back.
  */
 class RevocationStore {
 
@@ -25,9 +30,12 @@ class RevocationStore {
     static final String KEY_EPOCH = "epoch";
     static final String KEY_SETTINGS = "settings";
     static final String PREFIX_ENDED = "ended.";
+    static final String PREFIX_GRANTED = "granted.";
     private static final Pattern EPOCH = Pattern.compile("\\d{1,19}");
     private static final Pattern REVISION = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern ENDED_VALUE = Pattern.compile("(\\d{1,19})\\.(\\d{1,19})");
+    private static final Pattern INSTANT = Pattern.compile("\\d{1,19}");
+    private static final String LIST_SEPARATOR = ",";
 
     private final KarafDataFile file;
 
@@ -59,7 +67,8 @@ class RevocationStore {
             throw new IOException("The file " + FILE_NAME + " holds a value that is not valid");
         }
         try {
-            return Optional.of(new Kept(Long.parseLong(epoch), settings, readEnded(values.get())));
+            return Optional.of(new Kept(Long.parseLong(epoch), settings, readEnded(values.get()),
+                    readGrants(values.get())));
         } catch (IllegalArgumentException e) {
             // covers NumberFormatException: a number beyond the largest long
             throw new IOException("The file " + FILE_NAME + " holds a number that is not valid", e);
@@ -83,17 +92,47 @@ class RevocationStore {
         return ended;
     }
 
-    void write(long epoch, String settings) throws IOException {
-        write(epoch, settings, List.of());
+    /**
+     * @throws IllegalArgumentException when a user is not a valid path, when an instant is not valid,
+     *                                  or when there are too many users or instants
+     */
+    private static Map<String, List<Long>> readGrants(Map<String, String> values) {
+        Map<String, List<Long>> grants = new TreeMap<>();
+        values.forEach((key, value) -> {
+            if (!key.startsWith(PREFIX_GRANTED)) {
+                return;
+            }
+            String user = key.substring(PREFIX_GRANTED.length());
+            String[] items = value.split(LIST_SEPARATOR, -1);
+            if (!ClusterMessage.isUserPath(user) || items.length > Revocation.MAX_GRANTS
+                    || grants.size() >= Revocation.MAX_GRANT_USERS) {
+                throw new IllegalArgumentException("Invalid or too many grants");
+            }
+            List<Long> times = new ArrayList<>();
+            for (String item : items) {
+                if (!INSTANT.matcher(item).matches()) {
+                    throw new IllegalArgumentException("Invalid instant of a grant");
+                }
+                times.add(Long.parseLong(item));
+            }
+            grants.put(user, times);
+        });
+        return grants;
     }
 
-    /** @param ended the elevations that the node knows to be ended one by one */
-    void write(long epoch, String settings, List<EndedElevation> ended) throws IOException {
+    void write(long epoch, String settings) throws IOException {
+        write(new Kept(epoch, settings, List.of(), Map.of()));
+    }
+
+    /** Writes what the node knows: its epoch, the elevations ended one by one and the recent grants. */
+    void write(Kept state) throws IOException {
         Map<String, String> values = new TreeMap<>();
-        values.put(KEY_EPOCH, Long.toString(epoch));
-        values.put(KEY_SETTINGS, settings);
-        ended.forEach(elevation -> values.put(PREFIX_ENDED + elevation.getId(),
+        values.put(KEY_EPOCH, Long.toString(state.getEpoch()));
+        values.put(KEY_SETTINGS, state.getSettings());
+        state.getEnded().forEach(elevation -> values.put(PREFIX_ENDED + elevation.getId(),
                 elevation.getExpiresAt() + "." + elevation.getEpoch()));
+        state.getGrants().forEach((user, times) -> values.put(PREFIX_GRANTED + user,
+                times.stream().map(String::valueOf).collect(Collectors.joining(LIST_SEPARATOR))));
         file.write(values, "The revocations that the sudo module knows. Do not edit.");
     }
 
@@ -107,11 +146,15 @@ class RevocationStore {
         private final long epoch;
         private final String settings;
         private final List<EndedElevation> ended;
+        private final Map<String, List<Long>> grants;
 
-        Kept(long epoch, String settings, List<EndedElevation> ended) {
+        Kept(long epoch, String settings, List<EndedElevation> ended, Map<String, List<Long>> grants) {
             this.epoch = epoch;
             this.settings = settings;
             this.ended = List.copyOf(ended);
+            Map<String, List<Long>> copy = new TreeMap<>();
+            grants.forEach((user, times) -> copy.put(user, List.copyOf(times)));
+            this.grants = Collections.unmodifiableMap(copy);
         }
 
         long getEpoch() {
@@ -126,6 +169,11 @@ class RevocationStore {
         /** @return the elevations that the node knew to be ended one by one */
         List<EndedElevation> getEnded() {
             return ended;
+        }
+
+        /** @return the recent grants of each real user, by path */
+        Map<String, List<Long>> getGrants() {
+            return grants;
         }
     }
 }

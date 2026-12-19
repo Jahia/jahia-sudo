@@ -400,6 +400,116 @@ public class SettingsAdminServiceTest {
         assertTrue(line, line.matches(".*, \\(\\+\\d+ more\\)]$"));
     }
 
+    // ---------------------------------------------------------------- C2-5: input that cannot be read
+
+    @Test
+    public void anInputThatCannotBeReadIsRefusedForAccessFirstToAUserWithoutThePermission() {
+        when(access.isAllowed()).thenReturn(false);
+        when(access.currentUserName()).thenReturn("bob");
+        boolean[] read = {false};
+        SaveInput malformed = () -> {
+            read[0] = true;
+            throw new InvalidInputException("removeKeys", "An item of the list is null");
+        };
+
+        assertThrows(SettingsAccessDeniedException.class, () -> service.save(request, malformed));
+
+        assertFalse("the input is not read before the access check", read[0]);
+        assertEquals(List.of("WARN sudo: SETTINGS_SAVE_REFUSED reason=FORBIDDEN user=bob ip=192.0.2.10"), audit.lines());
+    }
+
+    @Test
+    public void anInputThatCannotBeReadIsInvalidForAUserWithThePermission() {
+        SaveInput malformed = () -> {
+            throw new InvalidInputException("removeKeys", "An item of the list is null");
+        };
+
+        SaveOutcome outcome = service.save(request, malformed);
+
+        assertEquals(SaveOutcome.Status.INVALID, outcome.getStatus());
+        assertEquals("removeKeys INVALID_INPUT", outcome.getErrors().get(0).toString());
+        assertEquals(0, store.writes);
+        assertEquals(List.of("WARN sudo: SETTINGS_SAVE_REFUSED reason=INVALID user=root ip=192.0.2.10"
+                + " fields=[removeKeys INVALID_INPUT]"), audit.lines());
+    }
+
+    // ---------------------------------------------------------------- C2-6: omitted fields and the address of a client
+
+    private static final String HEADER = "rootLogin.clientIpHeader";
+    private static final String POSITION = "rootLogin.clientIpPosition";
+
+    /** The file denies root except from one address, read in the header of the proxy. */
+    private void denyWithAnAddress() {
+        Map<String, String> denied = new TreeMap<>(store.properties);
+        denied.put("rootLogin", "deny");
+        denied.put("rootLogin.allowedIps", "10.0.0.0/24");
+        denied.put(HEADER, "X-Real-IP");
+        denied.put("elevation.durationSeconds", "600");
+        store.editFile(denied);
+    }
+
+    private static SettingsForm.Builder deniedForm() {
+        return form().rootLoginMode("deny").allowedIps(List.of("10.0.0.0/24")).durationSeconds(600);
+    }
+
+    private SaveOutcome saveOmitting(SettingsForm.Builder form, java.util.Set<FormField> omitted,
+            Confirmation... confirmed) throws IOException {
+        EnumSet<Confirmation> set = EnumSet.noneOf(Confirmation.class);
+        set.addAll(List.of(confirmed));
+        return service.save(request, new SaveRequest(form.build(), revision(), set, java.util.Set.of(), omitted));
+    }
+
+    @Test
+    public void aFieldThatTheApiOmitsKeepsItsStoredValue() throws IOException {
+        denyWithAnAddress();
+
+        // The caller sends only what it changes: the header, the duration and the rules are omitted.
+        SaveOutcome outcome = saveOmitting(SettingsForm.builder().rootLoginMode("deny")
+                        .allowedIps(List.of("10.0.0.0/24")).maxAttempts(5).durationSeconds(null),
+                EnumSet.of(FormField.DURATION, FormField.RULES, FormField.CLIENT_IP_HEADER, FormField.CLIENT_IP_POSITION));
+
+        assertEquals(SaveOutcome.Status.SAVED, outcome.getStatus());
+        assertEquals("X-Real-IP", store.properties.get(HEADER));
+        assertEquals("600", store.properties.get("elevation.durationSeconds"));
+        assertEquals("alice", store.properties.get("rule.admins.users"));
+        assertEquals("5", store.properties.get("elevation.maxAttempts"));
+    }
+
+    @Test
+    public void aRemovalOfTheHeaderUnderDenyWithAddressesNeedsAConfirmation() throws IOException {
+        denyWithAnAddress();
+
+        SaveOutcome refused = save(deniedForm().clientIpHeader(""));
+        SaveOutcome confirmed = save(deniedForm().clientIpHeader(""), Confirmation.CLIENT_ADDRESS);
+
+        assertEquals(SaveOutcome.Status.CONFIRMATION_REQUIRED, refused.getStatus());
+        assertEquals(EnumSet.of(Confirmation.CLIENT_ADDRESS), refused.getConfirmations());
+        assertEquals(SaveOutcome.Status.SAVED, confirmed.getStatus());
+        assertNull(store.properties.get(HEADER));
+    }
+
+    @Test
+    public void aChangeOfTheHeaderOrOfItsPositionUnderDenyWithAddressesNeedsAConfirmation() throws IOException {
+        denyWithAnAddress();
+
+        assertEquals(EnumSet.of(Confirmation.CLIENT_ADDRESS),
+                save(deniedForm().clientIpHeader("X-Client-IP")).getConfirmations());
+        assertEquals(EnumSet.of(Confirmation.CLIENT_ADDRESS),
+                save(deniedForm().clientIpHeader("X-Real-IP").clientIpPosition("first")).getConfirmations());
+        assertEquals("the same header, written in another case, reads the same address", SaveOutcome.Status.SAVED,
+                save(deniedForm().clientIpHeader("x-real-ip").clientIpPosition("last")).getStatus());
+        assertEquals("x-real-ip", store.properties.get(HEADER));
+        assertEquals("last", store.properties.get(POSITION));
+    }
+
+    @Test
+    public void aChangeOfTheHeaderWhereRootIsNotDeniedWithAddressesNeedsNoConfirmation() throws IOException {
+        SaveOutcome outcome = save(form().clientIpHeader("X-Real-IP"));
+
+        assertEquals(SaveOutcome.Status.SAVED, outcome.getStatus());
+        assertTrue(outcome.getConfirmations().isEmpty());
+    }
+
     @Test
     public void refusesASaveThatWouldReplaceAPlaceholderOfTheFileAndKeepsItWhenTheValueStays() throws IOException {
         store.properties.put("rule.admins.users", "alice,bob");

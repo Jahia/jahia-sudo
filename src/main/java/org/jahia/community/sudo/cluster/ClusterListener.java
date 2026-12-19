@@ -29,6 +29,14 @@ public interface ClusterListener {
         // nothing to do by default
     }
 
+    /**
+     * @return what the node does with the direct login of root while it cannot hear the other
+     *         nodes, for the audit line that says so; null when this listener does not decide it
+     */
+    default String rootLoginWhileUnavailable() {
+        return null;
+    }
+
     /** The clock of the node: about every 5 seconds. */
     default void onTick() {
         // nothing to do by default

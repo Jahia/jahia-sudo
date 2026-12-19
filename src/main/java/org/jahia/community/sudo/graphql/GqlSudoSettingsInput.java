@@ -4,6 +4,7 @@ import graphql.annotations.annotationTypes.GraphQLDescription;
 import graphql.annotations.annotationTypes.GraphQLField;
 import graphql.annotations.annotationTypes.GraphQLName;
 import graphql.annotations.annotationTypes.GraphQLNonNull;
+import org.jahia.community.sudo.admin.InvalidInputException;
 import org.jahia.community.sudo.admin.RuleForm;
 import org.jahia.community.sudo.admin.SettingsForm;
 
@@ -11,11 +12,14 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Every key of the configuration, for a save. A save replaces the whole configuration that the
- * module reads, so every field is given. GraphQL names the input type InputSudoSettingsForm.
+ * The keys of the configuration, for a save. The fields enabled, rootLogin, trustContainerAddress
+ * and notifyOnConfigChange are required. Another field that the request omits keeps the value of
+ * the configuration; an explicit null or empty value removes it. GraphQL names the input type
+ * InputSudoSettingsForm.
  */
 @GraphQLName("SudoSettingsForm")
-@GraphQLDescription("Every key of the configuration of the module, to save")
+@GraphQLDescription("The keys of the configuration of the module, to save. A field that the request omits keeps the"
+        + " value of the configuration")
 public class GqlSudoSettingsInput {
 
     private final Values values;
@@ -48,35 +52,35 @@ public class GqlSudoSettingsInput {
 
     @GraphQLField
     @GraphQLName("durationSeconds")
-    @GraphQLDescription("Key elevation.durationSeconds, in seconds (30 to 3600); a save without a value is refused")
+    @GraphQLDescription("Key elevation.durationSeconds, in seconds (30 to 3600); omitted: kept; null: refused")
     public Integer getDurationSeconds() {
         return values.durationSeconds;
     }
 
     @GraphQLField
     @GraphQLName("maxAttempts")
-    @GraphQLDescription("Key elevation.maxAttempts (1 to 10); a save without a value is refused")
+    @GraphQLDescription("Key elevation.maxAttempts (1 to 10); omitted: kept; null: refused")
     public Integer getMaxAttempts() {
         return values.maxAttempts;
     }
 
     @GraphQLField
     @GraphQLName("attemptWindowSeconds")
-    @GraphQLDescription("Key elevation.attemptWindowSeconds, in seconds (60 to 86400); a save without a value is refused")
+    @GraphQLDescription("Key elevation.attemptWindowSeconds, in seconds (60 to 86400); omitted: kept; null: refused")
     public Integer getAttemptWindowSeconds() {
         return values.attemptWindowSeconds;
     }
 
     @GraphQLField
     @GraphQLName("factorMinAgeSeconds")
-    @GraphQLDescription("Key proof.factorMinAgeSeconds, in seconds (0 to 2592000); a save without a value is refused")
+    @GraphQLDescription("Key proof.factorMinAgeSeconds, in seconds (0 to 2592000); omitted: kept; null: refused")
     public Integer getFactorMinAgeSeconds() {
         return values.factorMinAgeSeconds;
     }
 
     @GraphQLField
     @GraphQLName("rules")
-    @GraphQLDescription("The rules; a rule that is not in the list is removed")
+    @GraphQLDescription("The rules; omitted: kept; a rule that is not in a given list is removed")
     public List<GqlSudoRuleInput> getRules() {
         return values.rules;
     }
@@ -91,21 +95,21 @@ public class GqlSudoSettingsInput {
 
     @GraphQLField
     @GraphQLName("allowedIps")
-    @GraphQLDescription("Key rootLogin.allowedIps: addresses and CIDR blocks")
+    @GraphQLDescription("Key rootLogin.allowedIps: addresses and CIDR blocks; omitted: kept; null or empty: removed")
     public List<String> getAllowedIps() {
         return values.allowedIps;
     }
 
     @GraphQLField
     @GraphQLName("clientIpHeader")
-    @GraphQLDescription("Key rootLogin.clientIpHeader; empty or omitted for the address of the peer")
+    @GraphQLDescription("Key rootLogin.clientIpHeader; omitted: kept; null or empty: removed, for the address of the peer")
     public String getClientIpHeader() {
         return values.clientIpHeader;
     }
 
     @GraphQLField
     @GraphQLName("clientIpPosition")
-    @GraphQLDescription("Key rootLogin.clientIpPosition: first, last or N; empty or omitted for last")
+    @GraphQLDescription("Key rootLogin.clientIpPosition: first, last or N; omitted: kept; null or empty: removed, for last")
     public String getClientIpPosition() {
         return values.clientIpPosition;
     }
@@ -126,11 +130,25 @@ public class GqlSudoSettingsInput {
         return values.notifyOnConfigChange;
     }
 
-    /** @return the form that the module checks and saves */
+    /**
+     * @return the form that the module checks and saves
+     * @throws InvalidInputException for a null item or a list that is
+     *         too long: the service reads the form after the check of the permission
+     */
     SettingsForm toForm() {
         List<RuleForm> rules = new ArrayList<>();
         if (values.rules != null) {
-            values.rules.forEach(rule -> rules.add(rule.toForm()));
+            SudoMutation.checkSize("rules", values.rules);
+            for (int index = 0; index < values.rules.size(); index++) {
+                GqlSudoRuleInput rule = values.rules.get(index);
+                if (rule == null) {
+                    throw new InvalidInputException("rules." + index, "The rule is null");
+                }
+                rules.add(rule.toForm("rules." + index));
+            }
+        }
+        if (values.allowedIps != null) {
+            SudoMutation.checkList("allowedIps", values.allowedIps);
         }
         return SettingsForm.builder()
                 .enabled(Boolean.TRUE.equals(values.enabled))

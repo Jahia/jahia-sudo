@@ -132,7 +132,8 @@ describe('ElevateDialog - a refusal', () => {
         ['ALREADY_ROOT', 'You are already the root account.'],
         ['NOT_SESSION_AUTHENTICATED', 'Your session cannot start an elevation. Sign in again, then try again.'],
         ['CLUSTER_UNAVAILABLE', 'This server cannot reach the other servers of the cluster now, so it grants no' +
-            ' elevation. Try again in a minute, or tell your administrator.']
+            ' elevation. Try again in a minute, or tell your administrator.'],
+        ['ELEVATION_LIMIT', 'You started too many elevations in a short time. Wait a few minutes, then try again.']
     ])('%s keeps the dialog open, announces the reason and empties the field', async (code, message) => {
         const user = userEvent.setup();
         renderDialog({answers: [answer(false, code)]});

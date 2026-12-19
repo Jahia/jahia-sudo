@@ -150,6 +150,8 @@ public class ElevationClusterTest {
         service.setCluster(cluster);
         service.setAckWaitMillis(ACK_WAIT_MILLIS);
         service.setRevocationStore(new RevocationStore(new KarafDataFile(store)));
+        // The tests read the file at once: the state is written in the thread that changes it.
+        service.setWriteScheduler(Revocation.WriteScheduler.INLINE);
         service.activate(properties);
         return service;
     }
@@ -420,8 +422,10 @@ public class ElevationClusterTest {
 
         assertFalse(isElevatedOn(nodeA));
         assertFalse(isElevatedOn(nodeB));
-        assertTrue(audit.lines().contains("WARN sudo: ENDED_LIST_FULL size=" + Revocation.MAX_ENDED
-                + " every elevation is ended instead of forgetting an ended one"));
+        // The line names the users with the most grants: alice elevated once, and both nodes heard of it.
+        assertTrue(audit.lines().toString(), audit.lines().contains("WARN sudo: ENDED_LIST_FULL size="
+                + Revocation.MAX_ENDED + " every elevation is ended instead of forgetting an ended one"
+                + " largest-grants=" + ALICE_PATH + ":1"));
         assertTrue(audit.lines().toString(), audit.lines().stream().anyMatch(line ->
                 line.startsWith("INFO sudo: ELEVATIONS_ENDED via=cluster node=node-") && line.contains("reason=list_full")));
         assertTrue("a new elevation works", nodeA.elevate(request, "password", "s3cret", null).isSuccess());
@@ -702,6 +706,53 @@ public class ElevationClusterTest {
                 topic.sent().get(topic.sent().size() - 1));
     }
 
+    // ---------------------------------------------------------------- the budget of grants of a user
+
+    @Test
+    public void aUserWhoGoesFromNodeToNodeMeetsOneBudget() {
+        for (int i = 0; i < Revocation.MAX_GRANTS; i++) {
+            ElevationService node = i % 2 == 0 ? nodeA : nodeB;
+            assertTrue("grant " + i, node.elevate(request, "password", "s3cret", null).isSuccess());
+            node.drop(request);
+        }
+
+        assertEquals(ElevationError.ELEVATION_LIMIT, nodeA.elevate(request, "password", "s3cret", null).getError());
+        assertEquals(ElevationError.ELEVATION_LIMIT, nodeB.elevate(request, "password", "s3cret", null).getError());
+    }
+
+    @Test
+    public void eachGrantSendsOneSmallMessageWithThePathOfTheUser() {
+        int before = topic.sent().size();
+
+        nodeA.elevate(request, "password", "s3cret", null);
+
+        assertEquals(before + 1, topic.sent().size());
+        assertEquals("sudo1;kind=granted;node=node-a;user=%2Fusers%2Fab%2Falice",
+                topic.sent().get(topic.sent().size() - 1));
+    }
+
+    @Test
+    public void theBudgetOfAUserSurvivesARestartOfTheNode() {
+        for (int i = 0; i < Revocation.MAX_GRANTS; i++) {
+            nodeA.elevate(request, "password", "s3cret", null);
+            nodeA.drop(request);
+        }
+        nodeA.deactivate();
+
+        ElevationService restarted = start("node-a", true, storeOfA, settings());
+
+        assertEquals(ElevationError.ELEVATION_LIMIT,
+                restarted.elevate(request, "password", "s3cret", null).getError());
+    }
+
+    @Test
+    public void aGrantOfAnotherNodeWithAPathThatIsNotValidIsIgnored() {
+        topic.deliver("sudo1;kind=granted;node=node-x;user=alice");
+
+        assertTrue(nodeA.elevate(request, "password", "s3cret", null).isSuccess());
+        assertTrue(audit.lines().contains("WARN sudo: CLUSTER_MESSAGE_IGNORED reason=BAD_FIELD count=1"));
+    }
+
     // ---------------------------------------------------------------- messages are input
 
     @Test
@@ -854,6 +905,90 @@ public class ElevationClusterTest {
         assertTrue("the settings stay as they are", nodeB.getSettings().getRootLogin().isDenied());
     }
 
+    private static final String SUSPENDED = " every elevation is suspended on this node until it hears the other"
+            + " nodes again";
+
+    @Test
+    public void aNodeThatCannotListenKeepsDenyWithItsAllowedAddresses() {
+        // Root can still sign in from an allowed address: nobody is locked out, so deny stays.
+        nodeB.configure(settings("rootLogin", "deny", "rootLogin.allowedIps", "10.0.0.0/24"));
+
+        clusters.get("node-b").unbindTopic(topic);
+
+        assertEquals(ClusterState.UNAVAILABLE, nodeB.getClusterState());
+        assertTrue(nodeB.getRootLogin().isDenied());
+        assertEquals(List.of("10.0.0.0/24"), nodeB.getRootLogin().getAllowedIps().getEntries());
+        assertTrue(audit.lines().toString(), audit.lines().contains(
+                "WARN sudo: CLUSTER_UNAVAILABLE reason=NO_TOPIC_SERVICE root-login=deny-kept" + SUSPENDED));
+    }
+
+    @Test
+    public void aNodeThatCannotListenOpensTheLoginOfRootOnlyForDenyWithNoAllowedAddressAndSaysSo() {
+        nodeB.configure(settings("rootLogin", "deny"));
+
+        clusters.get("node-b").unbindTopic(topic);
+
+        assertFalse(nodeB.getRootLogin().isDenied());
+        assertTrue(audit.lines().toString(), audit.lines().contains(
+                "WARN sudo: CLUSTER_UNAVAILABLE reason=NO_TOPIC_SERVICE root-login=open-while-unavailable" + SUSPENDED));
+    }
+
+    @Test
+    public void aNodeThatCannotListenWhereRootMaySignInSaysSo() {
+        clusters.get("node-b").unbindTopic(topic);
+
+        assertTrue(audit.lines().toString(), audit.lines().contains(
+                "WARN sudo: CLUSTER_UNAVAILABLE reason=NO_TOPIC_SERVICE root-login=allowed" + SUSPENDED));
+    }
+
+    @Test
+    public void aMessageThatCannotLeaveSuspendsTheElevationsAtOnceAndOpensRootOnlyWhenTheFailuresLast() {
+        // A change of the settings ends every elevation: the elevation comes after it.
+        nodeB.configure(settings("rootLogin", "deny"));
+        nodeA.configure(settings("rootLogin", "deny"));
+        nodeA.elevate(request, "password", "s3cret", null);
+        SudoCluster clusterOfB = clusters.get("node-b");
+        topic.failSends();
+
+        clusterOfB.publish(ClusterMessage.sync("node-b"));
+
+        assertFalse("fail closed at the first failure", isElevatedOn(nodeB));
+        assertEquals(ClusterState.STARTING, nodeB.getClusterState());
+        assertTrue("one failure does not open the login of root", nodeB.getRootLogin().isDenied());
+        for (long waited = 0; waited < SudoCluster.SEND_FAILURE_GRACE_MILLIS - SudoCluster.TICK_MILLIS;
+                waited += SudoCluster.TICK_MILLIS) {
+            now += SudoCluster.TICK_MILLIS;
+            clusterOfB.tick();
+            assertEquals(ClusterState.STARTING, nodeB.getClusterState());
+        }
+        now += SudoCluster.TICK_MILLIS;
+        clusterOfB.tick();
+        assertEquals("the failures lasted: the node cannot send", ClusterState.UNAVAILABLE, nodeB.getClusterState());
+        assertFalse(nodeB.getRootLogin().isDenied());
+        assertTrue(audit.lines().toString(), audit.lines().contains(
+                "WARN sudo: CLUSTER_UNAVAILABLE reason=SEND_FAILED root-login=open-while-unavailable" + SUSPENDED));
+    }
+
+    @Test
+    public void aMessageThatLeavesAgainWithinTheGraceKeepsDenyAndHonoursTheElevationsAgain() {
+        // A change of the settings ends every elevation: the elevation comes after it.
+        nodeB.configure(settings("rootLogin", "deny"));
+        nodeA.configure(settings("rootLogin", "deny"));
+        nodeA.elevate(request, "password", "s3cret", null);
+        SudoCluster clusterOfB = clusters.get("node-b");
+        topic.failSends();
+        clusterOfB.publish(ClusterMessage.sync("node-b"));
+        now += Revocation.SYNC_REPLY_INTERVAL_MILLIS;
+
+        topic.healSends();
+        clusterOfB.tick();
+
+        assertEquals(ClusterState.READY, nodeB.getClusterState());
+        assertTrue(isElevatedOn(nodeB));
+        assertTrue(nodeB.getRootLogin().isDenied());
+        assertTrue(audit.lines().toString(), audit.lines().stream().noneMatch(line -> line.contains("CLUSTER_UNAVAILABLE")));
+    }
+
     // ---------------------------------------------------------------- the timer
 
     @Test
@@ -901,7 +1036,7 @@ public class ElevationClusterTest {
     public void aRevocationWhoseStateCannotBeKeptSaysSo() {
         nodeA.setRevocationStore(new RevocationStore(new KarafDataFile(storeOfA)) {
             @Override
-            void write(long epoch, String settings, List<EndedElevation> ended) throws IOException {
+            void write(Kept state) throws IOException {
                 throw new IOException("disk full");
             }
         });
@@ -934,9 +1069,9 @@ public class ElevationClusterTest {
         int[] writes = {0};
         nodeA.setRevocationStore(new RevocationStore(new KarafDataFile(storeOfA)) {
             @Override
-            void write(long epoch, String settings, List<EndedElevation> ended) throws IOException {
+            void write(Kept state) throws IOException {
                 writes[0]++;
-                super.write(epoch, settings, ended);
+                super.write(state);
             }
         });
 

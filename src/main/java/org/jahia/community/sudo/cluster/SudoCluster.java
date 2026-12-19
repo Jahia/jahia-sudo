@@ -16,6 +16,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -60,6 +61,12 @@ public class SudoCluster {
     public static final long NODE_SILENCE_MILLIS = 90_000L;
     /** The nodes that this node keeps track of. */
     public static final int MAX_NODES = 64;
+    /**
+     * How long the messages of the node fail before the node says that it cannot send. Meanwhile it
+     * honours no elevation, but it keeps deny: one failure alone does not open the login of root.
+     */
+    public static final long SEND_FAILURE_GRACE_MILLIS = 3 * TICK_MILLIS;
+    private static final long NO_FAILURE = -1L;
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SudoCluster.class);
     private static final String NO_TOPIC_SERVICE = "NO_TOPIC_SERVICE";
@@ -80,6 +87,8 @@ public class SudoCluster {
     private long startedAt = System.currentTimeMillis();
     private long syncDeadline = Long.MAX_VALUE;
     private long nextHeartbeatAt = Long.MAX_VALUE;
+    /** When the messages of the node started to fail; {@link #NO_FAILURE} while they leave. */
+    private long sendFailingSince = NO_FAILURE;
     private ScheduledExecutorService timer;
 
     /** Replaces the role of this server; for tests. */
@@ -255,7 +264,8 @@ public class SudoCluster {
 
     /**
      * Sends a message to the other nodes. It does nothing on a single server. A failure is audited
-     * once, and the node fails closed until a message leaves again.
+     * once, and the node fails closed until a message leaves again: it honours no elevation. If the
+     * messages still fail after {@link #SEND_FAILURE_GRACE_MILLIS}, the node is unavailable.
      *
      * @return true if the message left for the other nodes
      */
@@ -277,12 +287,32 @@ public class SudoCluster {
             return true;
         } catch (RuntimeException e) {
             LOGGER.debug("The message could not be sent to the cluster", e);
-            if (!quiet && state() != ClusterState.UNAVAILABLE) {
+            if (!quiet && startsToFail()) {
                 SudoAudit.warn("sudo: CLUSTER_SEND_FAILED kind={} reason={}", message.getKind().label(),
                         e.getClass().getSimpleName());
-                unavailable("SEND_FAILED");
             }
             return false;
+        }
+    }
+
+    /**
+     * The first failure of a message: the node stops honouring elevations at once, since the other
+     * nodes may not hear what it ends. It is not yet unavailable: Hazelcast throws on a send only when
+     * its instance stops, and a node that hears the others answers their questions again.
+     *
+     * @return true if the messages left until now
+     */
+    private boolean startsToFail() {
+        synchronized (lock) {
+            if (state == ClusterState.UNAVAILABLE || sendFailingSince != NO_FAILURE) {
+                return false;
+            }
+            sendFailingSince = now();
+            if (state == ClusterState.READY) {
+                wasUnavailable = true;
+            }
+            state = ClusterState.STARTING;
+            return true;
         }
     }
 
@@ -309,7 +339,9 @@ public class SudoCluster {
                 beat = true;
             }
         }
-        if (current == ClusterState.STARTING) {
+        if (current == ClusterState.STARTING && isFailingToSend()) {
+            sendAgain(now);
+        } else if (current == ClusterState.STARTING) {
             endTheWaits(now);
         } else if (current == ClusterState.UNAVAILABLE) {
             tryAgain();
@@ -341,6 +373,42 @@ public class SudoCluster {
             ready();
         } else if (noTopic) {
             unavailable(NO_TOPIC_SERVICE);
+        }
+    }
+
+    private boolean isFailingToSend() {
+        synchronized (lock) {
+            return sendFailingSince != NO_FAILURE;
+        }
+    }
+
+    /**
+     * Asks the other nodes again while the messages fail. Once a message leaves, the node waits for
+     * their answer as at its start. When the failures last {@link #SEND_FAILURE_GRACE_MILLIS}, the
+     * node is unavailable.
+     */
+    private void sendAgain(long now) {
+        long since;
+        synchronized (lock) {
+            since = sendFailingSince;
+            sendFailingSince = NO_FAILURE;
+        }
+        // Waiting before the question leaves: its answer can come back at once.
+        starting();
+        if (send(ClusterMessage.sync(nodeId()), true)) {
+            listeners.forEach(SudoCluster::connected);
+            return;
+        }
+        boolean lasted;
+        synchronized (lock) {
+            if (state == ClusterState.READY) {
+                state = ClusterState.STARTING;
+            }
+            sendFailingSince = since;
+            lasted = now - since >= SEND_FAILURE_GRACE_MILLIS;
+        }
+        if (lasted) {
+            unavailable("SEND_FAILED");
         }
     }
 
@@ -419,7 +487,7 @@ public class SudoCluster {
     private void ready() {
         boolean cameBack;
         synchronized (lock) {
-            if (state != ClusterState.STARTING) {
+            if (state != ClusterState.STARTING || sendFailingSince != NO_FAILURE) {
                 return;
             }
             state = ClusterState.READY;
@@ -439,11 +507,23 @@ public class SudoCluster {
             }
             state = ClusterState.UNAVAILABLE;
             wasUnavailable = true;
+            sendFailingSince = NO_FAILURE;
         }
+        String rootLogin = listeners.stream().map(SudoCluster::rootLoginWhileUnavailable).filter(Objects::nonNull)
+                .findFirst().map(value -> " root-login=" + value).orElse("");
         LOGGER.warn("The sudo module cannot talk to the other nodes of the cluster ({}): every elevation is suspended"
                 + " on this node until it hears them again", reason);
-        SudoAudit.warn("sudo: CLUSTER_UNAVAILABLE reason={} every elevation is suspended on this node until it hears"
-                + " the other nodes again", reason);
+        SudoAudit.warn("sudo: CLUSTER_UNAVAILABLE reason={}{} every elevation is suspended on this node until it hears"
+                + " the other nodes again", reason, rootLogin);
+    }
+
+    private static String rootLoginWhileUnavailable(ClusterListener listener) {
+        try {
+            return listener.rootLoginWhileUnavailable();
+        } catch (RuntimeException e) {
+            LOGGER.debug("A component of the sudo module cannot tell the login of root", e);
+            return null;
+        }
     }
 
     private long now() {

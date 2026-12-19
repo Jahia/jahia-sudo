@@ -87,6 +87,28 @@ public final class RootLoginSettings {
         return denied;
     }
 
+    /**
+     * While a node of a cluster cannot hear the other nodes, it grants no elevation. Deny with no
+     * allowed address would then lock root out, so it opens the direct login of root on that node.
+     * Deny with allowed addresses still lets root sign in from them: it is kept.
+     *
+     * @return true if this node lets root sign in from any address while it cannot grant an elevation
+     */
+    public boolean opensWhileUnavailable() {
+        return denied && allowedIps.isEmpty();
+    }
+
+    /**
+     * @return the direct login of root while the node cannot grant an elevation, as the audit and
+     *         sudo:status name it: allowed, deny-kept or open-while-unavailable
+     */
+    public String whileUnavailable() {
+        if (!denied) {
+            return "allowed";
+        }
+        return opensWhileUnavailable() ? "open-while-unavailable" : "deny-kept";
+    }
+
     /** @return the addresses from which root may still sign in directly */
     public IpAllowList getAllowedIps() {
         return allowedIps;

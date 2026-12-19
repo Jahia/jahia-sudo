@@ -72,6 +72,7 @@
     "ALREADY_ROOT": "Vous êtes déjà le compte root.",
     "NOT_SESSION_AUTHENTICATED": "Votre session ne peut pas démarrer d'élévation. Reconnectez-vous, puis réessayez.",
     "CLUSTER_UNAVAILABLE": "Ce serveur ne joint pas les autres serveurs du cluster pour le moment : il n'accorde aucune élévation. Réessayez dans une minute, ou prévenez votre administrateur.",
+    "ELEVATION_LIMIT": "Vous avez démarré trop d'élévations en peu de temps. Attendez quelques minutes, puis réessayez.",
     "generic": "Le serveur n'a pas répondu. Réessayez."
   },
   "settings": {
@@ -178,7 +179,9 @@
     "warnings": {
       "title": "Avertissements sur les réglages en vigueur",
       "notFileBacked": "Attention : aucun fichier de karaf/etc ne porte ces réglages. Un changement enregistré ici n’est conservé que par Karaf, et peut être perdu quand le module est réinstallé.",
-      "clusterUnavailable": "Attention : ce serveur n’entend pas les autres serveurs du cluster. Il n’accorde et n’honore aucune élévation tant qu’il ne les entend pas, et Refuser est ignoré en attendant.",
+      "clusterUnavailable": "Attention : ce serveur n’entend pas les autres serveurs du cluster. Il n’accorde et n’honore aucune élévation tant qu’il ne les entend pas.",
+      "rootLoginOpen": "Refuser est ignoré en attendant : root peut se connecter directement sur ce serveur depuis toute adresse.",
+      "rootLoginKept": "Refuser est conservé : root ne peut toujours se connecter directement que depuis les adresses autorisées.",
       "clusterStarting": "Attention : ce serveur attend les autres serveurs du cluster. Il n’honore encore aucune élévation.",
       "line": "Attention : {{key}} : {{text}}",
       "ruleKey": "règle {{id}}, {{attribute}}"
@@ -246,6 +249,12 @@
         "title": "Refuser la connexion directe de root ?",
         "text": "Après l’enregistrement, plus personne ne peut se connecter en tant que root, par aucun moyen, sauf depuis les adresses que vous avez listées. On n’atteint alors root que par une élévation. Les scripts qui se connectent en tant que root cessent de fonctionner.",
         "confirm": "Refuser la connexion de root et enregistrer",
+        "cancel": "Revenir"
+      },
+      "CLIENT_ADDRESS": {
+        "title": "Comparer les adresses autorisées de root avec une autre adresse ?",
+        "text": "Root est refusé hors d’une liste d’adresses. Ce changement de l’en-tête, de sa position ou de la confiance dans l’adresse du conteneur demande une confirmation : il change l’adresse comparée à la liste des adresses autorisées. Si la nouvelle adresse est celle d’un proxy, tous les clients derrière ce proxy peuvent se connecter en tant que root.",
+        "confirm": "Utiliser la nouvelle adresse et enregistrer",
         "cancel": "Revenir"
       },
       "NO_RULE": {

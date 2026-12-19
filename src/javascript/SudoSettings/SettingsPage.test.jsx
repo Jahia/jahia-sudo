@@ -84,9 +84,30 @@ describe('SettingsPage - reading', () => {
         renderPage({reads: [settingsAnswer({clusterState: 'UNAVAILABLE'})]});
         await loaded();
 
-        expect(sel('jahia-sudo-settings-warnings')).toHaveTextContent('Warning: this server cannot hear the other' +
-            ' servers of the cluster. It grants and honours no elevation until it hears them again, and Deny is' +
-            ' ignored meanwhile.');
+        expect(sel('jahia-sudo-settings-cluster-state')).toHaveTextContent('Warning: this server cannot hear the' +
+            ' other servers of the cluster. It grants and honours no elevation until it hears them again.');
+        expect(sel('jahia-sudo-settings-cluster-state')).toHaveAttribute('data-root-login', 'allowed');
+    });
+
+    it('says loudly that deny with no allowed address opens the login of root while the cluster cannot be heard', async () => {
+        renderPage({reads: [settingsAnswer({clusterState: 'UNAVAILABLE', rootLogin: 'deny', allowedIps: []})]});
+        await loaded();
+
+        const line = sel('jahia-sudo-settings-cluster-state');
+        expect(line).toHaveTextContent('Warning: this server cannot hear the other servers of the cluster. It' +
+            ' grants and honours no elevation until it hears them again. Deny is ignored meanwhile: root can sign' +
+            ' in directly on this server from any address.');
+        expect(line).toHaveAttribute('data-root-login', 'open-while-unavailable');
+    });
+
+    it('says that deny with allowed addresses is kept while the cluster cannot be heard', async () => {
+        renderPage({reads: [settingsAnswer({clusterState: 'UNAVAILABLE', rootLogin: 'deny'})]});
+        await loaded();
+
+        const line = sel('jahia-sudo-settings-cluster-state');
+        expect(line).toHaveTextContent('It grants and honours no elevation until it hears them again. Deny is kept:' +
+            ' root can still sign in directly only from the allowed addresses.');
+        expect(line).toHaveAttribute('data-root-login', 'deny-kept');
     });
 
     it('warns at the top while this server waits for the other servers of its cluster', async () => {
@@ -259,6 +280,29 @@ describe('SettingsPage - saving', () => {
         await waitFor(() => expect(sel('jahia-sudo-settings-message')).toHaveAttribute('data-type', 'saved'));
         expect(calls).toHaveBeenCalledTimes(2);
         expect(calls.mock.calls[1][0]).toMatchObject({confirmRootLoginDeny: true, confirmNoRule: false});
+    });
+
+    it('asks to confirm another address for the allowed addresses of root, says why, and saves with it', async () => {
+        const denyWithAddresses = {rootLogin: 'deny', allowedIps: ['10.0.0.0/24'], clientIpHeader: 'X-Real-IP'};
+        const {calls, user} = renderPage({
+            reads: [settingsAnswer(denyWithAddresses), settingsAnswer({...denyWithAddresses, clientIpHeader: '',
+                revision: 'rev-2'})],
+            saves: [saveAnswer('CONFIRMATION_REQUIRED', {confirmations: ['CLIENT_ADDRESS']}), saveAnswer('SAVED')]
+        });
+        await loaded();
+
+        await user.clear(field('Header with the address of a client'));
+        await user.click(saveButton());
+
+        const dialog = await screen.findByRole('dialog');
+        expect(dialog).toHaveAccessibleName('Compare the allowed addresses of root with another address?');
+        expect(dialog).toHaveAccessibleDescription(/it changes which address the allow-list is compared with/);
+        // The Modal of Moonstone moves the focus into the dialog: the Cypress test of the page checks it.
+        expect(calls.mock.calls[0][0]).toMatchObject({confirmClientAddress: false});
+        await user.click(within(dialog).getByRole('button', {name: 'Use the new address and save'}));
+
+        await waitFor(() => expect(sel('jahia-sudo-settings-message')).toHaveAttribute('data-type', 'saved'));
+        expect(calls.mock.calls[1][0]).toMatchObject({confirmClientAddress: true, confirmRootLoginDeny: false});
     });
 
     it('saves nothing when the user goes back from a confirmation', async () => {

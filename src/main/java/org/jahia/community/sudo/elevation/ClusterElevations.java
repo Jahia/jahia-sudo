@@ -72,6 +72,11 @@ final class ClusterElevations implements ClusterListener {
         this.acksSent = new RateBudget(clock, ACKS_PER_SECOND, MILLIS_PER_SECOND);
     }
 
+    @Override
+    public String rootLoginWhileUnavailable() {
+        return settings.get().getRootLogin().whileUnavailable();
+    }
+
     /** Replaces how long a revocation waits for the answers of the other nodes; for tests. */
     void setAckWaitMillis(long millis) {
         ackWaitMillis = millis;
@@ -175,6 +180,19 @@ final class ClusterElevations implements ClusterListener {
     }
 
     /** Tells the other nodes that a proof of the user failed on this node. */
+    /** Tells the other nodes that this node granted an elevation to the user: it counts in the budget of the user. */
+    void announceGranted(String userPath) {
+        if (!cluster.isActive()) {
+            return;
+        }
+        try {
+            cluster.publish(ClusterMessage.granted(cluster.nodeId(), userPath));
+        } catch (IllegalArgumentException e) {
+            // A path that a message cannot carry: the grant counts on this node only.
+            LOGGER.debug("The grant cannot be told to the other nodes", e);
+        }
+    }
+
     void announceFailure(String userPath) {
         if (!cluster.isActive()) {
             return;
@@ -219,6 +237,9 @@ final class ClusterElevations implements ClusterListener {
                 break;
             case ENDED:
                 onEnded(message);
+                break;
+            case GRANTED:
+                revocation.recordGrant(message.getUser());
                 break;
             default:
                 // A save of the settings: the settings service reads it.

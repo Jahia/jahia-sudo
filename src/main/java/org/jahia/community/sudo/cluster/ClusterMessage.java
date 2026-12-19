@@ -74,6 +74,19 @@ public final class ClusterMessage {
         return new ClusterMessage(MessageKind.FAILURE, node, Map.of(FIELD_USER, userPath));
     }
 
+    /** The node granted an elevation to the user: it counts in the budget of grants of the user. */
+    public static ClusterMessage granted(String node, String userPath) {
+        return new ClusterMessage(MessageKind.GRANTED, node, Map.of(FIELD_USER, userPath));
+    }
+
+    /**
+     * @param value a value that names a user in a message or in the state of a node
+     * @return true if it is a JCR path of a user that a message can carry
+     */
+    public static boolean isUserPath(String value) {
+        return value != null && MessageFields.isPath(value);
+    }
+
     /** The user saves the settings from the page on the node; the revision is the one of the new settings. */
     public static ClusterMessage saved(String node, String user, String revision) {
         return new ClusterMessage(MessageKind.SAVED, node, Map.of(FIELD_USER, user, FIELD_REVISION, revision));
@@ -114,7 +127,7 @@ public final class ClusterMessage {
         return reason == null ? null : EpochReason.fromLabel(reason).orElse(null);
     }
 
-    /** @return the path of the user of a failure, or the name of the user of a save; null otherwise */
+    /** @return the path of the user of a failure or of a grant, or the name of the user of a save; null otherwise */
     public String getUser() {
         return fields.get(FIELD_USER);
     }
