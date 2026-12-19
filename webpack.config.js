@@ -101,10 +101,12 @@ module.exports = (env, argv) => {
         mode: 'development'
     };
 
-    config.devtool = (argv.mode === 'production') ? 'source-map' : 'eval-source-map';
+    // Source maps hold the sources of the module: the production build writes none.
+    const isProduction = argv.mode === 'production';
+    config.devtool = isProduction ? false : 'eval-source-map';
 
     if (argv.analyze) {
-        config.devtool = 'source-map';
+        config.devtool = isProduction ? false : 'source-map';
         config.plugins.push(new BundleAnalyzerPlugin());
     }
 
