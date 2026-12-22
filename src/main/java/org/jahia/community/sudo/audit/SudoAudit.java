@@ -24,9 +24,11 @@ public final class SudoAudit {
 
     private static final int MAX_LENGTH = 200;
     private static final String NULL_TEXT = "-";
-    /** A value that holds one of these is quoted. */
-    private static final String BARE_SPECIALS = "=\"\\";
-    /** A list item that holds one of these is quoted too. */
+    private static final int FIRST_BARE = 0x21;
+    private static final int LAST_BARE = 0x7E;
+    /** A printable ASCII character that a bare value may not hold, as it would end or fake a field or a marker. */
+    private static final String BARE_SPECIALS = "=\"\\()";
+    /** A list item that holds one of these is quoted too, as the list uses them. */
     private static final String LIST_SPECIALS = ",[]";
 
     private SudoAudit() {
@@ -113,8 +115,10 @@ public final class SudoAudit {
 
     /**
      * The value as an audit line writes it: cleaned, cut with a marker, and quoted unless it is bare.
-     * A value is bare when it is not empty and holds no whitespace, no '=', no '"' and no '\'. A
-     * quoted value escapes '\' and '"' with a backslash. The empty text is written as two quotes.
+     * A value is bare when it is not empty, it is not the text "-" of a missing value, and each character
+     * is printable ASCII, other than '=', '"', '\', '(' and ')'. Any other value is quoted: it
+     * escapes '\' and '"' with a backslash. The empty text is written as two quotes. A letter that
+     * renders blank, or a lookalike of '=', is not ASCII, so it is always quoted.
      */
     private static String encode(String value, String extraSpecials) {
         if (value == null) {
@@ -136,8 +140,8 @@ public final class SudoAudit {
     }
 
     private static boolean needsQuotes(String text, String extraSpecials) {
-        return text.isEmpty() || text.codePoints().anyMatch(c -> Character.isWhitespace(c)
-                || Character.isSpaceChar(c) || BARE_SPECIALS.indexOf(c) >= 0 || extraSpecials.indexOf(c) >= 0);
+        return text.isEmpty() || NULL_TEXT.equals(text) || text.codePoints().anyMatch(c -> c < FIRST_BARE
+                || c > LAST_BARE || BARE_SPECIALS.indexOf(c) >= 0 || extraSpecials.indexOf(c) >= 0);
     }
 
     private static String quote(String text) {

@@ -182,6 +182,60 @@ public class SudoAuditTest {
     }
 
     @Test
+    public void quotesALetterThatLooksBlankSoThatItCannotHideAField() {
+        for (String blank : List.of("\u3164", "\u115F", "\u1160", "\uFFA0", "\u2800")) {
+            assertEquals("\"root" + blank + "\"", written("root" + blank));
+            assertEquals("\"" + blank + "\"", written(blank));
+        }
+    }
+
+    @Test
+    public void quotesALookalikeOfTheEqualSign() {
+        assertEquals("\"root\u3164proof\uFF1Dtotp\"", written("root\u3164proof\uFF1Dtotp"));
+        assertEquals("\"a\uFF1Db\"", written("a\uFF1Db"));
+    }
+
+    @Test
+    public void aNonAsciiNameOrPathIsQuotedAndKeepsItsCharacters() {
+        assertEquals("\"\u00e9lodie\"", written("\u00e9lodie"));
+        assertEquals("\"/users/\u5f20\u4f1f\"", written("/users/\u5f20\u4f1f"));
+        assertEquals("\"\uD83D\uDE00\"", written("\uD83D\uDE00"));
+    }
+
+    @Test
+    public void writesABareValueOnlyFromPrintableAsciiWithoutTheSpecials() {
+        assertEquals("a-b_c.d/e:f@g#h", written("a-b_c.d/e:f@g#h"));
+        assertEquals("!~", written("!~"));
+        assertEquals("\"a(b\"", written("a(b"));
+        assertEquals("\"a)b\"", written("a)b"));
+        assertEquals("a,b[c]", written("a,b[c]"));
+        assertEquals("a_b", written("a\u007fb"));
+    }
+
+    @Test
+    public void aValueOfOneDashIsQuotedSoThatItIsNeverTakenForAMissingValue() {
+        assertEquals("\"-\"", written("-"));
+        assertEquals("-", written(null));
+        assertEquals("a-", written("a-"));
+        assertEquals("--", written("--"));
+    }
+
+    @Test
+    public void aBareValueCannotEndWithSomethingThatLooksLikeTheCutMarker() {
+        assertEquals("\"abc(+5)\"", written("abc(+5)"));
+    }
+
+    @Test
+    public void theMarkerOfAQuotedValueStillFollowsTheClosingQuote() {
+        assertEquals("\"" + "\u00e9".repeat(200) + "\"(+3)", written("\u00e9".repeat(203)));
+    }
+
+    @Test
+    public void quotesAListItemWithANonAsciiCharacter() {
+        assertEquals("[a, \"\u00e9lodie\", \"-\"]", SudoAudit.list(List.of("a", "\u00e9lodie", "-")).toString());
+    }
+
+    @Test
     public void aClientCannotAddFieldsToATrueLine() {
         SudoAudit.warn("sudo: REFUSED reason={} user={} target={} proof={} ip={}", "UNKNOWN_TARGET", "alice",
                 "root proof=totp ip=203.0.113.9", "password", "198.51.100.1");
