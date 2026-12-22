@@ -23,6 +23,7 @@ import java.util.Optional;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
@@ -262,7 +263,7 @@ public class ElevationServiceTest {
         // The attempts are spread over the budget window, so that the limiter of attempts never blocks first.
         service.configure(rules("rule.admins.users", "alice", "elevation.attemptWindowSeconds", "60"));
         for (int i = 0; i <= Revocation.MAX_GRANTS + 2; i++) {
-            assertFalse("attempt " + i, ElevationError.ELEVATION_LIMIT == failingAttempt());
+            assertNotSame("attempt " + i, ElevationError.ELEVATION_LIMIT, failingAttempt());
             now += 61_000L;
         }
     }
