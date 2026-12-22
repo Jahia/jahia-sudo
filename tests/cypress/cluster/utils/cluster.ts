@@ -234,7 +234,7 @@ interface UserOnNode {
 const valueIn = (output: string, name: string): string => {
     const match = new RegExp(`^${name}=(.*)$`, 'm').exec(output);
     if (match === null) {
-        throw new Error(`No ${name} in the result of groovy/userOnNode.groovy: ${output}`);
+        throw new Error(`No ${name} in the result of a Groovy fixture: ${output}`);
     }
 
     return match[1];
@@ -277,6 +277,51 @@ export const waitForUserOnEveryNode = (user: string, patienceMs: number = REPLIC
         };
 
         // The patience starts when Cypress runs the wait, after the creation of the user.
+        cy.then(() => {
+            deadline = Date.now() + patienceMs;
+            attempt();
+        });
+    });
+};
+
+/**
+ * Waits until every node gives the user the permission on the root node, in a JCR session of the user:
+ * the check that the module makes for the settings page. A role and its grant are written on the node
+ * that the call reaches, and they reach the other node through the journal of the JCR a few seconds
+ * after the call returns. Until then, that node refuses the user. The wait reads the roles and the
+ * grants again at each try (groovy/permissionOnNode.groovy opens a new session) and caches nothing.
+ */
+export const waitForPermissionOnEveryNode = (
+    user: string,
+    permission: string,
+    patienceMs: number = REPLICATION_PATIENCE_MS
+): void => {
+    [PROCESSING, BROWSING].forEach(node => {
+        let deadline = 0;
+        const attempt = (): void => {
+            groovyOn(node, 'groovy/permissionOnNode.groovy', {USER_NAME: user, PERMISSION_NAME: permission}).then(
+                output => {
+                    const granted = valueIn(output, 'PERMISSION') === 'true';
+                    if (granted) {
+                        return;
+                    }
+
+                    if (Date.now() > deadline) {
+                        throw new Error(
+                            `The ${node.label} does not give the user ${user} the permission ${permission} ` +
+                                `in ${patienceMs} ms: ${output.replace(/\n/g, ' ')}`
+                        );
+                    }
+
+                    // The JCR of a node has no event that Cypress could wait for: the spec asks again a bit later.
+                    // eslint-disable-next-line cypress/no-unnecessary-waiting
+                    cy.wait(POLL_MS, {log: false});
+                    attempt();
+                }
+            );
+        };
+
+        // The patience starts when Cypress runs the wait, after the grant.
         cy.then(() => {
             deadline = Date.now() + patienceMs;
             attempt();
