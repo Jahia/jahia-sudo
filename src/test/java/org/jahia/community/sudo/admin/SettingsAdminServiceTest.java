@@ -353,6 +353,49 @@ public class SettingsAdminServiceTest {
     }
 
     @Test
+    public void aStartWithNoKeyButWithASnapshotOfAnEarlierRunReportsTheNextFileAsAChange() throws IOException {
+        SettingsSnapshot snapshot = new SettingsSnapshot(folder.getRoot().toPath().resolve("earlier.properties"));
+        snapshot.write(ConfigProperties.known(shippedFile()));
+        SettingsAdminService started = startedOnAFreshInstallation(snapshot);
+        int atStart = audit.lines().size();
+
+        started.modified(new HashMap<>(shippedFile()));
+
+        List<String> after = audit.lines().subList(atStart, audit.lines().size());
+        assertEquals(after.toString(), "INFO sudo: SETTINGS_CHANGED via=file user=- keys=["
+                + "elevation.durationSeconds, elevation.maxAttempts, enabled]", after.get(0));
+        verify(mail, times(2)).send(any(), any(), eq(ChangeMail.SUBJECT), anyString());
+        started.deactivate();
+    }
+
+    @Test
+    public void aSnapshotThatCannotBeReadCountsAsNoSnapshotSoTheFirstFileIsTheStart() throws IOException {
+        Path notAFile = folder.newFolder("unreadable.properties").toPath();
+        SettingsAdminService started = startedOnAFreshInstallation(new SettingsSnapshot(notAFile));
+        List<String> atStart = List.copyOf(audit.lines());
+
+        started.modified(new HashMap<>(shippedFile()));
+
+        assertEquals("the read and the write of the snapshot failed, and nothing else was written", 2, atStart.size());
+        assertTrue(atStart.get(0), atStart.get(0).startsWith("WARN sudo: SETTINGS_SNAPSHOT_FAILED operation=read "));
+        assertTrue(audit.lines().toString(), audit.lines().stream().noneMatch(line -> line.contains("SETTINGS_CHANGED")));
+        verify(mail, never()).send(any(), any(), anyString(), anyString());
+        started.deactivate();
+    }
+
+    @Test
+    public void aKarafWithNoDataFolderCountsAsNoSnapshotAtEachStart() {
+        SettingsSnapshot none = new SettingsSnapshot((Path) null);
+        SettingsAdminService started = startedOnAFreshInstallation(none);
+
+        started.modified(new HashMap<>(shippedFile()));
+
+        assertTrue(audit.lines().toString(), audit.lines().isEmpty());
+        verify(mail, never()).send(any(), any(), anyString(), anyString());
+        started.deactivate();
+    }
+
+    @Test
     public void aChangeAfterTheFirstFileOfAFreshInstallationIsReported() {
         SettingsSnapshot snapshot = new SettingsSnapshot(folder.getRoot().toPath().resolve("fresh.properties"));
         SettingsAdminService started = startedOnAFreshInstallation(snapshot);

@@ -168,6 +168,24 @@ public class ConfigChangeTrackerTest {
     }
 
     @Test
+    public void aSaveOfThePageWhileTheFirstFileIsAwaitedIsASaveAndTheNextFileIsAChange() {
+        ConfigChangeTracker fresh = new ConfigChangeTracker(now::get);
+        fresh.start(of());
+        fresh.startedWithoutConfiguration();
+        Map<String, String> saved = of("enabled", "true", "elevation.durationSeconds", "600");
+        fresh.expect(ConfigProperties.revision(saved), "alice");
+
+        ConfigChange save = fresh.update(saved);
+        ConfigChange next = fresh.update(of("enabled", "true", "elevation.durationSeconds", "300"));
+
+        assertEquals(ConfigChange.Origin.PAGE, save.getOrigin());
+        assertEquals("alice", save.getUser());
+        assertFalse(save.isEmpty());
+        assertEquals(ConfigChange.Origin.FILE, next.getOrigin());
+        assertEquals(List.of("elevation.durationSeconds"), next.getKeys());
+    }
+
+    @Test
     public void aSaveOfThisNodeHasNoNode() {
         Map<String, String> saved = of("enabled", "false", "elevation.durationSeconds", "900");
         tracker.expect(ConfigProperties.revision(saved), "jane");
