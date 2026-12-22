@@ -345,18 +345,34 @@ public class ElevationService {
         if (reserved.isEmpty()) {
             return refuse(attempt, ElevationError.ELEVATION_LIMIT);
         }
-        ElevationResult result = checkTheProofAndGrant(attempt, realNode, verifier, proofValue,
+        ElevationResult result = checkTheProofAndGrantOrGiveBack(attempt, realNode, verifier, proofValue,
                 new Grant(granting, epoch), new Granted(session, targetAccount.get(), rule.get(),
-                        enrolledBefore.getAsLong()));
+                        enrolledBefore.getAsLong()), reserved.getAsLong());
         if (result.isSuccess()) {
             ClusterElevations messages = cluster.get();
             if (messages != null) {
                 messages.announceGranted(realPath);
             }
-        } else {
-            revocation.cancelGrant(realPath, reserved.getAsLong());
         }
         return result;
+    }
+
+    /**
+     * Checks the proof and grants. The grant that the budget holds goes back on every exit that does not
+     * grant, also when the verifier throws an {@link Error}, which this method does not catch.
+     */
+    private ElevationResult checkTheProofAndGrantOrGiveBack(Attempt attempt, JCRUserNode realNode,
+            ProofVerifier verifier, String proofValue, Grant granting, Granted granted, long reservedAt) {
+        boolean isGranted = false;
+        try {
+            ElevationResult result = checkTheProofAndGrant(attempt, realNode, verifier, proofValue, granting, granted);
+            isGranted = result.isSuccess();
+            return result;
+        } finally {
+            if (!isGranted) {
+                revocation.cancelGrant(attempt.user.getLocalPath(), reservedAt);
+            }
+        }
     }
 
     /**

@@ -33,6 +33,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -236,6 +237,87 @@ public class ElevationServiceTest {
         } finally {
             trail.close();
         }
+    }
+
+    // ---------------------------------------------------------------- a grant that does not happen is given back
+
+    /** Makes the elevation that fails in a way that is not a wrong proof: the record cannot hold the path. */
+    private void makeTheRecordUnstorable() {
+        String barPath = "/users/ab/al|ice";
+        JahiaUser withBar = user("alice", barPath, false);
+        when(userManager.lookupUserByPath(barPath)).thenReturn(aliceNode);
+        when(request.getAttribute(SudoConstants.REQUEST_ATTR_SESSION_USER)).thenReturn(withBar);
+    }
+
+    /** One attempt that fails; an Error that the module does not catch gives null. */
+    private ElevationError failingAttempt() {
+        try {
+            return service.elevate(request, "password", "s3cret", null).getError();
+        } catch (Error e) {
+            return null;
+        }
+    }
+
+    private void assertTheBudgetOfGrantsIsNeverSpentByFailingAttempts() {
+        // The attempts are spread over the budget window, so that the limiter of attempts never blocks first.
+        service.configure(rules("rule.admins.users", "alice", "elevation.attemptWindowSeconds", "60"));
+        for (int i = 0; i <= Revocation.MAX_GRANTS + 2; i++) {
+            assertFalse("attempt " + i, ElevationError.ELEVATION_LIMIT == failingAttempt());
+            now += 61_000L;
+        }
+    }
+
+    private void assertTheFailingAttemptsStayCountedByTheLimiter() {
+        for (int i = 0; i < 3; i++) {
+            failingAttempt();
+        }
+        assertEquals(ElevationError.THROTTLED, failingAttempt());
+    }
+
+    @Test
+    public void anElevationThatCannotBeStoredGivesItsGrantBack() {
+        makeTheRecordUnstorable();
+
+        assertTheBudgetOfGrantsIsNeverSpentByFailingAttempts();
+    }
+
+    @Test
+    public void anElevationThatCannotBeStoredStaysCountedByTheLimiter() {
+        makeTheRecordUnstorable();
+
+        assertTheFailingAttemptsStayCountedByTheLimiter();
+    }
+
+    @Test
+    public void aVerifierThatCannotLoadAClassGivesItsGrantBack() {
+        when(passwordVerifier.verify(eq(aliceNode), eq("s3cret"), anyLong()))
+                .thenThrow(new NoClassDefFoundError("org/example/Missing"));
+
+        assertTheBudgetOfGrantsIsNeverSpentByFailingAttempts();
+    }
+
+    @Test
+    public void aVerifierThatCannotLoadAClassStaysCountedByTheLimiter() {
+        when(passwordVerifier.verify(eq(aliceNode), eq("s3cret"), anyLong()))
+                .thenThrow(new NoClassDefFoundError("org/example/Missing"));
+
+        assertTheFailingAttemptsStayCountedByTheLimiter();
+    }
+
+    @Test
+    public void aVerifierThatThrowsAnErrorGivesItsGrantBack() {
+        when(passwordVerifier.verify(eq(aliceNode), eq("s3cret"), anyLong())).thenThrow(new OutOfMemoryError("test"));
+
+        assertTheBudgetOfGrantsIsNeverSpentByFailingAttempts();
+        doReturn(true).when(passwordVerifier).verify(eq(aliceNode), eq("s3cret"), anyLong());
+        assertTrue("the user can still elevate", service.elevate(request, "password", "s3cret", null).isSuccess());
+    }
+
+    @Test
+    public void aVerifierThatThrowsAnErrorStaysCountedByTheLimiter() {
+        when(passwordVerifier.verify(eq(aliceNode), eq("s3cret"), anyLong())).thenThrow(new OutOfMemoryError("test"));
+
+        assertTheFailingAttemptsStayCountedByTheLimiter();
     }
 
     @Test
