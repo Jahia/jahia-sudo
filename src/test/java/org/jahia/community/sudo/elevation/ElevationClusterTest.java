@@ -914,6 +914,41 @@ public class ElevationClusterTest {
     }
 
     @Test
+    public void anElevationEndedOnAClusterNodeWithNoConnectionLeavesALineForEachEnd() {
+        nodeA.elevate(request, "password", "s3cret", null);
+        clusters.get("node-a").unbindTopic(topic);
+        assertFalse("the node has no connection", clusters.get("node-a").isActive());
+        assertTrue("the cluster is on", clusters.get("node-a").isClusterOn());
+        int before = audit.lines().size();
+
+        nodeA.drop(request);
+
+        List<String> lines = audit.lines().subList(before, audit.lines().size());
+        assertEquals(lines.toString(), 1, lines.stream().filter(line -> line.startsWith("WARN sudo: ENDED_NOT_ANNOUNCED path="
+                + ALICE_PATH + " target=" + ROOT_PATH + " ")).count());
+    }
+
+    @Test
+    public void anElevationEndedOnASingleServerWritesNoLineAboutAnAnnouncement() {
+        SudoCluster single = new SudoCluster();
+        single.setRole(FakeTopic.role(null, true));
+        ElevationService alone = new ElevationService();
+        alone.setClock(() -> now);
+        alone.setUserManager(userManager);
+        alone.setGroupManager(mock(JahiaGroupManagerService.class));
+        alone.addVerifier(passwordVerifier);
+        alone.setCluster(single);
+        alone.activate(settings());
+        assertTrue(alone.elevate(request, "password", "s3cret", null).isSuccess());
+        int before = audit.lines().size();
+
+        alone.drop(request);
+
+        assertTrue(audit.lines().toString(), audit.lines().subList(before, audit.lines().size()).stream()
+                .noneMatch(line -> line.contains("ENDED_NOT_ANNOUNCED")));
+    }
+
+    @Test
     public void anElevationEndedWhileTheMessagesLeaveWritesNoLineAboutAFailedAnnouncement() {
         nodeA.elevate(request, "password", "s3cret", null);
         int before = audit.lines().size();

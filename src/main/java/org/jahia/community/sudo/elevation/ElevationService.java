@@ -595,8 +595,8 @@ public class ElevationService {
             return;
         }
         if (outcome == Revocation.Remember.ADDED) {
-            if (!messages.announceEnded(List.of(ended)) && messages.isActive()) {
-                // The cluster audits the first failure of a message only: this end must not pass in silence.
+            if (!messages.announceEnded(List.of(ended)) && messages.isClusterOn()) {
+                // A cluster node writes a line for each end that did not leave, with a connection or without one.
                 SudoAudit.warn("sudo: ENDED_NOT_ANNOUNCED path={} target={} the other nodes have not heard that this"
                         + " elevation ended", elevation.getRealUserPath(), elevation.getTargetUserPath());
             }
