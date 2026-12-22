@@ -574,6 +574,10 @@ a single server, the module sends no message to other nodes and writes no line a
   copies a new user to the other nodes in a few seconds. In the test stack, this took 2.5 to 3.7
   seconds. A request that is too early can sign the user out for 600 seconds. See
   [A new user on another node](#a-new-user-on-another-node).
+- A new role or a new grant of a role reaches the other nodes after a delay. In the test stack, the
+  other node gave the permission `adminSudo` 4 to 8 seconds after the grant. Until then, the settings
+  API answers `Access denied` on that node. The audit writes `SETTINGS_READ_REFUSED` for a read, and
+  `SETTINGS_SAVE_REFUSED` with the reason `FORBIDDEN` for a save. This delay comes from the Jahia core.
 - The clocks of the nodes must be synchronized. An elevation ends at a time that each node compares
   with its own clock. A node ends an elevation that another node granted more than 60 seconds in the
   future of its own clock. The audit line `ENDED` names the difference. A node that is behind by
