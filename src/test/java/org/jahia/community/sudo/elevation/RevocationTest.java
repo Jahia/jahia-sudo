@@ -689,6 +689,44 @@ public class RevocationTest {
     }
 
     @Test
+    public void everyLabelThatLabelGivesPassesIsLabelAndTheStoreReadsItBack() throws IOException {
+        String formatPair = "\uDB40\uDC01";
+        List<String> awkward = List.of(
+                "/" + formatPair + "a".repeat(250),
+                "/" + formatPair.repeat(150) + "a".repeat(50),
+                "a".repeat(199) + "\uD83D\uDE00" + "b".repeat(20),
+                "a".repeat(198) + "\uD83D\uDE00" + "b".repeat(20),
+                formatPair.repeat(250),
+                "\u0000".repeat(300),
+                "a".repeat(200),
+                "a".repeat(201),
+                "a".repeat(195) + "(+5)",
+                "a".repeat(300) + "(+5)",
+                "/users/" + "\u202e".repeat(10) + "x".repeat(300));
+        Map<String, GrantLedger.Kept> grants = new java.util.TreeMap<>();
+        for (String path : awkward) {
+            String label = GrantLedger.label(path);
+            assertTrue("isLabel accepts label(path) for a path of " + path.length() + " units: " + label,
+                    GrantLedger.isLabel(label));
+            grants.put(GrantLedger.digest(path), new GrantLedger.Kept(List.of(5L), label));
+        }
+        store.write(new RevocationStore.Kept(7L, SETTINGS, List.of(), grants));
+
+        Map<String, GrantLedger.Kept> read = store.read().orElseThrow().getGrants();
+
+        grants.forEach((user, held) -> assertEquals(held.getLabel(), read.get(user).getLabel()));
+    }
+
+    @Test
+    public void aMarkerNeedsABodyOfAtMostTwoHundredCharactersBeforeIt() {
+        assertTrue(GrantLedger.isLabel("a".repeat(150) + "(+99)"));
+        assertTrue(GrantLedger.isLabel("a".repeat(200) + "(+1)"));
+        assertFalse("a body of 201 characters", GrantLedger.isLabel("a".repeat(201) + "(+1)"));
+        assertFalse("two markers do not make a body", GrantLedger.isLabel("a".repeat(200) + "(+1)(+x)"));
+        assertFalse("a marker of more than ten digits", GrantLedger.isLabel("a".repeat(200) + "(+12345678901)"));
+    }
+
+    @Test
     public void aFullListNamesEachUserWholeOrCountsItOut() {
         revocation.load();
         String longPath = "/users/" + "x".repeat(300);

@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
 import java.util.TreeMap;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -35,7 +36,7 @@ final class GrantLedger {
     /** The longest part of a path that the ledger keeps for the audit, in characters. */
     static final int MAX_LABEL_LENGTH = 200;
     /** A label that leaves characters out ends with "(+N)", and N has at most this many digits. */
-    private static final Pattern CUT_MARKER = Pattern.compile("\\(\\+\\d{1,10}\\)");
+    private static final Pattern CUT_MARKER = Pattern.compile("\\(\\+\\d{1,10}\\)$");
     private static final Pattern DIGEST = Pattern.compile("[0-9a-f]{64}");
     private static final char[] HEX = "0123456789abcdef".toCharArray();
     private static final int NIBBLE_BITS = 4;
@@ -83,7 +84,13 @@ final class GrantLedger {
         return SudoAudit.cleanText(path);
     }
 
-    /** @return true if the value is a path that {@link #label(String)} gives: the file holds no other */
+    /**
+     * @return true if the value is a path that {@link #label(String)} gives: a text of at most
+     *         {@link #MAX_LABEL_LENGTH} characters, or a body of at most that many characters and then one
+     *         marker. An unsafe character outside the basic plane has two units
+     *         of text and becomes one character, so the body can be shorter than the cut and the marker does not
+     *         start at a fixed index.
+     */
     static boolean isLabel(String value) {
         if (value == null || value.codePoints().anyMatch(SafeText::isUnsafe)) {
             return false;
@@ -91,7 +98,8 @@ final class GrantLedger {
         if (value.length() <= MAX_LABEL_LENGTH) {
             return true;
         }
-        return CUT_MARKER.matcher(value.substring(MAX_LABEL_LENGTH)).matches();
+        Matcher marker = CUT_MARKER.matcher(value);
+        return marker.find() && marker.start() <= MAX_LABEL_LENGTH;
     }
 
     /**
