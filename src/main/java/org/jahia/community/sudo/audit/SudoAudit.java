@@ -4,6 +4,7 @@ import org.jahia.community.sudo.SudoConstants;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Objects;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -159,7 +160,7 @@ public final class SudoAudit {
         Object[] encoded = new Object[values.length];
         for (int i = 0; i < values.length; i++) {
             Object value = values[i];
-            encoded[i] = value instanceof AuditList ? value : encode(value == null ? null : value.toString(), "");
+            encoded[i] = value instanceof AuditList ? value : encode(Objects.toString(value, null), "");
         }
         return encoded;
     }

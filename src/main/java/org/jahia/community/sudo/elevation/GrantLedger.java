@@ -35,7 +35,7 @@ final class GrantLedger {
     /** The longest part of a path that the ledger keeps for the audit, in characters. */
     static final int MAX_LABEL_LENGTH = 200;
     /** A label that leaves characters out ends with "(+N)", and N has at most this many digits. */
-    private static final Pattern CUT_MARKER = Pattern.compile("\\(\\+[0-9]{1,10}\\)");
+    private static final Pattern CUT_MARKER = Pattern.compile("\\(\\+\\d{1,10}\\)");
     private static final Pattern DIGEST = Pattern.compile("[0-9a-f]{64}");
     private static final char[] HEX = "0123456789abcdef".toCharArray();
     private static final int NIBBLE_BITS = 4;

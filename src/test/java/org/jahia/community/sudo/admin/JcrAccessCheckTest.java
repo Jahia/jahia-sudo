@@ -46,14 +46,14 @@ public class JcrAccessCheckTest {
     }
 
     @Test
-    public void allowsAUserWhoHoldsThePermissionOfTheSettingsOnTheRootNode() throws RepositoryException {
+    public void allowsAUserWhoHoldsThePermissionOfTheSettingsOnTheRootNode() {
         when(rootNode.hasPermission(SudoConstants.PERMISSION_SETTINGS)).thenReturn(true);
 
         assertTrue(check.isAllowed());
     }
 
     @Test
-    public void refusesAUserWhoDoesNotHoldIt() throws RepositoryException {
+    public void refusesAUserWhoDoesNotHoldIt() {
         when(rootNode.hasPermission(SudoConstants.PERMISSION_SETTINGS)).thenReturn(false);
 
         assertFalse(check.isAllowed());
@@ -67,7 +67,7 @@ public class JcrAccessCheckTest {
     }
 
     @Test
-    public void refusesWhenTheCheckFailsWithARuntimeException() throws RepositoryException {
+    public void refusesWhenTheCheckFailsWithARuntimeException() {
         when(rootNode.hasPermission(SudoConstants.PERMISSION_SETTINGS)).thenThrow(new IllegalStateException("closed"));
 
         assertFalse(check.isAllowed());

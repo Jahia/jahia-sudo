@@ -134,7 +134,7 @@ public class SudoAuditTest {
         assertTrue(list, list.startsWith("[rule.platform-emergency-access-0.users, "));
         int shown = list.split(", ").length - 1;
         assertTrue(list, list.endsWith(", (+" + (30 - shown) + " more)]"));
-        assertEquals(list, SudoAudit.cleanText(list.toString()));
+        assertEquals(list, SudoAudit.cleanText(list));
     }
 
     @Test
