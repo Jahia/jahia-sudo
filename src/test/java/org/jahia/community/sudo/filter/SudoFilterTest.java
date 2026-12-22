@@ -182,7 +182,7 @@ public class SudoFilterTest {
         }
 
         assertEquals(java.util.List.of("INFO sudo: REQUEST user=alice target=root method=POST "
-                + "uri=/a/../a/../modules/graphql path=/modules/graphql ip=203.0.113.7"), trail.lines());
+                + "uri=/a/../a/../modules/graphql mapped-path=/modules/graphql ip=203.0.113.7"), trail.lines());
     }
 
     @Test
@@ -197,7 +197,7 @@ public class SudoFilterTest {
             trail.close();
         }
 
-        assertTrue(trail.lines().toString(), trail.lines().get(0).contains(" path=/modules/graphql ip="));
+        assertTrue(trail.lines().toString(), trail.lines().get(0).contains(" mapped-path=/modules/graphql ip="));
     }
 
     private static final String FORGED_URI = "/a b key=value";
@@ -214,7 +214,7 @@ public class SudoFilterTest {
             trail.close();
         }
 
-        assertEquals(java.util.List.of("user", "target", "method", "uri", "path", "ip"),
+        assertEquals(java.util.List.of("user", "target", "method", "uri", "mapped-path", "ip"),
                 AuditTrail.fieldKeys(trail.lines().get(0)));
     }
 
@@ -233,8 +233,8 @@ public class SudoFilterTest {
         }
 
         assertEquals(java.util.List.of("INFO sudo: WEBSOCKET_NOT_ELEVATED user=alice target=root method=POST "
-                + "uri=\"/a b key=value\" path=\"/ws/room key=value\" ip=203.0.113.7"), trail.lines());
-        assertEquals(java.util.List.of("user", "target", "method", "uri", "path", "ip"),
+                + "uri=\"/a b key=value\" mapped-path=\"/ws/room key=value\" ip=203.0.113.7"), trail.lines());
+        assertEquals(java.util.List.of("user", "target", "method", "uri", "mapped-path", "ip"),
                 AuditTrail.fieldKeys(trail.lines().get(0)));
     }
 
@@ -257,8 +257,8 @@ public class SudoFilterTest {
         String line = trail.lines().get(0);
         assertTrue(line, line.contains("ROOT_LOGIN_REFUSED"));
         assertTrue(line, line.contains("address=\"203.0.113.9 key=value\""));
-        assertTrue(line, line.contains("path=\"/cms/render key=value\""));
-        assertEquals(java.util.List.of("via", "address", "remote", "method", "uri", "path"), AuditTrail.fieldKeys(line));
+        assertTrue(line, line.contains("mapped-path=\"/cms/render key=value\""));
+        assertEquals(java.util.List.of("via", "address", "remote", "method", "uri", "mapped-path"), AuditTrail.fieldKeys(line));
     }
 
     @Test

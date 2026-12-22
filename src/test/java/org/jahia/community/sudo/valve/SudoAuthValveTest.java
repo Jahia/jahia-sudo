@@ -202,8 +202,8 @@ public class SudoAuthValveTest {
         }
 
         assertEquals(List.of("INFO sudo: ACCESS_CHECK user=alice target=root method=GET "
-                + "uri=\"/a b key=value\" path=\"/tools/x key=value\""), trail.lines());
-        assertEquals(List.of("user", "target", "method", "uri", "path"), AuditTrail.fieldKeys(trail.lines().get(0)));
+                + "uri=\"/a b key=value\" mapped-path=\"/tools/x key=value\""), trail.lines());
+        assertEquals(List.of("user", "target", "method", "uri", "mapped-path"), AuditTrail.fieldKeys(trail.lines().get(0)));
     }
 
     @Test
@@ -224,8 +224,8 @@ public class SudoAuthValveTest {
 
         String line = trail.lines().get(0);
         assertTrue(line, line.contains("address=\"203.0.113.9 key=value\""));
-        assertTrue(line, line.contains("path=\"/cms/login key=value\""));
-        assertEquals(List.of("via", "address", "remote", "method", "uri", "path"), AuditTrail.fieldKeys(line));
+        assertTrue(line, line.contains("mapped-path=\"/cms/login key=value\""));
+        assertEquals(List.of("via", "address", "remote", "method", "uri", "mapped-path"), AuditTrail.fieldKeys(line));
     }
 
     @Test

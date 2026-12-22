@@ -179,7 +179,7 @@ public class SudoFilter extends AbstractServletFilter {
     }
 
     private static void auditWebSocketNotElevated(HttpServletRequest request, JahiaUser realUser, JahiaUser targetUser) {
-        SudoAudit.info("sudo: WEBSOCKET_NOT_ELEVATED user={} target={} method={} uri={} path={} ip={}",
+        SudoAudit.info("sudo: WEBSOCKET_NOT_ELEVATED user={} target={} method={} uri={} mapped-path={} ip={}",
                 realUser.getUsername(), targetUser.getUsername(), request.getMethod(), request.getRequestURI(),
                 RequestPaths.mappedPath(request), request.getRemoteAddr());
     }
@@ -204,7 +204,7 @@ public class SudoFilter extends AbstractServletFilter {
         String targetName = SudoAudit.cleanText(targetUser.getUsername());
         request.setAttribute(SudoConstants.REQUEST_ATTR_REAL_USER, realName);
         request.setAttribute(SudoConstants.REQUEST_ATTR_TARGET_USER, targetName);
-        SudoAudit.info("sudo: REQUEST user={} target={} method={} uri={} path={} ip={}", realUser.getUsername(),
+        SudoAudit.info("sudo: REQUEST user={} target={} method={} uri={} mapped-path={} ip={}", realUser.getUsername(),
                 targetUser.getUsername(), request.getMethod(), request.getRequestURI(), RequestPaths.mappedPath(request),
                 request.getRemoteAddr());
         Collection<ScopeDefinition> scopesOfRealUser = copyOfCurrentScopes();
@@ -331,7 +331,7 @@ public class SudoFilter extends AbstractServletFilter {
     }
 
     private static void auditRootRefusal(String via, HttpServletRequest request, RootLoginSettings rootLogin) {
-        SudoAudit.warn("sudo: ROOT_LOGIN_REFUSED via={} address={} remote={} method={} uri={} path={}", via,
+        SudoAudit.warn("sudo: ROOT_LOGIN_REFUSED via={} address={} remote={} method={} uri={} mapped-path={}", via,
                 rootLogin.getClientAddressSource().resolve(request), request.getRemoteAddr(),
                 request.getMethod(), request.getRequestURI(), RequestPaths.mappedPath(request));
     }
