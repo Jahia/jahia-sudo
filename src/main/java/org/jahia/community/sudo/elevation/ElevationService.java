@@ -401,8 +401,9 @@ public class ElevationService {
         } catch (IllegalArgumentException e) {
             // A path with the separator of the record, for example: the record cannot hold it.
             LOGGER.debug("The elevation cannot be stored", e);
-            SudoAudit.warn("sudo: GRANT_NOT_STORABLE user={} path={} target={} the elevation cannot be written in a"
-                    + " session record", user.getUsername(), user.getLocalPath(), target.user.getUsername());
+            SudoAudit.warn("sudo: GRANT_NOT_STORABLE user={} path={} target={} target-path={} the elevation cannot be"
+                    + " written in a session record", user.getUsername(), user.getLocalPath(),
+                    target.user.getUsername(), target.path);
             return refuse(attempt, ElevationError.NOT_ALLOWED);
         }
         try {

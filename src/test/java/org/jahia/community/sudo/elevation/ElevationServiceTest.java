@@ -214,10 +214,25 @@ public class ElevationServiceTest {
             assertFalse(result.isSuccess());
             assertEquals(ElevationError.NOT_ALLOWED, result.getError());
             assertEquals(List.of("WARN sudo: GRANT_NOT_STORABLE user=alice path=/users/ab/al|ice target=root"
-                    + " the elevation cannot be written in a session record",
+                    + " target-path=/users/root the elevation cannot be written in a session record",
                     "WARN sudo: REFUSED reason=NOT_ALLOWED user=alice path=/users/ab/al|ice target=root"
                             + " proof=password ip=192.0.2.10"), trail.lines());
             assertNull(sessionAttributes.get(ATTR));
+        } finally {
+            trail.close();
+        }
+    }
+
+    @Test
+    public void namesThePathOfTheTargetWhenItIsTheOneThatCannotBeStored() {
+        when(rootNode.getPath()).thenReturn("/users/ro|ot");
+        AuditTrail trail = AuditTrail.open();
+        try {
+            assertEquals(ElevationError.NOT_ALLOWED, service.elevate(request, "password", "s3cret", null).getError());
+
+            assertEquals("WARN sudo: GRANT_NOT_STORABLE user=alice path=" + ALICE_PATH + " target=root"
+                    + " target-path=/users/ro|ot the elevation cannot be written in a session record",
+                    trail.lines().get(0));
         } finally {
             trail.close();
         }
