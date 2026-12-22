@@ -517,9 +517,15 @@ Each node keeps its own file. The first start after the installation sends no ma
 `SETTINGS_CHANGED`.
 
 On a first installation, Jahia can start the module before it installs the file that the module
-ships. A module may start with no configuration and find no file of the last settings. The first file
-that reaches it then is the start of the module, and not a change. Each later change is reported,
-also the removal of the file and the next file after it.
+ships. A module may start with none of its keys and with no snapshot of an earlier run. The module
+counts three cases as no snapshot: the file `last-settings.properties` is missing, the file cannot be
+read, and Karaf names no data folder. An unreadable file writes `SETTINGS_SNAPSHOT_FAILED`.
+
+With no data folder, the module keeps no snapshot, so each start is such a start. The first file that
+holds a key of the module is then the start of the module, and not a change. If the module starts with
+none of its keys but with a readable snapshot, the first file is a change, and the module reports it.
+Each later change is reported, also the removal of the file and the next file after it. A save of the
+settings page that comes first is a save, and the next file is a change.
 
 A change that does not alter a key that the module reads sends no mail.
 
@@ -678,7 +684,10 @@ each real user has a budget of grants:
   `CLUSTER_MESSAGE_IGNORED reason=GRANTED_OVER_BUDGET`.
 - The message and the file name a user by the SHA-256 digest of the JCR path, so a path of any
   length fits. The file also keeps the path of a user that this node granted, with `_` for each control
-  or format character. A path of more than 200 characters is cut there and ends with the marker `(+N)`.
+  or format character. The first 200 characters are kept, and a longer path ends with the marker `(+N)`.
+A format character outside the basic plane has two units of text and becomes one `_`. The text
+before the marker can then hold fewer than 200 characters. The file can hold such a label with a
+marker, and the module reads it back.
 
 The command `sudo:revoke-all` gives every user the budget back on the node of the command. Each other
 node does the same when the revocation moves its epoch. A node that learns the new epoch another way
@@ -1157,8 +1166,8 @@ logger to a file of its own in `log4j2.xml` to keep the events apart from the se
 | -- | -- | -- |
 | `GRANTED` | INFO | An elevation starts. The event names the real user, the target account, the rule and the type of proof. |
 | `REFUSED` | WARN | The module refuses an elevation. The event gives the reason. The module always writes the refusal of a signed-in user. It writes 10 refusals a minute at most for requests with no signed-in user (`user=-`). The next line after a pause adds `silenced=<number>`, the number of lines that it did not write. |
-| `REQUEST` | INFO | A request runs as the target account. The event names the real user, the method, the URI and the path. `uri` is the raw URI of the request. `path` is the path that the container maps the request on: the servlet path, then the path info if there is one. A long `uri` that starts with padding is cut, so read `path` too. |
-| `ACCESS_CHECK` | INFO | The access check of the system tools runs as the target account. The event names the real user, the target account, the method, the `uri` and the `path`, as `REQUEST` does. |
+| `REQUEST` | INFO | A request runs as the target account. The event names the real user, the method, the URI and the mapped path. `uri` is the raw URI of the request. `mapped-path` is the path that the container maps the request on: the servlet path, then the path info if there is one. A long `uri` that starts with padding is cut, so read `mapped-path` too. The key `path` always means the JCR path of a user. |
+| `ACCESS_CHECK` | INFO | The access check of the system tools runs as the target account. The event names the real user, the target account, the method, the `uri` and the `mapped-path`, as `REQUEST` does. |
 | `ENDED` | INFO | An elevation ends before the user asks for it. The event gives the reason, such as an elevation granted more than 60 seconds in the future of the clock of the node. |
 | `DROPPED` | INFO | The user ends the elevation. |
 | `REVOKED_ALL` | WARN | An operator runs `sudo:revoke-all`. In a cluster, the node of the command writes `via=command`, `node`, `acknowledged` and `silent`. The other nodes write `via=cluster` and `node`. The event adds `kept=false` when the node could not keep the revocation. |
@@ -1167,10 +1176,10 @@ logger to a file of its own in `log4j2.xml` to keep the events apart from the se
 | `ENDED_ELEVATION_REFUSED` | INFO | A request carried an elevation that the module ended before. The request read the HTTP session before the end, or a write of the session brought the elevation back. The module refuses the elevation and removes it again. The event names the real user and the target account, once for each elevation on each node. A page that sends requests in parallel during a drop causes this line. |
 | `ENDED_LIST_FULL` | WARN | The list of the ended elevations is full. The node ends every elevation instead of forgetting one. The event adds `largest-grants`, the 3 users with the most recent grants and their counts, as a list: `[<path>:<count>, ...]`. A user that does not fit whole is counted in `(+N more)`. |
 | `PROOF_FAILURE_COUNTED` | INFO | A node counts a failed proof that another node told. The event gives `via=cluster`, `node` and the `path` of the user. 10 lines a minute at most; then `silenced` gives the number of lines left out. |
-| `ROOT_LOGIN_REFUSED` | WARN | The module refuses root, because the direct login of root is denied. The event shows the address that the module compared, the address that Tomcat gives, the method, the `uri` and the `path`. |
-| `GRANT_NOT_STORABLE` | WARN | The proof was valid, but the elevation cannot be written in the HTTP session, because a path holds `\|`, the separator of the record. The event names the user and the target account. A `REFUSED reason=NOT_ALLOWED` line follows it, and such a user cannot elevate. |
-| `ENDED_NOT_ANNOUNCED` | WARN | A node of a cluster ended one elevation, and the message that tells the other nodes did not leave. The event names the path of the user and the target account. The other nodes can honour the elevation until they hear its end. See [An elevation that ends alone](#an-elevation-that-ends-alone). |
-| `WEBSOCKET_NOT_ELEVATED` | INFO | An elevated session opens a WebSocket. The event names the real user, the target account, the method, the `uri`, the `path` and the address. |
+| `ROOT_LOGIN_REFUSED` | WARN | The module refuses root, because the direct login of root is denied. The event shows the address that the module compared, the address that Tomcat gives, the method, the `uri` and the `mapped-path`. The module writes this event for each refused request, with no bound, and before any authentication. See [Limits](#limits). |
+| `GRANT_NOT_STORABLE` | WARN | The proof was valid, but the elevation cannot be written in the HTTP session, because a path holds `\|`, the separator of the record. The event names the user and its `path`, and the target account and its `target-path`. The path that cannot be stored can be the one of the target. A `REFUSED reason=NOT_ALLOWED` line follows it, and such a user cannot elevate. |
+| `ENDED_NOT_ANNOUNCED` | WARN | A node of a cluster ended one elevation, and the message that tells the other nodes did not leave. The event names the path of the user in `path` and the path of the target account in `target`. A node of a cluster writes it for each end that did not leave, also when the node has no connection to the cluster topic. A single server writes nothing. The other nodes can honour the elevation until they hear its end. See [An elevation that ends alone](#an-elevation-that-ends-alone). |
+| `WEBSOCKET_NOT_ELEVATED` | INFO | An elevated session opens a WebSocket. The event names the real user, the target account, the method, the `uri`, the `mapped-path` and the address. |
 | `SESSION_INVALIDATED` | ERROR | The module ends an HTTP session that holds the target account of its own elevation. |
 | `SETTINGS_CHANGED` | INFO | The configuration changed. The event gives `via`, `user` and the names of the changed keys. |
 | `SETTINGS_SAVE_REFUSED` | WARN, or INFO for `CONFIRMATION_REQUIRED` | The settings API refuses a save. The event gives `reason`, `user` and `ip`. |
@@ -1230,17 +1239,22 @@ that does not fit in one value ends with `(+N more)`, so the log never cuts a li
 
 Each event is a line of fields, `name=value`, that a person or a tool can split. A client can choose
 some values, such as the target account of an elevation or an address. The module writes each value so
-that a client cannot add a field to a line.
+that a client cannot add a field to a line. A quoted value is one value, and a bare value holds only
+plain characters.
 
 - The module replaces each control, format and separator character with `_`.
-- A value is bare when it is not empty and holds no space, no `=`, no `"` and no `\`. A space is any
-  character that Java counts as white space or as a space, such as U+00A0.
+- A value is bare when it is not empty and it is not the text `-`. Each character of a bare value is
+  printable ASCII (U+0021 to U+007E), and none is `=`, `"`, `\`, `(` or `)`. A letter that looks blank,
+  such as U+3164, is not ASCII, and neither is a lookalike of `=`, such as U+FF1D. The module quotes both.
 - Any other value is written between double quotes. A `\` and a `"` inside it each get a backslash.
-  A target `root proof=totp` is written `target="root proof=totp"`: one value, not two fields.
-- The empty text is written `""`. A missing value is written `-`.
+  A target `root proof=totp` is written `target="root proof=totp"`: one value, not two fields. A
+  name with a non-ASCII character is quoted too: `user="élodie"`.
+- The empty text is written `""`. A missing value is written `-`, and the text `-` is written
+  `"-"`, so the two cannot be mixed.
 - A value that is longer than 200 characters is cut. The marker `(+N)` follows it, with no space,
   and N is the number of characters left out. A quoted value has the marker after the closing quote:
-  `uri="/a b/c"(+35)`. The log never cuts a value without saying so.
+  `uri="/a b/c"(+35)`. A bare value holds no `(` and no `)`, so a value cannot fake the marker. The log
+  never cuts a value without saying so.
 - A list is written `[a, b]`. An item follows the same rules, and an item that holds `,`, `[` or `]` is
   quoted too. A list that does not fit ends with `(+N more)`. The line does not quote the list again.
 
@@ -1461,6 +1475,7 @@ is 0 only if every spec passed.
 | `12-settings-mail.cy.ts` | The mail names a change of the file with no author. It names the entries that a list gained or lost. The last mail comes when the notifications are turned off. |
 | `13-elevation-budget.cy.ts` | A few elevations of an administrator pass. A loop of elevations and ends of one user meets the budget: `ELEVATION_LIMIT` and its audit line. The elevation of another user stays valid. |
 | `14-settings-input.cy.ts` | A user without the permission gets `Access denied` for a `null` item or a list too long, and a user with it gets `INVALID_INPUT`. A field that a save omits keeps its value. Under deny with addresses, a change of the header or of its place needs `CLIENT_ADDRESS`. So do the removal of an empty header and a place typed over an empty one. The page asks in a dialog that holds the focus and names the address that the save compares. An allowed address that the module refuses is an error of its field. |
+| `15-disabled-no-session.cy.ts` | A caller with no session gets `NOT_SESSION_AUTHENTICATED` on a disabled module, as on an enabled one. A signed-in user gets `DISABLED`. |
 
 Each spec acts as a user who is not a privileged user, and as a visitor, not only as root.
 
@@ -1698,6 +1713,9 @@ The cluster suite does not cover these cases:
 - The module notices a change that it did not see, such as an edit made while the module was off, at
   its next start only. It needs its file of the last settings in `karaf/data/jahia-sudo` for this.
   If Karaf names no data folder, the module cannot tell about such a change.
+- The module audits each refused sign-in of root as `ROOT_LOGIN_REFUSED`, with no bound and before the
+  authentication. This is by design: each refused sign-in of root is a record. The volume of the log
+  follows the number of such requests. The rate limit for them belongs to the reverse proxy.
 - In a cluster, only the processing node sends the mail. A change with no announcement counts as a
   change of the file of this node or of another node, with an unknown author. If the processing node
   is down, it reports the change at its next start.

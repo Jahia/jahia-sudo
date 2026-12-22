@@ -107,14 +107,17 @@ A change must keep each of these rules.
 - A proof is always about the real user. The module looks for a rule before it checks a proof.
 - A request that brings its own credentials is never elevated.
 - Every refusal and every grant goes through `SudoAudit`, with cleaned values. `SudoAudit` writes a
-  value bare only when it is not empty and holds no white space, no `=`, no `"` and no `\`. It quotes
-  any other value, with a backslash before `\` and `"`. A caller cannot skip this. A module-built text
+  value bare only when it is not empty and it is not `-`. Each character of it is printable ASCII
+  (U+0021 to U+007E), and it is not `=`, `"`, `\`, `(` or `)`. In a list, `,`, `[` and `]` are excluded too.
+  It quotes any other value, with a backslash before `\` and `"`: a non-ASCII name is quoted, and the
+  text `-` is written `"-"`. This is what keeps a blank-looking letter or a lookalike of `=` from faking
+  a field. A caller cannot skip this. A module-built text
   with spaces or `=` is never one value: write separate `{}` fields, with the key in the format. Use
   `SudoAudit.list` for a list: its result is not quoted again. Use `SudoAudit.cleanText` outside an
   audit line.
 - The audit never cuts a value without saying so: a value over 200 characters ends with `(+N)`, after
   the closing quote when it is quoted. The lines `REQUEST`, `ACCESS_CHECK`, `WEBSOCKET_NOT_ELEVATED` and
-  `ROOT_LOGIN_REFUSED` have the raw `uri` and the mapped `path`, which `RequestPaths` builds. A list that `SudoAudit.list` writes holds each item whole or counts it in `(+N more)`.
+  `ROOT_LOGIN_REFUSED` have the raw `uri` and the `mapped-path`, which `RequestPaths` builds. The key `path` always means the JCR path of a user. A list that `SudoAudit.list` writes holds each item whole or counts it in `(+N more)`.
 - The audit writes at most 10 refusals a minute for requests with no signed-in user. The next line adds
   `silenced`. The refusal of a signed-in user is always written.
 - The audit log never holds a proof.
@@ -183,13 +186,18 @@ A change must keep each of these rules.
   answers.
 - A cluster message is input: validate it, bound it and clean it before any component reads it. A
   message that is not valid is ignored, with an audit line at most once a minute.
-- On a single server, the module sends no message and writes no line about the cluster.
+- On a single server, the module sends no message and writes no line about the cluster. A node of a
+  cluster writes `ENDED_NOT_ANNOUNCED` for each end that did not leave, also with no connection to the
+  topic (`isClusterOn`, not `isActive`).
+- `GRANT_NOT_STORABLE` names both paths: `path` of the user and `target-path` of the target account.
 - A valid proof is never sent to the other nodes. A failed proof counts on every node, and it never
   blocks root.
 - Only the processing node sends the mail about a change. A single server is its own processing node.
 - The first file of a fresh installation is the start of the module, not a change: it writes no
   `SETTINGS_CHANGED` and sends no mail. This holds only for a module that started with no key of its own
-  and found no `last-settings.properties`. Every later change is reported, also the removal of the file.
+  and with no snapshot. No snapshot means a missing `last-settings.properties`, a file that cannot be
+  read, or a Karaf with no data directory. A readable snapshot means that the first file is a change. Every later change is reported, also the
+  removal of the file.
 - A caller who is not signed in gets `NOT_SESSION_AUTHENTICATED` before any other refusal, also when the
   module is disabled.
 - A rule that names a group trusts whoever manages the group, and the module writes no audit line when a
