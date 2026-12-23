@@ -1,6 +1,7 @@
 package org.jahia.community.sudo.proof;
 
 import org.jahia.services.content.decorator.JCRUserNode;
+import org.jahia.services.content.interceptor.UserPasswordUpdateInterceptor;
 import org.jahia.settings.SettingsBean;
 import org.junit.After;
 import org.junit.Before;
@@ -105,5 +106,43 @@ public class PasswordProofVerifierTest {
         assertFalse(verifier.verify(user, "s3cret", ANY_INSTANT));
 
         verify(user, never()).verifyPassword(anyString());
+    }
+
+    // -------------------- the authorization to change a password, that a check of the password gives to the thread
+
+    private MockedStatic<UserPasswordUpdateInterceptor> interceptor() {
+        return mockStatic(UserPasswordUpdateInterceptor.class);
+    }
+
+    @Test
+    public void withdrawsTheAuthorizationToChangeAPasswordAfterAGoodPassword() {
+        JCRUserNode user = mock(JCRUserNode.class);
+        when(user.verifyPassword("s3cret")).thenReturn(true);
+        try (MockedStatic<UserPasswordUpdateInterceptor> mocked = interceptor()) {
+            assertTrue(verifier.verify(user, "s3cret", ANY_INSTANT));
+
+            mocked.verify(UserPasswordUpdateInterceptor::clearPasswordUpdateAuthorization);
+        }
+    }
+
+    @Test
+    public void withdrawsTheAuthorizationToChangeAPasswordAfterAWrongPassword() {
+        JCRUserNode user = mock(JCRUserNode.class);
+        try (MockedStatic<UserPasswordUpdateInterceptor> mocked = interceptor()) {
+            assertFalse(verifier.verify(user, "wrong", ANY_INSTANT));
+
+            mocked.verify(UserPasswordUpdateInterceptor::clearPasswordUpdateAuthorization);
+        }
+    }
+
+    @Test
+    public void withdrawsTheAuthorizationToChangeAPasswordWhenTheCheckFails() {
+        JCRUserNode user = mock(JCRUserNode.class);
+        when(user.verifyPassword("s3cret")).thenThrow(new IllegalStateException("directory down"));
+        try (MockedStatic<UserPasswordUpdateInterceptor> mocked = interceptor()) {
+            assertFalse(verifier.verify(user, "s3cret", ANY_INSTANT));
+
+            mocked.verify(UserPasswordUpdateInterceptor::clearPasswordUpdateAuthorization);
+        }
     }
 }

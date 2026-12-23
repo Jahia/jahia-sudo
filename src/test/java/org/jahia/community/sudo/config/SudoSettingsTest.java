@@ -49,7 +49,7 @@ public class SudoSettingsTest {
     }
 
     @Test
-    public void fallsBackToTheDefaultAndWarnsWhenANumberIsOutOfRange() {
+    public void takesTheStrictestValueAndWarnsWhenANumberIsOutOfRange() {
         Map<String, Object> properties = new HashMap<>();
         properties.put("elevation.durationSeconds", "999999");
         properties.put("elevation.maxAttempts", "0");
@@ -57,9 +57,9 @@ public class SudoSettingsTest {
 
         SudoSettings settings = SudoSettings.fromProperties(properties);
 
-        assertEquals(900, settings.getDurationSeconds());
-        assertEquals(3, settings.getMaxAttempts());
-        assertEquals(600, settings.getAttemptWindowSeconds());
+        assertEquals(30, settings.getDurationSeconds());
+        assertEquals(1, settings.getMaxAttempts());
+        assertEquals(86400, settings.getAttemptWindowSeconds());
         assertEquals(3, settings.getWarnings().size());
     }
 
@@ -203,7 +203,8 @@ public class SudoSettingsTest {
 
         assertTrue(settings.isEnabled());
         assertEquals(120, settings.getDurationSeconds());
-        assertEquals(3, settings.getMaxAttempts());
+        // A key with no value is an empty value: the strictest number, as for any value that cannot be read.
+        assertEquals(1, settings.getMaxAttempts());
     }
 
     // ------------------------------------------------------------ direct root login
@@ -227,14 +228,14 @@ public class SudoSettingsTest {
     }
 
     @Test
-    public void fallsBackToADayAndWarnsWhenTheMinimumAgeCannotBeRead() {
+    public void takesTheLongestAgeAndWarnsWhenTheMinimumAgeCannotBeRead() {
         for (String wrong : new String[] {"-1", "2592001", "a day"}) {
             Map<String, Object> properties = new HashMap<>();
             properties.put("proof.factorMinAgeSeconds", wrong);
 
             SudoSettings settings = SudoSettings.fromProperties(properties);
 
-            assertEquals(wrong, 86400, settings.getFactorMinAgeSeconds());
+            assertEquals(wrong, 2592000, settings.getFactorMinAgeSeconds());
             assertEquals(wrong, 1, settings.getWarnings().size());
             assertTrue(wrong, settings.getWarnings().get(0).contains("proof.factorMinAgeSeconds"));
         }

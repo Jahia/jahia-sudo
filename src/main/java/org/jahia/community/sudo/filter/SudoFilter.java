@@ -3,6 +3,7 @@ package org.jahia.community.sudo.filter;
 import org.jahia.api.Constants;
 import org.jahia.bin.filters.AbstractServletFilter;
 import org.jahia.community.sudo.SudoConstants;
+import org.jahia.community.sudo.audit.RequestPaths;
 import org.jahia.community.sudo.audit.SudoAudit;
 import org.jahia.community.sudo.elevation.ActiveElevation;
 import org.jahia.community.sudo.elevation.ElevationService;
@@ -178,8 +179,9 @@ public class SudoFilter extends AbstractServletFilter {
     }
 
     private static void auditWebSocketNotElevated(HttpServletRequest request, JahiaUser realUser, JahiaUser targetUser) {
-        SudoAudit.info("sudo: WEBSOCKET_NOT_ELEVATED user={} target={} method={} uri={} ip={}", realUser.getUsername(),
-                targetUser.getUsername(), request.getMethod(), request.getRequestURI(), request.getRemoteAddr());
+        SudoAudit.info("sudo: WEBSOCKET_NOT_ELEVATED user={} target={} method={} uri={} mapped-path={} ip={}",
+                realUser.getUsername(), targetUser.getUsername(), request.getMethod(), request.getRequestURI(),
+                RequestPaths.mappedPath(request), request.getRemoteAddr());
     }
 
     /**
@@ -198,12 +200,13 @@ public class SudoFilter extends AbstractServletFilter {
 
     private void runAs(HttpServletRequest request, ServletResponse response, FilterChain chain, JahiaUser realUser,
             JahiaUser targetUser) throws IOException, ServletException {
-        String realName = SudoAudit.clean(realUser.getUsername());
-        String targetName = SudoAudit.clean(targetUser.getUsername());
+        String realName = SudoAudit.cleanText(realUser.getUsername());
+        String targetName = SudoAudit.cleanText(targetUser.getUsername());
         request.setAttribute(SudoConstants.REQUEST_ATTR_REAL_USER, realName);
         request.setAttribute(SudoConstants.REQUEST_ATTR_TARGET_USER, targetName);
-        SudoAudit.info("sudo: REQUEST user={} target={} method={} uri={} ip={}", realName, targetName,
-                request.getMethod(), request.getRequestURI(), request.getRemoteAddr());
+        SudoAudit.info("sudo: REQUEST user={} target={} method={} uri={} mapped-path={} ip={}", realUser.getUsername(),
+                targetUser.getUsername(), request.getMethod(), request.getRequestURI(), RequestPaths.mappedPath(request),
+                request.getRemoteAddr());
         Collection<ScopeDefinition> scopesOfRealUser = copyOfCurrentScopes();
         try {
             sessionFactory.setCurrentUser(targetUser);
@@ -270,7 +273,7 @@ public class SudoFilter extends AbstractServletFilter {
      */
     private void endRootSessionIfRootIsDenied(HttpServletRequest request) {
         try {
-            RootLoginSettings rootLogin = elevationService.getSettings().getRootLogin();
+            RootLoginSettings rootLogin = elevationService.getRootLogin();
             if (RootLoginGate.isBlocked(rootLogin, request) && RootLoginGate.endRootSession(request)) {
                 auditRootRefusal(VIA_REQUEST, request, rootLogin);
             }
@@ -295,7 +298,7 @@ public class SudoFilter extends AbstractServletFilter {
             if (user == null || !user.isRoot()) {
                 return false;
             }
-            rootLogin = elevationService.getSettings().getRootLogin();
+            rootLogin = elevationService.getRootLogin();
             if (!RootLoginGate.isBlocked(rootLogin, request)) {
                 return false;
             }
@@ -328,9 +331,9 @@ public class SudoFilter extends AbstractServletFilter {
     }
 
     private static void auditRootRefusal(String via, HttpServletRequest request, RootLoginSettings rootLogin) {
-        SudoAudit.warn("sudo: ROOT_LOGIN_REFUSED via={} address={} remote={} method={} uri={}", via,
+        SudoAudit.warn("sudo: ROOT_LOGIN_REFUSED via={} address={} remote={} method={} uri={} mapped-path={}", via,
                 rootLogin.getClientAddressSource().resolve(request), request.getRemoteAddr(),
-                request.getMethod(), request.getRequestURI());
+                request.getMethod(), request.getRequestURI(), RequestPaths.mappedPath(request));
     }
 
     /**

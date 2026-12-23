@@ -34,6 +34,14 @@ export JAHIA_URL="${JAHIA_URL:-http://${JAHIA_HOST}:${JAHIA_PORT}}"
 export JAHIA_USERNAME="${JAHIA_USERNAME:-root}"
 export JAHIA_PASSWORD="${JAHIA_PASSWORD:-root1234}"
 export SUPER_USER_PASSWORD="${SUPER_USER_PASSWORD:-root1234}"
+# Mailpit receives the mails of Jahia (docker-compose.yml). Its ports on this machine: change
+# them when another program, or another stack, holds them. 1025 and 8025 are often taken.
+export MAILPIT_IMAGE="${MAILPIT_IMAGE:-axllent/mailpit:v1.27}"
+export MAILPIT_UI_PORT="${MAILPIT_UI_PORT:-18025}"
+export MAILPIT_SMTP_PORT="${MAILPIT_SMTP_PORT:-11025}"
+# Where the specs read the mails when Cypress runs on this machine. In Docker, the Compose file
+# gives the Cypress container the address of the Mailpit container.
+export CYPRESS_MAILPIT_URL="${CYPRESS_MAILPIT_URL:-http://localhost:${MAILPIT_UI_PORT}}"
 # Only needed for a manifest that downloads a module from a private Maven repository.
 export NEXUS_USERNAME="${NEXUS_USERNAME:-}"
 export NEXUS_PASSWORD="${NEXUS_PASSWORD:-}"

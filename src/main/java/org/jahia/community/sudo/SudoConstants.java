@@ -32,6 +32,17 @@ public final class SudoConstants {
     /** Type of the proof that checks the password of the user. */
     public static final String PROOF_PASSWORD = "password";
 
+    /**
+     * The permission that opens the page of the settings of the module, and its API, on the root
+     * node. The module declares it outside of every branch that a role of Jahia holds, and attaches
+     * it to no role: whoever saves the settings can write a rule for themselves.
+     * <p>
+     * Root and the members of the server group {@code administrators} have it all the same: Jahia
+     * grants them every permission before it looks at the roles, so they are already equal to root.
+     * A user with the role {@code server-administrator} who is not in that group does not have it.
+     */
+    public static final String PERMISSION_SETTINGS = "adminSudo";
+
     /** How rules and API calls name the root account, whatever its real name is. */
     public static final String ROOT_TARGET = "root";
 

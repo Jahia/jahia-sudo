@@ -1,0 +1,11 @@
+# What each node of the cluster stack needs before the cluster specs. env.run.cluster.sh runs it
+# on each node, then installs the jar of ./artifacts. It sends each file of ./assets with it.
+- karafCommand: "log:log 'jahia-sudo: the cluster test environment is ready for the module'"
+# For the test stack only: lets each request read the name of its user.
+- installConfiguration: 'org.jahia.bundles.api.authorization-sudo-e2e.yml'
+# For the test stack only: Jahia sends its mails to the Mailpit container of the stack.
+- executeScript: 'setup-mail.groovy'
+# Replicates the HTTP sessions between the nodes, as Jahia advises in production. The version
+# comes from the public repository of Jahia, which the image already names.
+- installBundle: 'mvn:org.jahia.modules/distributed-sessions/5.0.1'
+  autoStart: true

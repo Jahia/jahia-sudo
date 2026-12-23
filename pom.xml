@@ -20,11 +20,36 @@
         The real user stays in the HTTP session and every elevated request is audited.
     </description>
 
+    <scm>
+        <connection>scm:git:git@github.com:Jahia/jahia-sudo.git</connection>
+        <developerConnection>scm:git:git@github.com:Jahia/jahia-sudo.git</developerConnection>
+        <url>https://github.com/Jahia/jahia-sudo</url>
+        <tag>HEAD</tag>
+    </scm>
+
     <properties>
         <jahia-depends>graphql-dxm-provider</jahia-depends>
         <jahia-module-type>module</jahia-module-type>
         <maven.compiler.source>11</maven.compiler.source>
         <maven.compiler.target>11</maven.compiler.target>
+        <yarn.arguments>build:production</yarn.arguments>
+        <skipTests>false</skipTests>
+
+        <!-- SonarQube. Roles: Java in src/main/java and the front end in src/javascript are sources;
+             src/test/java, the *.test.* files and the Cypress project in tests/ are tests.
+             The paths are relative to the module. -->
+        <sonar.sources>src/main/java,src/main/resources,src/main/import,src/javascript</sonar.sources>
+        <sonar.tests>src/test/java,src/javascript,tests</sonar.tests>
+        <sonar.test.inclusions>src/test/java/**,src/javascript/**/*.test.js,src/javascript/**/*.test.jsx,src/javascript/testing/**,tests/**</sonar.test.inclusions>
+        <!-- Out of the sources: generated or downloaded files (the webpack bundle, node_modules, the
+             downloaded Node), and the test files of src/javascript, which are in sonar.tests. A file
+             must have one role only. -->
+        <sonar.exclusions>**/node_modules/**,node/**,target/**,src/main/resources/javascript/apps/**,src/javascript/**/*.test.js,src/javascript/**/*.test.jsx,src/javascript/testing/**</sonar.exclusions>
+        <sonar.test.exclusions>**/node_modules/**,tests/artifacts/**,tests/results/**</sonar.test.exclusions>
+        <sonar.coverage.exclusions>src/javascript/**/*.test.js,src/javascript/**/*.test.jsx,src/javascript/testing/**</sonar.coverage.exclusions>
+        <!-- Written by vitest (vitest.config.mjs) during yarn test; JaCoCo writes the Java report. -->
+        <sonar.javascript.lcov.reportPaths>target/coverage/lcov.info</sonar.javascript.lcov.reportPaths>
+        <sonar.coverage.jacoco.xmlReportPaths>target/site/jacoco/jacoco.xml</sonar.coverage.jacoco.xmlReportPaths>
     </properties>
 
     <repositories>
@@ -53,7 +78,7 @@
         <dependency>
             <groupId>org.jahia.community</groupId>
             <artifactId>mfa-factors-extensions</artifactId>
-            <version>0.4.2-SNAPSHOT</version>
+            <version>0.5.0</version>
             <scope>provided</scope>
         </dependency>
         <dependency>
@@ -66,12 +91,6 @@
             <groupId>com.graphql-java</groupId>
             <artifactId>graphql-java</artifactId>
             <version>21.5</version>
-            <scope>provided</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.apache.commons</groupId>
-            <artifactId>commons-lang3</artifactId>
-            <version>3.12.0</version>
             <scope>provided</scope>
         </dependency>
         <!-- The version of Jahia 8.2.3.0: a Basic header is decoded with the very decoder that
@@ -121,20 +140,83 @@
         <dependency>
             <groupId>org.apache.logging.log4j</groupId>
             <artifactId>log4j-slf4j-impl</artifactId>
-            <version>2.23.1</version>
+            <version>2.25.4</version>
             <scope>test</scope>
         </dependency>
         <!-- The test of the audit trail reads what the audit logger writes. -->
         <dependency>
             <groupId>org.apache.logging.log4j</groupId>
             <artifactId>log4j-core</artifactId>
-            <version>2.23.1</version>
+            <version>2.25.4</version>
             <scope>test</scope>
         </dependency>
     </dependencies>
 
     <build>
         <plugins>
+            <!-- The entry of the navigation bar of Jahia: a React app that the app shell of Jahia loads
+                 from javascript/apps. The build runs its lint and its tests before it bundles it.
+                 This plugin needs a JVM 17 or later to run Maven; the Java bytecode stays at 11. -->
+            <plugin>
+                <groupId>com.github.eirslett</groupId>
+                <artifactId>frontend-maven-plugin</artifactId>
+                <version>2.0.2</version>
+                <executions>
+                    <execution>
+                        <id>npm install node and yarn</id>
+                        <phase>generate-resources</phase>
+                        <goals>
+                            <goal>install-node-and-yarn</goal>
+                        </goals>
+                        <configuration>
+                            <nodeVersion>v22.23.2</nodeVersion>
+                            <yarnVersion>v1.22.21</yarnVersion>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>yarn install</id>
+                        <phase>generate-resources</phase>
+                        <goals>
+                            <goal>yarn</goal>
+                        </goals>
+                        <configuration>
+                            <arguments>install --frozen-lockfile</arguments>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>yarn lint</id>
+                        <phase>generate-resources</phase>
+                        <goals>
+                            <goal>yarn</goal>
+                        </goals>
+                        <configuration>
+                            <arguments>lint</arguments>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>yarn test</id>
+                        <phase>generate-resources</phase>
+                        <goals>
+                            <goal>yarn</goal>
+                        </goals>
+                        <configuration>
+                            <arguments>test</arguments>
+                            <!-- -DskipTests skips the tests of the front end too. -->
+                            <skip>${skipTests}</skip>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>yarn build</id>
+                        <phase>generate-resources</phase>
+                        <goals>
+                            <goal>yarn</goal>
+                        </goals>
+                        <configuration>
+                            <arguments>${yarn.arguments}</arguments>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <plugin>
                 <groupId>org.apache.felix</groupId>
                 <artifactId>maven-bundle-plugin</artifactId>
@@ -152,14 +234,14 @@
                             graphql.schema;version="[21.5,22)",
                             org.jahia.modules.graphql.provider.dxm;version="[3.4,4)",
                             org.jahia.modules.graphql.provider.dxm.util;version="[3.4,4)",
-                            org.jahia.modules.upa.mfa.extensions;resolution:=optional;version="[0.4.2,99)",
+                            org.jahia.modules.upa.mfa.extensions;resolution:=optional;version="[0.5,99)",
                             org.apache.commons.codec.binary;version="[1.15,2)",
                             *
                         </Import-Package>
                         <!-- The MFA modules may be installed after this one. An optional import
                              is only wired when the bundle resolves; this lets the single class
                              that needs the package get it later, without a refresh. -->
-                        <DynamicImport-Package>org.jahia.modules.upa.mfa.extensions</DynamicImport-Package>
+                        <DynamicImport-Package>org.jahia.modules.upa.mfa.extensions;version="[0.5,99)"</DynamicImport-Package>
                     </instructions>
                 </configuration>
             </plugin>

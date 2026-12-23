@@ -4,4 +4,6 @@
 - karafCommand: "log:log 'jahia-sudo: the test environment is ready for the module'"
 # For the test stack only: lets each request read the name of its user, so a spec can check
 # who Jahia sees for a visitor and for a user who is not privileged.
-- installConfiguration: "org.jahia.bundles.api.authorization-sudo-e2e.yml"
+- installConfiguration: 'org.jahia.bundles.api.authorization-sudo-e2e.yml'
+# For the test stack only: Jahia sends its mails to the Mailpit container of the stack.
+- executeScript: 'setup-mail.groovy'

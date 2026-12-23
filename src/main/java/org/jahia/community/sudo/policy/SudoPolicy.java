@@ -4,8 +4,13 @@ import org.jahia.services.usermanager.JahiaUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Evaluates the rules. Anything that is missing or that fails means "no".
@@ -37,6 +42,29 @@ public final class SudoPolicy {
             }
         }
         return Optional.empty();
+    }
+
+    /**
+     * Gives what a user may ask for: the target and the types of proof of each rule that names
+     * the user. Each pair that it gives is a pair that {@link #findRule} accepts for this user.
+     *
+     * @return the types of proof by target, in the order of the rules; empty if no rule names the
+     *         user; cannot be modified
+     */
+    public static Map<String, Set<String>> grantsFor(List<PolicyRule> rules, JahiaUser user,
+            GroupMembership membership) {
+        if (rules == null || user == null) {
+            return Collections.emptyMap();
+        }
+        Map<String, Set<String>> grants = new LinkedHashMap<>();
+        for (PolicyRule rule : rules) {
+            if (rule.getTarget() != null && matchesUser(rule, user, membership)) {
+                grants.computeIfAbsent(rule.getTarget(), target -> new LinkedHashSet<>()).addAll(rule.getProofs());
+            }
+        }
+        Map<String, Set<String>> frozen = new LinkedHashMap<>();
+        grants.forEach((target, proofs) -> frozen.put(target, Collections.unmodifiableSet(proofs)));
+        return Collections.unmodifiableMap(frozen);
     }
 
     /**

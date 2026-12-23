@@ -2,6 +2,7 @@ package org.jahia.community.sudo.filter;
 
 import org.jahia.api.Constants;
 import org.jahia.community.sudo.SudoConstants;
+import org.jahia.community.sudo.audit.AuditTrail;
 import org.jahia.community.sudo.config.SudoSettings;
 import org.jahia.community.sudo.elevation.ActiveElevation;
 import org.jahia.community.sudo.elevation.Elevation;
@@ -108,6 +109,8 @@ public class SudoFilterTest {
             properties.put(keyValues[i], keyValues[i + 1]);
         }
         when(elevationService.getSettings()).thenReturn(SudoSettings.fromProperties(properties));
+        // The service applies the settings of the direct login of root; these tests are about a node that hears its cluster.
+        doAnswer(invocation -> elevationService.getSettings().getRootLogin()).when(elevationService).getRootLogin();
     }
 
     /** A request of a visitor during which some code signs root in and stores it in the session. */
@@ -121,7 +124,8 @@ public class SudoFilterTest {
     }
 
     private void elevateAliceToRoot() {
-        Elevation elevation = new Elevation("/users/alice", "/users/root", 1L, 2L, "admins", "password", "g");
+        Elevation elevation = new Elevation("/users/alice", "/users/root", 1L, 2L, "admins", "password",
+                new Elevation.Stamp("g", 0L));
         when(elevationService.resolve(request, alice)).thenReturn(Optional.of(new ActiveElevation(elevation, root)));
     }
 
@@ -162,6 +166,99 @@ public class SudoFilterTest {
         order.verify(sessionFactory).setCurrentUser(alice);
         verify(request).setAttribute(SudoConstants.REQUEST_ATTR_REAL_USER, "alice");
         verify(request).setAttribute(SudoConstants.REQUEST_ATTR_TARGET_USER, "root");
+    }
+
+    @Test
+    public void theRequestLineHoldsTheRawUriAndThePathThatTheContainerMaps() throws Exception {
+        elevateAliceToRoot();
+        when(request.getRequestURI()).thenReturn("/a/../a/../modules/graphql");
+        when(request.getServletPath()).thenReturn("/modules");
+        when(request.getPathInfo()).thenReturn("/graphql");
+        AuditTrail trail = AuditTrail.open();
+        try {
+            filter.doFilter(request, response, chain);
+        } finally {
+            trail.close();
+        }
+
+        assertEquals(java.util.List.of("INFO sudo: REQUEST user=alice target=root method=POST "
+                + "uri=/a/../a/../modules/graphql mapped-path=/modules/graphql ip=203.0.113.7"), trail.lines());
+    }
+
+    @Test
+    public void theRequestLineHoldsTheServletPathAloneWhenThereIsNoPathInfo() throws Exception {
+        elevateAliceToRoot();
+        when(request.getServletPath()).thenReturn("/modules/graphql");
+        when(request.getPathInfo()).thenReturn(null);
+        AuditTrail trail = AuditTrail.open();
+        try {
+            filter.doFilter(request, response, chain);
+        } finally {
+            trail.close();
+        }
+
+        assertTrue(trail.lines().toString(), trail.lines().get(0).contains(" mapped-path=/modules/graphql ip="));
+    }
+
+    private static final String FORGED_URI = "/a b key=value";
+
+    @Test
+    public void theRequestLineHoldsOneFieldOfEachKeyWhateverTheUriHolds() throws Exception {
+        elevateAliceToRoot();
+        when(request.getRequestURI()).thenReturn(FORGED_URI);
+        when(request.getServletPath()).thenReturn("/x y key=value");
+        AuditTrail trail = AuditTrail.open();
+        try {
+            filter.doFilter(request, response, chain);
+        } finally {
+            trail.close();
+        }
+
+        assertEquals(java.util.List.of("user", "target", "method", "uri", "mapped-path", "ip"),
+                AuditTrail.fieldKeys(trail.lines().get(0)));
+    }
+
+    @Test
+    public void theWebSocketLineHoldsTheMappedPathAndOneFieldOfEachKey() throws Exception {
+        elevateAliceToRoot();
+        theRequestHasUpgradeHeaders("websocket");
+        when(request.getRequestURI()).thenReturn(FORGED_URI);
+        when(request.getServletPath()).thenReturn("/ws");
+        when(request.getPathInfo()).thenReturn("/room key=value");
+        AuditTrail trail = AuditTrail.open();
+        try {
+            filter.doFilter(request, response, chain);
+        } finally {
+            trail.close();
+        }
+
+        assertEquals(java.util.List.of("INFO sudo: WEBSOCKET_NOT_ELEVATED user=alice target=root method=POST "
+                + "uri=\"/a b key=value\" mapped-path=\"/ws/room key=value\" ip=203.0.113.7"), trail.lines());
+        assertEquals(java.util.List.of("user", "target", "method", "uri", "mapped-path", "ip"),
+                AuditTrail.fieldKeys(trail.lines().get(0)));
+    }
+
+    @Test
+    public void theRootRefusalLineHoldsThePathAndOneFieldOfEachKeyWhateverTheClientWrites() throws Exception {
+        configure("rootLogin", "deny", "rootLogin.clientIpHeader", "X-Client");
+        aLoginInsideTheRequestStoresRootInTheSession();
+        when(request.getHeaders("X-Client")).thenAnswer(call -> Collections.enumeration(
+                java.util.List.of("203.0.113.9 key=value")));
+        when(request.getRequestURI()).thenReturn(FORGED_URI);
+        when(request.getServletPath()).thenReturn("/cms");
+        when(request.getPathInfo()).thenReturn("/render key=value");
+        AuditTrail trail = AuditTrail.open();
+        try {
+            filter.doFilter(request, response, chain);
+        } finally {
+            trail.close();
+        }
+
+        String line = trail.lines().get(0);
+        assertTrue(line, line.contains("ROOT_LOGIN_REFUSED"));
+        assertTrue(line, line.contains("address=\"203.0.113.9 key=value\""));
+        assertTrue(line, line.contains("mapped-path=\"/cms/render key=value\""));
+        assertEquals(java.util.List.of("via", "address", "remote", "method", "uri", "mapped-path"), AuditTrail.fieldKeys(line));
     }
 
     @Test
@@ -419,7 +516,8 @@ public class SudoFilterTest {
     public void stripsLineBreaksFromNamesBeforeTheyReachTheLogs() throws Exception {
         JahiaUser odd = user("ali\r\nce", "/users/alice");
         when(sessionFactory.getCurrentUser()).thenReturn(odd);
-        Elevation elevation = new Elevation("/users/alice", "/users/root", 1L, 2L, "admins", "password", "g");
+        Elevation elevation = new Elevation("/users/alice", "/users/root", 1L, 2L, "admins", "password",
+                new Elevation.Stamp("g", 0L));
         when(elevationService.resolve(request, odd)).thenReturn(Optional.of(new ActiveElevation(elevation, root)));
         final String[] seen = new String[1];
         doAnswer(i -> {

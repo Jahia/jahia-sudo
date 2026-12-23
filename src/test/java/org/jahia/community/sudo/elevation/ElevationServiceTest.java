@@ -23,8 +23,10 @@ import java.util.Optional;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -32,6 +34,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -178,6 +181,147 @@ public class ElevationServiceTest {
     }
 
     @Test
+    public void aCallerWithNoSessionGetsTheSameAnswerWhetherTheModuleIsEnabledOrNot() {
+        when(request.getAttribute(SudoConstants.REQUEST_ATTR_SESSION_USER)).thenReturn(null);
+        ElevationError whileEnabled = service.elevate(request, "password", "x", null).getError();
+        service.configure(rules("enabled", "false", "rule.admins.users", "alice"));
+
+        ElevationError whileDisabled = service.elevate(request, "password", "x", null).getError();
+
+        assertEquals(ElevationError.NOT_SESSION_AUTHENTICATED, whileEnabled);
+        assertEquals(whileEnabled, whileDisabled);
+    }
+
+    @Test
+    public void aCallerWithAUserButNoSessionGetsTheSameAnswerWhetherTheModuleIsEnabledOrNot() {
+        when(request.getSession(false)).thenReturn(null);
+        ElevationError whileEnabled = service.elevate(request, "password", "x", null).getError();
+        service.configure(rules("enabled", "false", "rule.admins.users", "alice"));
+
+        assertEquals(ElevationError.NOT_SESSION_AUTHENTICATED, whileEnabled);
+        assertEquals(whileEnabled, service.elevate(request, "password", "x", null).getError());
+    }
+
+    @Test
+    public void refusesCleanlyAfterAValidProofWhenAPathCannotBeStoredInTheRecord() {
+        // The record of an elevation separates its fields with a bar: a path with one cannot be stored.
+        String barPath = "/users/ab/al|ice";
+        JahiaUser withBar = user("alice", barPath, false);
+        when(userManager.lookupUserByPath(barPath)).thenReturn(aliceNode);
+        when(request.getAttribute(SudoConstants.REQUEST_ATTR_SESSION_USER)).thenReturn(withBar);
+        AuditTrail trail = AuditTrail.open();
+        try {
+            ElevationResult result = service.elevate(request, "password", "s3cret", null);
+
+            assertFalse(result.isSuccess());
+            assertEquals(ElevationError.NOT_ALLOWED, result.getError());
+            assertEquals(List.of("WARN sudo: GRANT_NOT_STORABLE user=alice path=/users/ab/al|ice target=root"
+                    + " target-path=/users/root the elevation cannot be written in a session record",
+                    "WARN sudo: REFUSED reason=NOT_ALLOWED user=alice path=/users/ab/al|ice target=root"
+                            + " proof=password ip=192.0.2.10"), trail.lines());
+            assertNull(sessionAttributes.get(ATTR));
+        } finally {
+            trail.close();
+        }
+    }
+
+    @Test
+    public void namesThePathOfTheTargetWhenItIsTheOneThatCannotBeStored() {
+        when(rootNode.getPath()).thenReturn("/users/ro|ot");
+        AuditTrail trail = AuditTrail.open();
+        try {
+            assertEquals(ElevationError.NOT_ALLOWED, service.elevate(request, "password", "s3cret", null).getError());
+
+            assertEquals("WARN sudo: GRANT_NOT_STORABLE user=alice path=" + ALICE_PATH + " target=root"
+                    + " target-path=/users/ro|ot the elevation cannot be written in a session record",
+                    trail.lines().get(0));
+        } finally {
+            trail.close();
+        }
+    }
+
+    // ---------------------------------------------------------------- a grant that does not happen is given back
+
+    /** Makes the elevation that fails in a way that is not a wrong proof: the record cannot hold the path. */
+    private void makeTheRecordUnstorable() {
+        String barPath = "/users/ab/al|ice";
+        JahiaUser withBar = user("alice", barPath, false);
+        when(userManager.lookupUserByPath(barPath)).thenReturn(aliceNode);
+        when(request.getAttribute(SudoConstants.REQUEST_ATTR_SESSION_USER)).thenReturn(withBar);
+    }
+
+    /** One attempt that fails; an Error that the module does not catch gives null. */
+    private ElevationError failingAttempt() {
+        try {
+            return service.elevate(request, "password", "s3cret", null).getError();
+        } catch (Error e) {
+            return null;
+        }
+    }
+
+    private void assertTheBudgetOfGrantsIsNeverSpentByFailingAttempts() {
+        // The attempts are spread over the budget window, so that the limiter of attempts never blocks first.
+        service.configure(rules("rule.admins.users", "alice", "elevation.attemptWindowSeconds", "60"));
+        for (int i = 0; i <= Revocation.MAX_GRANTS + 2; i++) {
+            assertNotSame("attempt " + i, ElevationError.ELEVATION_LIMIT, failingAttempt());
+            now += 61_000L;
+        }
+    }
+
+    private void assertTheFailingAttemptsStayCountedByTheLimiter() {
+        for (int i = 0; i < 3; i++) {
+            failingAttempt();
+        }
+        assertEquals(ElevationError.THROTTLED, failingAttempt());
+    }
+
+    @Test
+    public void anElevationThatCannotBeStoredGivesItsGrantBack() {
+        makeTheRecordUnstorable();
+
+        assertTheBudgetOfGrantsIsNeverSpentByFailingAttempts();
+    }
+
+    @Test
+    public void anElevationThatCannotBeStoredStaysCountedByTheLimiter() {
+        makeTheRecordUnstorable();
+
+        assertTheFailingAttemptsStayCountedByTheLimiter();
+    }
+
+    @Test
+    public void aVerifierThatCannotLoadAClassGivesItsGrantBack() {
+        when(passwordVerifier.verify(eq(aliceNode), eq("s3cret"), anyLong()))
+                .thenThrow(new NoClassDefFoundError("org/example/Missing"));
+
+        assertTheBudgetOfGrantsIsNeverSpentByFailingAttempts();
+    }
+
+    @Test
+    public void aVerifierThatCannotLoadAClassStaysCountedByTheLimiter() {
+        when(passwordVerifier.verify(eq(aliceNode), eq("s3cret"), anyLong()))
+                .thenThrow(new NoClassDefFoundError("org/example/Missing"));
+
+        assertTheFailingAttemptsStayCountedByTheLimiter();
+    }
+
+    @Test
+    public void aVerifierThatThrowsAnErrorGivesItsGrantBack() {
+        when(passwordVerifier.verify(eq(aliceNode), eq("s3cret"), anyLong())).thenThrow(new OutOfMemoryError("test"));
+
+        assertTheBudgetOfGrantsIsNeverSpentByFailingAttempts();
+        doReturn(true).when(passwordVerifier).verify(eq(aliceNode), eq("s3cret"), anyLong());
+        assertTrue("the user can still elevate", service.elevate(request, "password", "s3cret", null).isSuccess());
+    }
+
+    @Test
+    public void aVerifierThatThrowsAnErrorStaysCountedByTheLimiter() {
+        when(passwordVerifier.verify(eq(aliceNode), eq("s3cret"), anyLong())).thenThrow(new OutOfMemoryError("test"));
+
+        assertTheFailingAttemptsStayCountedByTheLimiter();
+    }
+
+    @Test
     public void refusesEverythingWhenTheModuleIsDisabled() {
         service.configure(rules("enabled", "false", "rule.admins.users", "alice"));
 
@@ -293,6 +437,101 @@ public class ElevationServiceTest {
         assertTrue(service.elevate(request, "password", "s3cret", null).isSuccess());
     }
 
+    // ---------------------------------------------------------------- the budget of grants of a user
+
+    /** The window of the budget with the duration of the tests, 900 s, and two margins of the clock. */
+    private static final long BUDGET_WINDOW_MILLIS = 900_000L + 2 * ElevationService.CLOCK_TOLERANCE_MILLIS;
+
+    @Test
+    public void aLoopOfElevationsAndEndsMeetsTheBudgetOfTheUser() {
+        for (int i = 0; i < Revocation.MAX_GRANTS; i++) {
+            assertTrue("grant " + i, service.elevate(request, "password", "s3cret", null).isSuccess());
+            assertTrue(service.drop(request).isSuccess());
+        }
+
+        ElevationResult refused;
+        AuditTrail trail = AuditTrail.open();
+        try {
+            refused = service.elevate(request, "password", "s3cret", null);
+            assertEquals(List.of("WARN sudo: REFUSED reason=ELEVATION_LIMIT user=alice path=/users/ab/alice target=root"
+                    + " proof=password ip=192.0.2.10"), trail.lines());
+        } finally {
+            trail.close();
+        }
+
+        assertEquals(ElevationError.ELEVATION_LIMIT, refused.getError());
+        assertTrue(sessionAttributes.isEmpty());
+        verify(passwordVerifier, times(Revocation.MAX_GRANTS)).verify(any(), anyString(), anyLong());
+    }
+
+    @Test
+    public void aFewElevationsInAFewMinutesAreNeverRefused() {
+        for (int i = 0; i < 6; i++) {
+            assertTrue(service.elevate(request, "password", "s3cret", null).isSuccess());
+            assertTrue(service.drop(request).isSuccess());
+            now += 60_000L;
+        }
+    }
+
+    @Test
+    public void theBudgetComesBackWhenItsWindowHasPassed() {
+        for (int i = 0; i < Revocation.MAX_GRANTS; i++) {
+            service.elevate(request, "password", "s3cret", null);
+            service.drop(request);
+        }
+        now += BUDGET_WINDOW_MILLIS;
+
+        assertTrue(service.elevate(request, "password", "s3cret", null).isSuccess());
+    }
+
+    @Test
+    public void aProofThatFailsTakesNoGrantOfTheBudget() {
+        for (int i = 0; i < Revocation.MAX_GRANTS; i++) {
+            assertEquals(ElevationError.PROOF_FAILED, service.elevate(request, "password", "wrong", null).getError());
+            now += 600_000L;
+        }
+        now -= 600_000L * Revocation.MAX_GRANTS;
+
+        for (int i = 0; i < Revocation.MAX_GRANTS; i++) {
+            assertTrue(service.elevate(request, "password", "s3cret", null).isSuccess());
+            service.drop(request);
+        }
+    }
+
+    @Test
+    public void theBudgetOfOneUserLeavesTheElevationOfAnotherUserValid() {
+        JahiaUser bob = user("bob", "/users/cd/bob", false);
+        JCRUserNode bobNode = mock(JCRUserNode.class);
+        when(bobNode.getPath()).thenReturn("/users/cd/bob");
+        when(userManager.lookupUserByPath("/users/cd/bob")).thenReturn(bobNode);
+        when(passwordVerifier.verify(eq(bobNode), eq("b0b"), anyLong())).thenReturn(true);
+        service.configure(rules("rule.admins.users", "alice, bob"));
+        Map<String, Object> bobAttributes = new HashMap<>();
+        HttpServletRequest bobRequest = requestOf(bob, bobAttributes);
+        assertTrue(service.elevate(bobRequest, "password", "b0b", null).isSuccess());
+
+        for (int i = 0; i <= Revocation.MAX_GRANTS; i++) {
+            service.elevate(request, "password", "s3cret", null);
+            service.drop(request);
+        }
+
+        assertTrue("one user cannot end the elevation of another", service.resolve(bobRequest, bob).isPresent());
+        assertEquals(ElevationError.ELEVATION_LIMIT, service.elevate(request, "password", "s3cret", null).getError());
+    }
+
+    private static HttpServletRequest requestOf(JahiaUser user, Map<String, Object> attributes) {
+        HttpSession other = mock(HttpSession.class);
+        when(other.getAttribute(anyString())).thenAnswer(i -> attributes.get(i.<String>getArgument(0)));
+        doAnswer(i -> attributes.put(i.getArgument(0), i.getArgument(1))).when(other).setAttribute(anyString(), any());
+        doAnswer(i -> attributes.remove(i.<String>getArgument(0))).when(other).removeAttribute(anyString());
+        when(other.getCreationTime()).thenReturn(SESSION_STARTED_AT);
+        HttpServletRequest otherRequest = mock(HttpServletRequest.class);
+        when(otherRequest.getSession(false)).thenReturn(other);
+        when(otherRequest.getRemoteAddr()).thenReturn("192.0.2.20");
+        when(otherRequest.getAttribute(SudoConstants.REQUEST_ATTR_SESSION_USER)).thenReturn(user);
+        return otherRequest;
+    }
+
     @Test
     public void refusesAUserThatNoRuleAllowsEvenWithAValidProof() {
         service.configure(rules("rule.admins.users", "carol"));
@@ -349,10 +588,80 @@ public class ElevationServiceTest {
     }
 
     @Test
+    public void refusesATargetNameOfMoreThan255CharactersBeforeAnyLookup() {
+        String tooLong = "t".repeat(256);
+
+        assertEquals(ElevationError.NOT_ALLOWED, service.elevate(request, "password", "s3cret", tooLong).getError());
+
+        verify(userManager, never()).lookupUser(tooLong);
+        verify(passwordVerifier, never()).verify(any(), anyString(), anyLong());
+    }
+
+    @Test
+    public void goesOnWithATargetNameOf255Characters() {
+        String longest = "t".repeat(255);
+        service.configure(rules("rule.long.users", "alice", "rule.long.target", longest));
+        JahiaUser target = user(longest, "/users/ab/" + longest, false);
+        JCRUserNode targetNode = mock(JCRUserNode.class);
+        when(targetNode.getPath()).thenReturn("/users/ab/" + longest);
+        when(targetNode.getJahiaUser()).thenReturn(target);
+        when(userManager.lookupUser(longest)).thenReturn(targetNode);
+
+        assertTrue(service.elevate(request, "password", "s3cret", longest).isSuccess());
+    }
+
+    @Test
+    public void refusesAProofTypeOfMoreThan32CharactersAndNeverAsksItsVerifier() {
+        String tooLong = "p".repeat(33);
+        ProofVerifier longVerifier = mock(ProofVerifier.class);
+        when(longVerifier.getType()).thenReturn(tooLong);
+        when(longVerifier.verify(any(), anyString(), anyLong())).thenReturn(true);
+        service.addVerifier(longVerifier);
+
+        assertEquals(ElevationError.NOT_ALLOWED, service.elevate(request, tooLong, "s3cret", null).getError());
+
+        verify(longVerifier, never()).verify(any(), anyString(), anyLong());
+    }
+
+    @Test
+    public void goesOnWithAProofTypeOf32Characters() {
+        String longest = "p".repeat(32);
+        ProofVerifier longVerifier = mock(ProofVerifier.class);
+        when(longVerifier.getType()).thenReturn(longest);
+        when(longVerifier.verify(any(), anyString(), anyLong())).thenReturn(true);
+        service.addVerifier(longVerifier);
+        service.configure(rules("rule.admins.users", "alice", "rule.admins.proofs", longest));
+
+        assertTrue(service.elevate(request, longest, "s3cret", null).isSuccess());
+    }
+
+    @Test
     public void aVerifierThatFailsCountsAsAWrongProof() {
         when(passwordVerifier.verify(eq(aliceNode), eq("s3cret"), anyLong())).thenThrow(new IllegalStateException("boom"));
 
         assertEquals(ElevationError.PROOF_FAILED, service.elevate(request, "password", "s3cret", null).getError());
+    }
+
+    @Test
+    public void aVerifierThatCannotLoadAClassCountsAsAWrongProofWithAnAuditLine() {
+        when(passwordVerifier.verify(eq(aliceNode), eq("s3cret"), anyLong()))
+                .thenThrow(new NoClassDefFoundError("org/example/Missing"));
+        AuditTrail trail = AuditTrail.open();
+        try {
+            assertEquals(ElevationError.PROOF_FAILED, service.elevate(request, "password", "s3cret", null).getError());
+
+            assertEquals(List.of("WARN sudo: REFUSED reason=PROOF_FAILED user=alice path=" + ALICE_PATH
+                    + " target=root proof=password ip=192.0.2.10"), trail.lines());
+        } finally {
+            trail.close();
+        }
+    }
+
+    @Test
+    public void anErrorThatIsNotALinkageErrorIsNotCaughtByTheProofCheck() {
+        when(passwordVerifier.verify(eq(aliceNode), eq("s3cret"), anyLong())).thenThrow(new OutOfMemoryError("test"));
+
+        assertThrows(OutOfMemoryError.class, () -> service.elevate(request, "password", "s3cret", null));
     }
 
     @Test
@@ -391,13 +700,132 @@ public class ElevationServiceTest {
     }
 
     @Test
+    public void aTargetThatBringsFalseFieldsComesOutAsOneQuotedValue() {
+        AuditTrail trail = AuditTrail.open();
+        try {
+            service.elevate(request, "password", "s3cret", "root proof=totp ip=203.0.113.9");
+
+            assertEquals(List.of("WARN sudo: REFUSED reason=NOT_ALLOWED user=alice path=" + ALICE_PATH
+                    + " target=\"root proof=totp ip=203.0.113.9\" proof=password ip=192.0.2.10"), trail.lines());
+        } finally {
+            trail.close();
+        }
+    }
+
+    private static final List<String> REFUSED_KEYS = List.of("reason", "user", "path", "target", "proof", "ip");
+
+    @Test
+    public void aRefusalHoldsExactlyOneFieldOfEachKeyWhateverTheTargetHolds() {
+        AuditTrail trail = AuditTrail.open();
+        try {
+            service.elevate(request, "password", "s3cret", "root proof=totp ip=203.0.113.9 key=value");
+
+            assertEquals(1, trail.lines().size());
+            assertEquals(REFUSED_KEYS, AuditTrail.fieldKeys(trail.lines().get(0)));
+        } finally {
+            trail.close();
+        }
+    }
+
+    @Test
+    public void aRefusalHoldsExactlyOneFieldOfEachKeyWhateverTheProofTypeHolds() {
+        AuditTrail trail = AuditTrail.open();
+        try {
+            service.elevate(request, "password target=root key=value", "s3cret", null);
+
+            assertEquals(1, trail.lines().size());
+            assertTrue(trail.lines().get(0), trail.lines().get(0).contains(" proof=\"password target=root key=value\" "));
+            assertEquals(REFUSED_KEYS, AuditTrail.fieldKeys(trail.lines().get(0)));
+        } finally {
+            trail.close();
+        }
+    }
+
+    // ---------------------------------------------------------- the refusals of a request with no signed-in user
+
+    private void refusalsWithNoUser(int count) {
+        when(request.getAttribute(SudoConstants.REQUEST_ATTR_SESSION_USER)).thenReturn(null);
+        for (int i = 0; i < count; i++) {
+            service.elevate(request, "password", "x", null);
+        }
+    }
+
+    @Test
+    public void writesAtMostTenRefusalsAMinuteForRequestsWithNoUser() {
+        AuditTrail trail = AuditTrail.open();
+        try {
+            refusalsWithNoUser(25);
+
+            assertEquals(10, trail.lines().size());
+            assertTrue(trail.lines().get(0), trail.lines().get(0).startsWith(
+                    "WARN sudo: REFUSED reason=NOT_SESSION_AUTHENTICATED user=- path=- target=root proof=password ip="));
+            assertFalse(trail.lines().get(9), trail.lines().get(9).contains("silenced="));
+        } finally {
+            trail.close();
+        }
+    }
+
+    @Test
+    public void saysHowManyRefusalsWithNoUserItLeftOutInTheNextMinute() {
+        AuditTrail trail = AuditTrail.open();
+        try {
+            refusalsWithNoUser(25);
+            now += 60_000L;
+            service.elevate(request, "password", "x", null);
+
+            assertEquals(11, trail.lines().size());
+            assertTrue(trail.lines().get(10), trail.lines().get(10).endsWith(" ip=192.0.2.10 silenced=15"));
+        } finally {
+            trail.close();
+        }
+    }
+
+    @Test
+    public void stillRefusesARequestWithNoUserWhenItsLineIsLeftOut() {
+        refusalsWithNoUser(12);
+
+        ElevationResult result = service.elevate(request, "password", "x", null);
+
+        assertEquals(ElevationError.NOT_SESSION_AUTHENTICATED, result.getError());
+    }
+
+    @Test
+    public void writesEveryRefusalOfASignedInUser() {
+        AuditTrail trail = AuditTrail.open();
+        try {
+            for (int i = 0; i < 25; i++) {
+                service.elevate(request, "password", "s3cret", "nobody");
+            }
+
+            assertEquals(25, trail.lines().size());
+            assertTrue(trail.lines().get(24), trail.lines().get(24).startsWith("WARN sudo: REFUSED reason=NOT_ALLOWED user=alice"));
+        } finally {
+            trail.close();
+        }
+    }
+
+    @Test
+    public void aSignedInRefusalIsWrittenWhileTheBudgetOfTheAnonymousOneIsSpent() {
+        refusalsWithNoUser(25);
+        when(request.getAttribute(SudoConstants.REQUEST_ATTR_SESSION_USER)).thenReturn(alice);
+        AuditTrail trail = AuditTrail.open();
+        try {
+            service.elevate(request, "password", "s3cret", "nobody");
+
+            assertEquals(1, trail.lines().size());
+        } finally {
+            trail.close();
+        }
+    }
+
+    @Test
     public void cleansTheNameOfTheTargetInTheEntryOfARefusal() {
         AuditTrail trail = AuditTrail.open();
         try {
             service.elevate(request, "password", "s3cret", "nobody\r\nsudo: GRANTED");
 
             assertEquals(List.of("WARN sudo: REFUSED reason=NOT_ALLOWED user=alice path=" + ALICE_PATH
-                    + " target=nobody__sudo: GRANTED proof=password ip=192.0.2.10"), trail.lines());
+                    + " target=\"nobody__sudo: GRANTED\" proof=password ip=192.0.2.10"), trail.lines());
         } finally {
             trail.close();
         }
@@ -597,6 +1025,32 @@ public class ElevationServiceTest {
     }
 
     @Test
+    public void endsAnElevationGrantedTooFarInTheFutureOfTheClockOfThisNode() {
+        service.elevate(request, "password", "s3cret", null);
+        // Another node granted it: its clock is two minutes ahead of the clock of this node.
+        now -= 120_000L;
+
+        AuditTrail trail = AuditTrail.open();
+        try {
+            assertFalse("a clock ahead would extend the elevation by its difference",
+                    service.resolve(request, alice).isPresent());
+            assertEquals(List.of("INFO sudo: ENDED reason=\"granted 120 s in the future of the clock of this node,"
+                    + " more than the tolerance of 60 s\" user=alice target=/users/root"), trail.lines());
+        } finally {
+            trail.close();
+        }
+        assertFalse(sessionAttributes.containsKey(ATTR));
+    }
+
+    @Test
+    public void keepsAnElevationGrantedWithinTheToleranceOfTheClocks() {
+        service.elevate(request, "password", "s3cret", null);
+        now -= 60_000L;
+
+        assertTrue(service.resolve(request, alice).isPresent());
+    }
+
+    @Test
     public void endsEveryElevationWhenAnOperatorRevokesThem() {
         service.elevate(request, "password", "s3cret", null);
         now += 1_000L;
@@ -647,7 +1101,8 @@ public class ElevationServiceTest {
 
     @Test
     public void stepsAsideForARootSession() {
-        sessionAttributes.put(ATTR, new Elevation(ROOT_PATH, ROOT_PATH, now, now + 1000L, "r", "password", "g").encode());
+        sessionAttributes.put(ATTR, new Elevation(ROOT_PATH, ROOT_PATH, now, now + 1000L, "r", "password",
+                new Elevation.Stamp("g", 0L)).encode());
 
         assertFalse(service.resolve(request, rootUser).isPresent());
         verify(session, never()).invalidate();
@@ -812,6 +1267,185 @@ public class ElevationServiceTest {
     @Test
     public void dropWithoutAnElevationIsHarmless() {
         assertTrue(service.drop(request).isSuccess());
+    }
+
+    // ---------------------------------------------------------- an ended elevation that a write brings back
+
+    private static final String BROUGHT_BACK = "INFO sudo: ENDED_ELEVATION_REFUSED user=alice target=" + ROOT_PATH
+            + " the elevation was ended before; a request carried a copy of the session from before the end";
+
+    /** A request that read the session before the end writes the session back after it. */
+    private void writeBack(Object stored) {
+        sessionAttributes.put(ATTR, stored);
+    }
+
+    @Test
+    public void aDroppedElevationThatALaterWriteOfTheSessionBringsBackStaysEnded() {
+        service.elevate(request, "password", "s3cret", null);
+        Object granted = sessionAttributes.get(ATTR);
+        service.drop(request);
+        AuditTrail trail = AuditTrail.open();
+        try {
+            writeBack(granted);
+            assertFalse(service.resolve(request, alice).isPresent());
+            assertFalse("the record is removed again", sessionAttributes.containsKey(ATTR));
+            writeBack(granted);
+            assertFalse(service.status(request).isElevated());
+
+            assertEquals("audited once, not on each request", List.of(BROUGHT_BACK), trail.lines());
+        } finally {
+            trail.close();
+        }
+    }
+
+    @Test
+    public void anElevationOfASessionThatWasInvalidatedStaysEndedIfAWriteBringsItBack() {
+        service.elevate(request, "password", "s3cret", null);
+        Object granted = sessionAttributes.get(ATTR);
+        assertFalse(service.resolve(request, rootUser).isPresent());
+        verify(session).invalidate();
+
+        writeBack(granted);
+
+        assertFalse(service.resolve(request, alice).isPresent());
+        assertFalse("the record is removed again", sessionAttributes.containsKey(ATTR));
+    }
+
+    @Test
+    public void aRequestThatRefusesAnEndedRecordKeepsANewElevationGrantedMeanwhile() {
+        service.elevate(request, "password", "s3cret", null);
+        Object granted = sessionAttributes.get(ATTR);
+        service.drop(request);
+        service.elevate(request, "password", "s3cret", null);
+        Object fresh = sessionAttributes.get(ATTR);
+        // This request reads the record that a write brought back; the new grant lands before its removal.
+        when(session.getAttribute(ATTR)).thenReturn(granted, fresh);
+
+        assertFalse(service.resolve(request, alice).isPresent());
+
+        assertEquals("the new elevation stays", fresh, sessionAttributes.get(ATTR));
+    }
+
+    @Test
+    public void aDropThenANewElevationLooksAsBeforeToTheUser() {
+        service.elevate(request, "password", "s3cret", null);
+        service.drop(request);
+
+        assertTrue(service.elevate(request, "password", "s3cret", null).isSuccess());
+
+        assertTrue(service.status(request).isElevated());
+    }
+
+    @Test
+    public void anElevationEndedForALockedTargetStaysEndedOnceTheTargetIsUnlocked() {
+        service.elevate(request, "password", "s3cret", null);
+        Object granted = sessionAttributes.get(ATTR);
+        when(rootNode.isAccountLocked()).thenReturn(true);
+        assertFalse(service.resolve(request, alice).isPresent());
+
+        when(rootNode.isAccountLocked()).thenReturn(false);
+        writeBack(granted);
+
+        assertFalse(service.resolve(request, alice).isPresent());
+    }
+
+    @Test
+    public void anElevationEndedForALockedUserStaysEndedOnceTheUserIsUnlocked() {
+        service.elevate(request, "password", "s3cret", null);
+        Object granted = sessionAttributes.get(ATTR);
+        when(aliceNode.isAccountLocked()).thenReturn(true);
+        assertFalse(service.resolve(request, alice).isPresent());
+
+        when(aliceNode.isAccountLocked()).thenReturn(false);
+        writeBack(granted);
+
+        assertFalse(service.resolve(request, alice).isPresent());
+    }
+
+    @Test
+    public void anElevationEndedWhenTheUserLeftTheGroupStaysEndedWhenTheUserComesBack() {
+        service.configure(rules("rule.ops.groups", "sudoers"));
+        when(groupManager.isMember("alice", null, "sudoers", null)).thenReturn(true);
+        service.elevate(request, "password", "s3cret", null);
+        Object granted = sessionAttributes.get(ATTR);
+        when(groupManager.isMember("alice", null, "sudoers", null)).thenReturn(false);
+        assertFalse(service.resolve(request, alice).isPresent());
+
+        when(groupManager.isMember("alice", null, "sudoers", null)).thenReturn(true);
+        writeBack(granted);
+
+        assertFalse(service.resolve(request, alice).isPresent());
+    }
+
+    @Test
+    public void anElevationEndedForAnotherSessionUserStaysEndedForTheUserOfTheElevation() {
+        service.elevate(request, "password", "s3cret", null);
+        Object granted = sessionAttributes.get(ATTR);
+        JahiaUser bob = user("bob", "/users/cd/bob", false);
+        assertFalse(service.resolve(request, bob).isPresent());
+
+        writeBack(granted);
+
+        assertFalse(service.resolve(request, alice).isPresent());
+    }
+
+    @Test
+    public void anElevationGrantedTooFarInTheFutureStaysEndedWhenTheClockCatchesUp() {
+        Elevation granted = aGrant();
+        long future = now + ElevationService.CLOCK_TOLERANCE_MILLIS + 1_000L;
+        Elevation ahead = new Elevation(ALICE_PATH, ROOT_PATH, future, future + 900_000L, "admins", "password",
+                new Elevation.Stamp(granted.getGeneration(), granted.getEpoch()));
+        writeBack(ahead.encode());
+        assertFalse(service.resolve(request, alice).isPresent());
+
+        now = future;
+        writeBack(ahead.encode());
+
+        assertFalse(service.resolve(request, alice).isPresent());
+    }
+
+    @Test
+    public void anElevationThatExpiredIsNotRememberedButStaysExpired() {
+        service.elevate(request, "password", "s3cret", null);
+        Object granted = sessionAttributes.get(ATTR);
+        now += 900_000L;
+        assertFalse(service.resolve(request, alice).isPresent());
+
+        writeBack(granted);
+
+        assertFalse(service.resolve(request, alice).isPresent());
+    }
+
+    @Test
+    public void aRecordWrittenBackAfterARevocationIsRefused() {
+        service.elevate(request, "password", "s3cret", null);
+        Object granted = sessionAttributes.get(ATTR);
+
+        service.revokeAll();
+        writeBack(granted);
+
+        assertFalse(service.resolve(request, alice).isPresent());
+    }
+
+    @Test
+    public void aRecordOfTheEarlierVersionEndsOnce() {
+        service.elevate(request, "password", "s3cret", null);
+        Elevation granted = Elevation.decode((String) sessionAttributes.get(ATTR)).orElseThrow();
+        String earlier = String.join("|", "v2", granted.getRealUserPath(), granted.getTargetUserPath(),
+                Long.toString(granted.getGrantedAt()), Long.toString(granted.getExpiresAt()), granted.getRuleId(),
+                granted.getProof(), granted.getGeneration(), Long.toString(granted.getEpoch()));
+        writeBack(earlier);
+
+        assertFalse(service.resolve(request, alice).isPresent());
+        assertFalse(sessionAttributes.containsKey(ATTR));
+    }
+
+    /** @return what a grant writes now, with the revision and the epoch of the service; the session keeps none */
+    private Elevation aGrant() {
+        service.elevate(request, "password", "s3cret", null);
+        Elevation granted = Elevation.decode((String) sessionAttributes.get(ATTR)).orElseThrow();
+        sessionAttributes.remove(ATTR);
+        return granted;
     }
 
     @Test

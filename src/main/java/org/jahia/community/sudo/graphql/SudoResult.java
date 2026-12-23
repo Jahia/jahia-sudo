@@ -28,7 +28,8 @@ public class SudoResult {
     @GraphQLField
     @GraphQLName("error")
     @GraphQLDescription("Why the operation was refused: DISABLED, NOT_SESSION_AUTHENTICATED, ALREADY_ROOT, "
-            + "NOT_ALLOWED, PROOF_UNAVAILABLE, PROOF_FAILED, THROTTLED or TARGET_UNAVAILABLE; null on success")
+            + "NOT_ALLOWED, PROOF_UNAVAILABLE, PROOF_FAILED, THROTTLED, TARGET_UNAVAILABLE, CLUSTER_UNAVAILABLE or "
+            + "ELEVATION_LIMIT; null on success")
     public String getError() {
         return result.getError() == null ? null : result.getError().name();
     }

@@ -1,0 +1,111 @@
+# A Jahia cluster of two nodes for the cluster specs: one database, a processing node, a browsing
+# node, Mailpit and the Cypress container. ci.startup.cluster.sh starts it; set-env.cluster.sh
+# gives each variable its default. The single-node stack (docker-compose.yml) does not use it.
+#
+# The two nodes share the database and the binary store in it; each one has its own /var/jahia.
+# The module distributed-sessions replicates the HTTP sessions, so one session cookie works on both
+# nodes: the specs send each request to the node that they choose, with the same cookie.
+name: jahia-sudo-cluster
+x-jahia-node: &jahia-node
+    image: '${JAHIA_IMAGE}'
+    depends_on:
+        - mariadb
+    # Tomcat names the node in the session cookie (jvmRoute), as distributed-sessions asks.
+    command:
+        - bash
+        - -c
+        - >-
+            sed -i "s|<Engine name=\"Catalina\" defaultHost=\"localhost\">|<Engine name=\"Catalina\" defaultHost=\"localhost\" jvmRoute=\"$${JVM_ROUTE}\">|"
+            /usr/local/tomcat/conf/server.xml && exec /usr/local/bin/entrypoint-ee.sh
+    networks:
+        - cluster
+services:
+    mariadb:
+        image: '${MARIADB_IMAGE}'
+        command: --max_allowed_packet=134217728 --transaction-isolation=READ-UNCOMMITTED
+        # Fixtures of a throwaway stack: the database answers in the network of the stack only.
+        environment:
+            - MYSQL_ROOT_PASSWORD=${CLUSTER_DB_ROOT_PASSWORD}
+            - MYSQL_DATABASE=jahia
+            - MYSQL_USER=jahia
+            - MYSQL_PASSWORD=${CLUSTER_DB_PASSWORD}
+        networks:
+            - cluster
+    jahia:
+        <<: *jahia-node
+        hostname: jahia
+        # Jahia answers on this machine only: the stack uses a known password.
+        ports:
+            - '127.0.0.1:${CLUSTER_PROCESSING_PORT}:8080'
+        environment:
+            - JVM_ROUTE=processing
+            - CLUSTER_ENABLED=true
+            - PROCESSING_SERVER=true
+            - JAHIA_CONFIGURE_OPTS=-Djahia.configure.cluster_node_serverId=${CLUSTER_PROCESSING_ID}
+            - JAHIA_PROPERTIES="jahia.session.jvmRoute":"processing"
+            - DB_VENDOR=mariadb
+            - DB_HOST=mariadb
+            - DB_NAME=jahia
+            - DB_USER=jahia
+            - DB_PASS=${CLUSTER_DB_PASSWORD}
+            - SUPER_USER_PASSWORD=${SUPER_USER_PASSWORD}
+            - JAHIA_LICENSE=${JAHIA_LICENSE}
+            - JAVA_OPTS=-Xmx${CLUSTER_NODE_HEAP}
+    jahia-browsing:
+        <<: *jahia-node
+        hostname: jahia-browsing
+        depends_on:
+            - mariadb
+            - jahia
+        ports:
+            - '127.0.0.1:${CLUSTER_BROWSING_PORT}:8080'
+        environment:
+            - JVM_ROUTE=browsing
+            - CLUSTER_ENABLED=true
+            - PROCESSING_SERVER=false
+            - PROCESSING_HOST=jahia
+            - JAHIA_CONFIGURE_OPTS=-Djahia.configure.cluster_node_serverId=${CLUSTER_BROWSING_ID}
+            - JAHIA_PROPERTIES="jahia.session.jvmRoute":"browsing"
+            - DB_VENDOR=mariadb
+            - DB_HOST=mariadb
+            - DB_NAME=jahia
+            - DB_USER=jahia
+            - DB_PASS=${CLUSTER_DB_PASSWORD}
+            - SUPER_USER_PASSWORD=${SUPER_USER_PASSWORD}
+            - JAHIA_LICENSE=${JAHIA_LICENSE}
+            - JAVA_OPTS=-Xmx${CLUSTER_NODE_HEAP}
+    cypress:
+        image: '${TESTS_IMAGE}'
+        # Room for the shared memory of the browser, without the IPC namespace of this machine.
+        shm_size: 1gb
+        depends_on:
+            - jahia
+            - jahia-browsing
+            - mailpit
+        command: ['/bin/bash', '/home/jahians/env.run.cluster.sh']
+        environment:
+            - CLUSTER_PHASE=${CLUSTER_PHASE:-setup}
+            - MANIFEST=${CLUSTER_MANIFEST}
+            - MODULE_ID=${MODULE_ID}
+            - SUPER_USER_PASSWORD=${SUPER_USER_PASSWORD}
+            - JAHIA_URL=http://jahia:8080
+            - JAHIA_PROCESSING_URL=http://jahia:8080
+            - CYPRESS_JAHIA_PROCESSING_URL=http://jahia:8080
+            - CYPRESS_JAHIA_BROWSING_URL=http://jahia-browsing:8080
+            - CYPRESS_PROCESSING_NODE_ID=${CLUSTER_PROCESSING_ID}
+            - CYPRESS_BROWSING_NODE_ID=${CLUSTER_BROWSING_ID}
+            - CYPRESS_MAILPIT_URL=http://mailpit:8025
+            - NEXUS_USERNAME=${NEXUS_USERNAME}
+            - NEXUS_PASSWORD=${NEXUS_PASSWORD}
+        networks:
+            - cluster
+    # Receives every mail of both nodes: the manifest points the mail settings of Jahia to it.
+    mailpit:
+        image: '${MAILPIT_IMAGE}'
+        ports:
+            - '127.0.0.1:${CLUSTER_MAILPIT_UI_PORT}:8025'
+            - '127.0.0.1:${CLUSTER_MAILPIT_SMTP_PORT}:1025'
+        networks:
+            - cluster
+networks:
+    cluster:

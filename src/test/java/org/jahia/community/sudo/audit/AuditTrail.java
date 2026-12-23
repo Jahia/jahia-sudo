@@ -68,6 +68,48 @@ public final class AuditTrail extends AbstractAppender {
         loggerNames.add(event.getLoggerName());
     }
 
+    /**
+     * The keys of the fields of an entry, in order. A value that is quoted counts for one field, with
+     * its escapes, so a client value that holds " key=value" shows up as a key only when the line is
+     * forged.
+     *
+     * @param line an entry of {@link #lines()}, such as "INFO sudo: REQUEST user=alice uri=/a"
+     */
+    public static List<String> fieldKeys(String line) {
+        List<String> keys = new ArrayList<>();
+        int i = line.indexOf(' ', line.indexOf("sudo: ") + 6);
+        while (i >= 0 && i < line.length()) {
+            while (i < line.length() && line.charAt(i) == ' ') {
+                i++;
+            }
+            int equals = line.indexOf('=', i);
+            if (equals < 0) {
+                break;
+            }
+            keys.add(line.substring(i, equals));
+            i = endOfValue(line, equals + 1);
+        }
+        return keys;
+    }
+
+    private static int endOfValue(String line, int start) {
+        int i = start;
+        if (i < line.length() && line.charAt(i) == '"') {
+            i++;
+            while (i < line.length() && line.charAt(i) != '"') {
+                i += line.charAt(i) == '\\' ? 2 : 1;
+            }
+            i++;
+            // A cut marker "(+N)" follows the closing quote.
+            while (i < line.length() && line.charAt(i) != ' ') {
+                i++;
+            }
+            return i;
+        }
+        int space = line.indexOf(' ', i);
+        return space < 0 ? line.length() : space;
+    }
+
     private static Logger logger() {
         return (Logger) LogManager.getLogger(LOGGER_NAME);
     }

@@ -9,6 +9,9 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # A release must be seven days old before a pull request proposes it.
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 10
     groups:
       maven-dependencies:
@@ -25,13 +28,39 @@ updates:
       - dependency-name: "com.graphql-java:graphql-java"
       - dependency-name: "io.github.graphql-java:graphql-java-annotations"
       - dependency-name: "commons-codec:commons-codec"
-      - dependency-name: "org.apache.commons:commons-lang3"
       - dependency-name: "org.slf4j:*"
+
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    # A release must be seven days old before a pull request proposes it.
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 10
+    groups:
+      npm-ui-dependencies:
+        patterns:
+          - "*"
+    # The app shell of Jahia gives these libraries to the entry of the navigation bar at run time.
+    # Their ranges must follow the Jahia that the module supports, not the latest release.
+    ignore:
+      - dependency-name: "@jahia/*"
+      - dependency-name: "react"
+      - dependency-name: "react-dom"
+      - dependency-name: "react-i18next"
+      - dependency-name: "i18next"
+      - dependency-name: "@apollo/client"
+      - dependency-name: "graphql"
+      - dependency-name: "graphql-tag"
 
   - package-ecosystem: "npm"
     directory: "/tests"
     schedule:
       interval: "weekly"
+    # A release must be seven days old before a pull request proposes it.
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 10
     groups:
       npm-tests-dependencies:
@@ -52,3 +81,6 @@ updates:
     directory: "/tests"
     schedule:
       interval: "weekly"
+    # A release must be seven days old before a pull request proposes it.
+    cooldown:
+      default-days: 7

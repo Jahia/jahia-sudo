@@ -1,6 +1,7 @@
 package org.jahia.community.sudo.valve;
 
 import org.jahia.api.Constants;
+import org.jahia.community.sudo.audit.AuditTrail;
 import org.jahia.community.sudo.config.SudoSettings;
 import org.jahia.community.sudo.elevation.ActiveElevation;
 import org.jahia.community.sudo.elevation.Elevation;
@@ -22,12 +23,15 @@ import javax.servlet.http.HttpSession;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.Collections;
+import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -35,6 +39,7 @@ import static org.mockito.ArgumentMatchers.notNull;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -94,6 +99,8 @@ public class SudoAuthValveTest {
             properties.put(keyValues[i], keyValues[i + 1]);
         }
         when(elevationService.getSettings()).thenReturn(SudoSettings.fromProperties(properties));
+        // The service applies the settings of the direct login of root; these tests are about a node that hears its cluster.
+        doAnswer(invocation -> elevationService.getSettings().getRootLogin()).when(elevationService).getRootLogin();
     }
 
     /** The access check of the system tools runs the pipeline itself, before the session filter. */
@@ -129,7 +136,8 @@ public class SudoAuthValveTest {
     }
 
     private void elevateAliceToRoot() {
-        Elevation elevation = new Elevation("/users/alice", "/users/root", 1L, 2L, "admins", "password", "g");
+        Elevation elevation = new Elevation("/users/alice", "/users/root", 1L, 2L, "admins", "password",
+                new Elevation.Stamp("g", 0L));
         when(elevationService.resolve(request, alice)).thenReturn(Optional.of(new ActiveElevation(elevation, root)));
     }
 
@@ -176,6 +184,48 @@ public class SudoAuthValveTest {
         valve.invoke(authContext, valveContext);
 
         verify(sessionFactory).setCurrentUser(root);
+    }
+
+    @Test
+    public void theAccessCheckLineHoldsThePathAndOneFieldOfEachKeyWhateverTheUriHolds() throws Exception {
+        runsBeforeTheSessionFilter();
+        elevateAliceToRoot();
+        when(request.getMethod()).thenReturn("GET");
+        when(request.getRequestURI()).thenReturn("/a b key=value");
+        when(request.getServletPath()).thenReturn("/tools");
+        when(request.getPathInfo()).thenReturn("/x key=value");
+        AuditTrail trail = AuditTrail.open();
+        try {
+            valve.invoke(authContext, valveContext);
+        } finally {
+            trail.close();
+        }
+
+        assertEquals(List.of("INFO sudo: ACCESS_CHECK user=alice target=root method=GET "
+                + "uri=\"/a b key=value\" mapped-path=\"/tools/x key=value\""), trail.lines());
+        assertEquals(List.of("user", "target", "method", "uri", "mapped-path"), AuditTrail.fieldKeys(trail.lines().get(0)));
+    }
+
+    @Test
+    public void theRootRefusalLineHoldsThePathAndOneFieldOfEachKeyWhateverTheClientWrites() throws Exception {
+        configure("rootLogin", "deny", "rootLogin.clientIpHeader", "X-Client");
+        postLoginForm("root");
+        when(request.getHeaders("X-Client")).thenAnswer(call -> Collections.enumeration(List.of("203.0.113.9 key=value")));
+        when(request.getMethod()).thenReturn("POST");
+        when(request.getRequestURI()).thenReturn("/a b key=value");
+        when(request.getServletPath()).thenReturn("/cms");
+        when(request.getPathInfo()).thenReturn("/login key=value");
+        AuditTrail trail = AuditTrail.open();
+        try {
+            valve.invoke(authContext, valveContext);
+        } finally {
+            trail.close();
+        }
+
+        String line = trail.lines().get(0);
+        assertTrue(line, line.contains("address=\"203.0.113.9 key=value\""));
+        assertTrue(line, line.contains("mapped-path=\"/cms/login key=value\""));
+        assertEquals(List.of("via", "address", "remote", "method", "uri", "mapped-path"), AuditTrail.fieldKeys(line));
     }
 
     @Test

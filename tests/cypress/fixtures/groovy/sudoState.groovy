@@ -11,6 +11,10 @@ try {
     out.append("SERVICE=").append(service == null ? "MISSING" : "PRESENT").append("\n")
     if (service != null) {
         out.append("PROOFS=").append(service.getProofTypes().join(",")).append("\n")
+        def settings = service.getSettings()
+        out.append("DURATION=").append(settings.getDurationSeconds()).append("\n")
+        out.append("MAX_ATTEMPTS=").append(settings.getMaxAttempts()).append("\n")
+        out.append("RULES=").append(settings.getRules().size()).append("\n")
     }
 } catch (Throwable t) {
     out.append("SCRIPT_ERROR=").append(t.getClass().getName()).append(": ").append(t.getMessage()).append("\n")

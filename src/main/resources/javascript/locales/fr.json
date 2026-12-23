@@ -1,0 +1,312 @@
+{
+  "nav": {
+    "label": "Élévation",
+    "subtitle": "Inactive",
+    "name": "Élévation : inactive. Ouvrir pour démarrer une élévation.",
+    "elevated": {
+      "label": "En tant que {{target}}",
+      "remaining": "Reste {{count}} min",
+      "remaining_one": "Reste {{count}} min",
+      "remaining_other": "Reste {{count}} min",
+      "remaining_plural": "Reste {{count}} min",
+      "title": "En tant que {{target}}, reste {{count}} minute",
+      "title_one": "En tant que {{target}}, reste {{count}} minute",
+      "title_other": "En tant que {{target}}, reste {{count}} minutes",
+      "title_plural": "En tant que {{target}}, reste {{count}} minutes",
+      "name": "En tant que {{target}}, reste {{count}} min. Élévation active : ouvrir pour la terminer.",
+      "name_one": "En tant que {{target}}, reste {{count}} min. Élévation active : ouvrir pour la terminer.",
+      "name_other": "En tant que {{target}}, reste {{count}} min. Élévation active : ouvrir pour la terminer.",
+      "name_plural": "En tant que {{target}}, reste {{count}} min. Élévation active : ouvrir pour la terminer.",
+      "endingSoon": "Votre élévation se termine dans moins d'une minute. La page se rechargera alors : enregistrez votre travail maintenant."
+    }
+  },
+  "elevate": {
+    "title": "Démarrer une élévation",
+    "intro": "Vous agirez en tant que {{target}} pendant {{count}} minute.",
+    "intro_one": "Vous agirez en tant que {{target}} pendant {{count}} minute.",
+    "intro_other": "Vous agirez en tant que {{target}} pendant {{count}} minutes.",
+    "intro_plural": "Vous agirez en tant que {{target}} pendant {{count}} minutes.",
+    "reload": "Quand l'élévation démarre, la page se recharge.",
+    "target": "Compte à utiliser",
+    "proofType": "Comment vous prouvez votre identité",
+    "proof": {
+      "password": {
+        "choice": "Mon mot de passe",
+        "label": "Votre mot de passe",
+        "hint": "Saisissez votre propre mot de passe, pas celui de {{target}}."
+      },
+      "totp": {
+        "choice": "Un code de mon application d'authentification",
+        "label": "Code de votre application d'authentification",
+        "hint": "Saisissez le code que votre application d'authentification affiche maintenant."
+      },
+      "other": {
+        "choice": "Preuve : {{type}}",
+        "label": "Preuve : {{type}}",
+        "hint": "Saisissez la preuve de votre propre identité."
+      }
+    },
+    "submit": "Démarrer l'élévation",
+    "submitting": "Vérification…"
+  },
+  "elevated": {
+    "title": "Élévation active",
+    "who": "Vous êtes connecté en tant que {{realUser}}. Vous agissez en tant que {{target}}.",
+    "remaining": "Temps restant : {{count}} minute.",
+    "remaining_one": "Temps restant : {{count}} minute.",
+    "remaining_other": "Temps restant : {{count}} minutes.",
+    "remaining_plural": "Temps restant : {{count}} minutes.",
+    "reload": "Quand vous terminez l'élévation, ou quand le temps est écoulé, la page se recharge.",
+    "drop": "Terminer l'élévation",
+    "dropping": "Fin en cours…",
+    "close": "Fermer"
+  },
+  "cancel": "Annuler",
+  "errors": {
+    "PROOF_FAILED": "La preuve n'est pas correcte. Réessayez.",
+    "THROTTLED": "Trop de tentatives. Attendez quelques minutes, puis réessayez.",
+    "NOT_ALLOWED": "Aucune règle ne vous permet d'agir en tant que ce compte avec cette preuve.",
+    "PROOF_UNAVAILABLE": "Le serveur ne peut pas vérifier ce type de preuve pour le moment.",
+    "TARGET_UNAVAILABLE": "Ce compte n'existe pas ou il est verrouillé.",
+    "DISABLED": "L'élévation est désactivée sur ce serveur.",
+    "ALREADY_ROOT": "Vous êtes déjà le compte root.",
+    "NOT_SESSION_AUTHENTICATED": "Votre session ne peut pas démarrer d'élévation. Reconnectez-vous, puis réessayez.",
+    "CLUSTER_UNAVAILABLE": "Ce serveur ne joint pas les autres serveurs du cluster pour le moment : il n'accorde aucune élévation. Réessayez dans une minute, ou prévenez votre administrateur.",
+    "ELEVATION_LIMIT": "Vous avez démarré trop d'élévations en peu de temps. Attendez quelques minutes, puis réessayez.",
+    "generic": "Le serveur n'a pas répondu. Réessayez."
+  },
+  "settings": {
+    "menuLabel": "Sudo",
+    "title": "Réglages de Sudo",
+    "intro": "Ces réglages décident qui peut agir comme un autre compte pendant un temps limité, et comment. Ils sont conservés dans le fichier karaf/etc/org.jahia.community.sudo.cfg.",
+    "saveNotice": "L’enregistrement met fin à toutes les élévations, y compris la vôtre si vous êtes élevé en ce moment. Si votre propre compte ne peut pas ouvrir cette page, il faudra vous élever à nouveau pour y revenir.",
+    "load": {
+      "loading": "Chargement des réglages…",
+      "denied": "Vous n’avez pas la permission de voir ces réglages.",
+      "failed": "Les réglages n’ont pas pu être chargés. Rechargez la page pour réessayer."
+    },
+    "general": {
+      "title": "Général",
+      "enabled": {
+        "label": "L’élévation est activée",
+        "help": "Désactivée, personne ne peut s’élever. Les utilisateurs restent connectés sous leur propre compte."
+      },
+      "durationSeconds": {
+        "label": "Durée d’une élévation (secondes)",
+        "help": "De 30 à 3600 secondes. L’activité ne la prolonge pas. Par défaut : 900."
+      },
+      "maxAttempts": {
+        "label": "Preuves erronées autorisées",
+        "help": "De 1 à 10 sur la période ci-dessous. Au-delà, l’élévation est refusée jusqu’à la fin de la période. Par défaut : 3."
+      },
+      "attemptWindowSeconds": {
+        "label": "Période des preuves erronées (secondes)",
+        "help": "De 60 à 86400 secondes. Par défaut : 600."
+      },
+      "factorMinAgeSeconds": {
+        "label": "Âge minimal d’un authentificateur enregistré (secondes)",
+        "help": "De 0 à 2592000 secondes. Un authentificateur ne compte que s’il a été enregistré avant le début de la session et depuis au moins ce temps. La preuve par mot de passe ne l’utilise pas. Par défaut : 86400 (un jour)."
+      }
+    },
+    "rules": {
+      "title": "Règles",
+      "intro": "Une règle dit qui peut agir comme quel compte, et avec quelles preuves. Sans règle, personne ne peut s’élever.",
+      "none": "Attention : il n’y a aucune règle. Personne ne peut s’élever.",
+      "legend": "Règle {{number}} : {{name}}",
+      "unnamed": "pas encore d’identifiant",
+      "add": "Ajouter une règle",
+      "added": "Une nouvelle règle est ajoutée à la fin de la liste.",
+      "remove": "Supprimer la règle {{number}} : {{name}}",
+      "removed": "La règle {{number}}, {{name}}, est supprimée.",
+      "id": {
+        "label": "Identifiant",
+        "help": "Obligatoire. De 1 à 64 lettres, chiffres, tirets ou soulignés. Il nomme la règle dans le fichier et dans le journal d’audit."
+      },
+      "users": {
+        "label": "Utilisateurs",
+        "help": "Noms d’utilisateurs globaux, ou chemins JCR de tout utilisateur, séparés par des virgules. Une règle demande au moins un utilisateur ou un groupe."
+      },
+      "groups": {
+        "label": "Groupes",
+        "help": "Séparés par des virgules : un nom pour un groupe global, nom:cléDuSite pour un groupe d’un site. Les groupes guest, users et site-users sont refusés."
+      },
+      "target": {
+        "label": "Compte à endosser",
+        "help": "Obligatoire. Un nom d’utilisateur, ou root."
+      },
+      "proofs": {
+        "label": "Preuves acceptées",
+        "help": "Obligatoire. Séparées par des virgules, par exemple password ou totp."
+      }
+    },
+    "rootLogin": {
+      "title": "Connexion directe de root",
+      "mode": {
+        "label": "Connexion directe du compte root",
+        "help": "Avec Refuser, root est refusé quelle que soit sa façon de se connecter, et on ne l’atteint que par une élévation. Refuser est ignoré tant qu’aucune règle n’a root comme compte à endosser.",
+        "allow": "Autoriser",
+        "deny": "Refuser"
+      },
+      "allowedIps": {
+        "label": "Adresses encore autorisées avec Refuser",
+        "help": "Adresses IPv4 ou IPv6 et blocs CIDR, séparés par des virgules. Exemple : 127.0.0.1, ::1, 10.20.0.0/16. Un bloc de toutes les adresses (/0) est refusé."
+      },
+      "clientIpHeader": {
+        "label": "En-tête qui porte l’adresse d’un client",
+        "help": "Laissez vide pour utiliser l’adresse du pair réseau. Derrière un proxy inverse, nommez l’en-tête où le proxy écrit l’adresse, par exemple X-Real-IP. L’en-tête Forwarded est refusé."
+      },
+      "clientIpPosition": {
+        "label": "Place de l’adresse dans cet en-tête",
+        "help": "last (par défaut), first, ou un nombre N de 1 à 20 compté depuis la fin. Utilisé seulement si un en-tête est nommé ci-dessus."
+      },
+      "trustContainerAddress": {
+        "label": "Faire confiance à l’adresse que donne la RemoteIpValve de Tomcat",
+        "help": "Seulement si la valve ne fait confiance qu’à vos proxys, ou si seuls vos proxys atteignent Tomcat. Utilisé seulement si aucun en-tête n’est nommé ci-dessus. Par défaut : désactivé."
+      }
+    },
+    "notifications": {
+      "title": "Notifications",
+      "notifyOnConfigChange": {
+        "label": "Envoyer un courriel à l’administrateur quand ces réglages changent",
+        "help": "Un changement depuis cette page ou depuis le fichier envoie un courriel en texte brut à l’adresse de l’administrateur des réglages de courriel de Jahia. Désactiver cette option envoie encore un dernier courriel. Par défaut : activé."
+      },
+      "status": {
+        "READY": "Les courriels peuvent partir : le serveur de courriel de Jahia est configuré.",
+        "MAIL_NOT_CONFIGURED": "Attention : aucun courriel ne peut partir. Configurez le serveur de courriel de Jahia dans l’administration du serveur.",
+        "LAST_SEND_FAILED": "Attention : le dernier courriel n’a pas pu partir. Vérifiez les réglages du serveur de courriel et le journal."
+      }
+    },
+    "warnings": {
+      "title": "Avertissements sur les réglages en vigueur",
+      "notFileBacked": "Attention : aucun fichier de karaf/etc ne porte ces réglages. Un changement enregistré ici n’est conservé que par Karaf, et peut être perdu quand le module est réinstallé.",
+      "clusterUnavailable": "Attention : ce serveur n’entend pas les autres serveurs du cluster. Il n’accorde et n’honore aucune élévation tant qu’il ne les entend pas.",
+      "rootLoginOpen": "Refuser est ignoré en attendant : root peut se connecter directement sur ce serveur depuis toute adresse.",
+      "rootLoginKept": "Refuser est conservé : root ne peut toujours se connecter directement que depuis les adresses autorisées.",
+      "clusterStarting": "Attention : ce serveur attend les autres serveurs du cluster. Il n’honore encore aucune élévation.",
+      "line": "Attention : {{key}} : {{text}}",
+      "ruleKey": "règle {{id}}, {{attribute}}"
+    },
+    "comparedAddress": {
+      "peer": "l’adresse du pair réseau",
+      "container": "l’adresse que donne la RemoteIpValve de Tomcat, qui peut venir d’un en-tête",
+      "first": "la première adresse de l’en-tête {{header}}",
+      "last": "la dernière adresse de l’en-tête {{header}}",
+      "fromTheEnd": "l’adresse {{count}} en partant de la fin de l’en-tête {{header}}"
+    },
+    "removeKey": "Retirer la clé {{key}} du fichier. Le module utilise alors sa valeur par défaut : {{value}}.",
+    "defaults": {
+      "allowedIps": "aucune adresse",
+      "clientIpHeader": "l’adresse du pair réseau",
+      "clientIpPosition": "last",
+      "users": "aucun utilisateur",
+      "groups": "aucun groupe"
+    },
+    "keys": {
+      "enabled": "L’élévation est activée",
+      "elevation_durationSeconds": "Durée d’une élévation",
+      "elevation_maxAttempts": "Preuves erronées autorisées",
+      "elevation_attemptWindowSeconds": "Période des preuves erronées",
+      "proof_factorMinAgeSeconds": "Âge minimal d’un authentificateur enregistré",
+      "rootLogin": "Connexion directe du compte root",
+      "rootLogin_allowedIps": "Adresses encore autorisées avec Refuser",
+      "rootLogin_clientIpHeader": "En-tête qui porte l’adresse d’un client",
+      "rootLogin_clientIpPosition": "Place de l’adresse dans cet en-tête",
+      "rootLogin_trustContainerAddress": "Confiance dans l’adresse de la RemoteIpValve",
+      "notification_configChange": "Courriel quand ces réglages changent"
+    },
+    "fields": {
+      "enabled": "L’élévation est activée",
+      "durationSeconds": "Durée d’une élévation",
+      "maxAttempts": "Preuves erronées autorisées",
+      "attemptWindowSeconds": "Période des preuves erronées",
+      "factorMinAgeSeconds": "Âge minimal d’un authentificateur enregistré",
+      "rootLogin": "Connexion directe du compte root",
+      "allowedIps": "Adresses encore autorisées avec Refuser",
+      "clientIpHeader": "En-tête qui porte l’adresse d’un client",
+      "clientIpPosition": "Place de l’adresse dans cet en-tête",
+      "trustContainerAddress": "Confiance dans l’adresse de la RemoteIpValve",
+      "notifyOnConfigChange": "Courriel quand ces réglages changent"
+    },
+    "summary": {
+      "title": "Rien n’a été enregistré. {{count}} champ doit être corrigé :",
+      "title_one": "Rien n’a été enregistré. {{count}} champ doit être corrigé :",
+      "title_other": "Rien n’a été enregistré. {{count}} champs doivent être corrigés :",
+      "title_plural": "Rien n’a été enregistré. {{count}} champs doivent être corrigés :",
+      "line": "{{field}} : {{text}}",
+      "ruleField": "Règle {{number}} ({{name}}), {{attribute}}"
+    },
+    "messages": {
+      "saved": "Réussite : les réglages sont enregistrés et en vigueur. Toutes les élévations ont pris fin.",
+      "unchanged": "Rien à enregistrer : les réglages ont déjà ces valeurs.",
+      "reloaded": "Les réglages sont rechargés. Vos changements n’ont pas été enregistrés.",
+      "conflict": "Non enregistré : quelqu’un a changé les réglages après l’ouverture de cette page. Rechargez les réglages pour voir leurs valeurs ; vos changements seront perdus.",
+      "failed": "Non enregistré : le serveur n’a pas pu écrire les réglages. Rien n’a changé. Consultez le journal du serveur.",
+      "error": "Le serveur n’a pas répondu. Vos changements sont toujours sur cette page : réessayez.",
+      "accessLost": "Votre compte ne peut plus voir ces réglages. Si vous étiez élevé, l’enregistrement a mis fin à votre élévation. Rechargez la page pour continuer."
+    },
+    "actions": {
+      "save": "Enregistrer les réglages",
+      "saving": "Enregistrement…",
+      "discard": "Annuler mes changements",
+      "reloadSettings": "Recharger les réglages",
+      "reloadPage": "Recharger la page"
+    },
+    "dialogs": {
+      "ROOT_LOGIN_DENY": {
+        "title": "Refuser la connexion directe de root ?",
+        "text": "Après l’enregistrement, plus personne ne peut se connecter en tant que root, par aucun moyen, sauf depuis les adresses que vous avez listées. On n’atteint alors root que par une élévation. Les scripts qui se connectent en tant que root cessent de fonctionner.",
+        "confirm": "Refuser la connexion de root et enregistrer",
+        "cancel": "Revenir"
+      },
+      "CLIENT_ADDRESS": {
+        "title": "Comparer les adresses autorisées de root avec une autre adresse ?",
+        "text": "Root est refusé hors d’une liste d’adresses. Ce changement de l’en-tête, de sa position ou de la confiance dans l’adresse du conteneur demande une confirmation : il change l’adresse comparée à la liste des adresses autorisées. Après l’enregistrement, la liste est comparée à {{address}}. Si cette adresse est celle d’un proxy, tous les clients derrière ce proxy peuvent se connecter en tant que root.",
+        "confirm": "Utiliser la nouvelle adresse et enregistrer",
+        "cancel": "Revenir"
+      },
+      "NO_RULE": {
+        "title": "Enregistrer sans aucune règle ?",
+        "text": "Après l’enregistrement, plus personne ne peut s’élever, vous compris. Pour le permettre à nouveau, ajoutez une règle ici en tant que root, ou modifiez le fichier karaf/etc/org.jahia.community.sudo.cfg.",
+        "confirm": "Enregistrer sans règle",
+        "cancel": "Revenir"
+      },
+      "leave": {
+        "title": "Quitter sans enregistrer ?",
+        "text": "Vos changements des réglages de Sudo ne sont pas enregistrés. Si vous quittez cette page, ils sont perdus.",
+        "confirm": "Quitter et perdre mes changements",
+        "cancel": "Rester sur cette page"
+      }
+    },
+    "errors": {
+      "generic": "Cette valeur est refusée.",
+      "withDetail": "{{text}} Détail : {{detail}}",
+      "NOT_A_NUMBER": "Saisissez un nombre entier.",
+      "OUT_OF_RANGE": "Ce nombre est hors de la plage autorisée.",
+      "INVALID_BOOLEAN": "Utilisez true ou false.",
+      "INVALID_USER": "Un nom ou un chemin d’utilisateur n’est pas valide.",
+      "INVALID_GROUP": "Un groupe n’est pas valide.",
+      "EVERYONE_GROUP": "Ce groupe contient tous les utilisateurs : il est refusé.",
+      "NO_PRINCIPAL": "La règle demande au moins un utilisateur ou un groupe valide.",
+      "INVALID_TARGET": "Le compte à endosser n’est pas valide.",
+      "INVALID_PROOF": "Un nom de preuve n’est pas valide.",
+      "NO_PROOF": "La règle n’a aucune preuve valide.",
+      "INVALID_RULE_KEY": "Cette clé de règle est inconnue.",
+      "INVALID_RULE_ID": "Utilisez de 1 à 64 lettres, chiffres, tirets ou soulignés.",
+      "DUPLICATE_RULE_ID": "Une autre règle a le même identifiant.",
+      "INVALID_MODE": "Choisissez Autoriser ou Refuser.",
+      "DENY_IGNORED": "Refuser est ignoré tant qu’aucune règle n’a root comme compte à endosser.",
+      "INVALID_ADDRESS": "Une adresse n’est ni une adresse IP ni un bloc CIDR valide.",
+      "ADDRESS_TOO_WIDE": "Un bloc contient toutes les adresses : il est refusé.",
+      "INVALID_HEADER": "Ce n’est pas un nom d’en-tête valide.",
+      "UNREADABLE_HEADER": "Le module ne sait pas lire cet en-tête.",
+      "POSITION_IGNORED": "Une place demande un nom d’en-tête ci-dessus. Laissez ce champ vide.",
+      "INVALID_POSITION": "Utilisez last, first, ou un nombre de 1 à 20.",
+      "TRUST_IGNORED": "Ceci ne s’applique que si aucun en-tête n’est nommé, ou si l’en-tête est celui que lit la RemoteIpValve.",
+      "HEADER_READ_BY_CONTAINER": "La RemoteIpValve de Tomcat lit déjà cet en-tête.",
+      "PLACEHOLDER": "Une valeur ne peut pas contenir ${ : le fichier la lirait comme une variable.",
+      "FILE_PLACEHOLDER": "Le fichier écrit cette valeur avec une variable ${...}. Modifiez-la dans le fichier, pas ici.",
+      "VALUE_TOO_LONG": "Cette valeur est trop longue.",
+      "EMPTY_IN_FILE": "Le fichier contient cette clé avec une valeur vide, que le module refuse. Donnez une valeur, ou retirez la clé volontairement."
+    }
+  }
+}
