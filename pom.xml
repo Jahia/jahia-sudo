@@ -78,7 +78,7 @@
         <dependency>
             <groupId>org.jahia.community</groupId>
             <artifactId>mfa-factors-extensions</artifactId>
-            <version>0.4.2-SNAPSHOT</version>
+            <version>0.5.0</version>
             <scope>provided</scope>
         </dependency>
         <dependency>
@@ -234,14 +234,14 @@
                             graphql.schema;version="[21.5,22)",
                             org.jahia.modules.graphql.provider.dxm;version="[3.4,4)",
                             org.jahia.modules.graphql.provider.dxm.util;version="[3.4,4)",
-                            org.jahia.modules.upa.mfa.extensions;resolution:=optional;version="[0.4.2,99)",
+                            org.jahia.modules.upa.mfa.extensions;resolution:=optional;version="[0.5,99)",
                             org.apache.commons.codec.binary;version="[1.15,2)",
                             *
                         </Import-Package>
                         <!-- The MFA modules may be installed after this one. An optional import
                              is only wired when the bundle resolves; this lets the single class
                              that needs the package get it later, without a refresh. -->
-                        <DynamicImport-Package>org.jahia.modules.upa.mfa.extensions</DynamicImport-Package>
+                        <DynamicImport-Package>org.jahia.modules.upa.mfa.extensions;version="[0.5,99)"</DynamicImport-Package>
                     </instructions>
                 </configuration>
             </plugin>

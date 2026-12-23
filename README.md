@@ -53,11 +53,11 @@ The module is a community module, so it has no Jahia module signature.
 
 - Jahia 8.2.3.0 or later.
 - The module `graphql-dxm-provider`.
-- For the `totp` proof only: the MFA modules `mfa-factors-extensions` and `mfa-factors-totp`, in a
-  version that provides the service `MfaStepUpVerifier`. The build of this module uses
-  `org.jahia.community:mfa-factors-extensions:0.4.2-SNAPSHOT`, with the scope `provided`. This is a
-  snapshot: the `totp` proof needs a released version of the MFA modules that provides
-  `MfaStepUpVerifier`.
+- For the `totp` proof only: the MFA modules `mfa-factors-extensions` and `mfa-factors-totp`, in
+  version 0.5.0 or later. The build of this module uses
+  `org.jahia.community:mfa-factors-extensions:0.5.0`, with the scope `provided`. The module imports
+  the package `org.jahia.modules.upa.mfa.extensions` from version 0.5, so an earlier version of the
+  MFA modules gives no `totp` proof.
 - For the mail about a change: the mail settings of Jahia, with the mail service switched on.
 - In a cluster: the replication of the configuration by Jahia, and clocks that are synchronized. See
   [Cluster](#cluster).
