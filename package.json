@@ -1,6 +1,6 @@
 {
   "name": "@jahia/jahia-sudo",
-  "version": "1.0.0-SNAPSHOT",
+  "version": "1.0.1-SNAPSHOT",
   "private": true,
   "description": "Sudo for Jahia - the entry of the navigation bar that starts and ends an elevation",
   "scripts": {
