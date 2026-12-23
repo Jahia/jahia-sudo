@@ -12,7 +12,7 @@
 
     <groupId>org.jahia.community</groupId>
     <artifactId>jahia-sudo</artifactId>
-    <version>1.0.0</version>
+    <version>1.0.1-SNAPSHOT</version>
     <name>Jahia Sudo</name>
     <packaging>bundle</packaging>
     <description>Temporary privilege elevation for Jahia, modelled on sudo: a signed-in user proves

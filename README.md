@@ -25,7 +25,7 @@ The build also builds the front end. See [Build](#build).
 
 ## Status
 
-The version is `1.0.0`. The module has unit tests and front-end tests. It also has
+The version is `1.0.1-SNAPSHOT`. The module has unit tests and front-end tests. It also has
 end-to-end tests in Docker, for one Jahia server and for a cluster of two nodes.
 
 The module has an entry in the navigation bar, a settings page in the server administration, and a
