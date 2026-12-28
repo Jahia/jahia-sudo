@@ -11,7 +11,7 @@ The Java sources are in `src/main/java/org/jahia/community/sudo/`.
 | Package | Role |
 | -- | -- |
 | `admin` | The settings API: `SettingsAdminService` reads and saves the settings. `SettingsValidator` checks a form, and `JcrAccessCheck` checks the permission `adminSudo`. `ConfigChangeTracker`, `ChangeNotifier`, `ChangeMail` and `SettingsSnapshot` follow each change and send its mail. `ClusterChanges` and `UnannouncedChanges` name the author of a change that another node saved. `ConfigChange` holds one change and its origin. |
-| `audit` | `SudoAudit` writes each audit event with cleaned, quoted values. `AuditList` holds a list that is already written, and `Silenced` adds the count of lines left out. `SafeText` names the characters that the audit and the mail replace. |
+| `audit` | `SudoAudit` writes each audit event with cleaned, quoted values. `AuditList` holds a list that is already written, and `Silenced` adds the count of lines left out. `SafeText` names the characters that the audit and the mail replace. `SecurityEvents` posts the main facts on the OSGi event bus, for a SIEM. |
 | `cluster` | The messages between the nodes of a cluster. `SudoCluster` sends and receives them on the cluster topic of Jahia. `ClusterMessage`, `MessageKind`, `EpochReason` and `MessageFields` define and validate them. `IgnoredMessages` limits the audit of the messages that the module ignores. `ClusterRole` tells the node and the processing node. |
 | `command` | The Karaf commands `sudo:status` and `sudo:revoke-all`. |
 | `config` | `SudoSettings` reads the configuration and gathers the warnings, which `IssueCode` names. `FilePlaceholders` finds the placeholders that the file writes, and audits a file that it cannot read. `KarafDataFile` keeps a small file in the data directory of Karaf. |
@@ -115,6 +115,9 @@ A change must keep each of these rules.
   with spaces or `=` is never one value: write separate `{}` fields, with the key in the format. Use
   `SudoAudit.list` for a list: its result is not quoted again. Use `SudoAudit.cleanText` outside an
   audit line.
+- `SecurityEvents` never gets a proof or the value of a setting. An event that a client can repeat at
+  will has a limit, and one node of a cluster posts each fact. A new event type goes into the table of
+  the README.
 - The audit never cuts a value without saying so: a value over 200 characters ends with `(+N)`, after
   the closing quote when it is quoted. The lines `REQUEST`, `ACCESS_CHECK`, `WEBSOCKET_NOT_ELEVATED` and
   `ROOT_LOGIN_REFUSED` have the raw `uri` and the `mapped-path`, which `RequestPaths` builds. The key `path` always means the JCR path of a user. A list that `SudoAudit.list` writes holds each item whole or counts it in `(+N more)`.

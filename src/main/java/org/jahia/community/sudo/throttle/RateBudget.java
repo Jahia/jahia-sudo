@@ -49,6 +49,11 @@ public final class RateBudget {
         return before;
     }
 
+    /** Adds events that another limit left out, so that the next allowed event counts them too. */
+    public synchronized void addSilenced(long events) {
+        silenced += events;
+    }
+
     /** @return true if the event fits in the budget */
     public boolean tryAcquire() {
         return admit() != REFUSED;

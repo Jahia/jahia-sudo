@@ -1,5 +1,6 @@
 package org.jahia.community.sudo.elevation;
 
+import org.jahia.community.sudo.audit.PostedEvents;
 import org.jahia.community.sudo.SudoConstants;
 import org.jahia.community.sudo.audit.AuditTrail;
 import org.jahia.community.sudo.proof.ProofVerifier;
@@ -51,6 +52,7 @@ public class ElevationServiceTest {
 
     private long now;
     private ElevationService service;
+    private PostedEvents posted;
     private JahiaUserManagerService userManager;
     private JahiaGroupManagerService groupManager;
     private ProofVerifier passwordVerifier;
@@ -98,6 +100,8 @@ public class ElevationServiceTest {
         when(request.getAttribute(SudoConstants.REQUEST_ATTR_SESSION_USER)).thenReturn(alice);
 
         service = new ElevationService();
+        posted = new PostedEvents();
+        service.setSecurityEvents(posted.on(() -> now));
         service.setClock(() -> now);
         service.setUserManager(userManager);
         service.setGroupManager(groupManager);
@@ -160,6 +164,72 @@ public class ElevationServiceTest {
     public void usesThePasswordProofWhenNoneIsNamed() {
         assertTrue(service.elevate(request, null, "s3cret", null).isSuccess());
         assertTrue(service.elevate(request, "  ", "s3cret", null).isSuccess());
+    }
+
+    @Test
+    public void postsTheStartAndTheEndThatTheUserAsksFor() {
+        service.elevate(request, "password", "s3cret", null);
+        assertEquals("alice", posted.last().get("actor"));
+        assertEquals(ROOT_PATH, posted.last().get("targetPath"));
+        assertEquals("admins", posted.last().get("rule"));
+
+        service.drop(request);
+        service.drop(request);
+
+        assertEquals(List.of("SUDO_ELEVATION_STARTED", "SUDO_ELEVATION_ENDED"), posted.types());
+        assertEquals("ended by the user", posted.last().get("reason"));
+        assertEquals("root", posted.last().get("target"));
+        assertEquals("192.0.2.10", posted.last().get("sourceIp"));
+    }
+
+    @Test
+    public void postsARefusalWithoutTheProof() {
+        service.elevate(request, "password", "wrong-value", null);
+
+        assertEquals(List.of("SUDO_ELEVATION_REFUSED"), posted.types());
+        assertEquals("PROOF_FAILED", posted.last().get("reason"));
+        assertEquals("failure", posted.last().get("outcome"));
+        assertFalse(posted.last().toString(), posted.last().toString().contains("wrong-value"));
+    }
+
+    @Test
+    public void postsNoPasswordThatTheUserPutInTheFieldOfTheProofType() {
+        service.elevate(request, "s3cret", "password", null);
+
+        assertEquals("unknown", posted.last().get("proofType"));
+        assertFalse(posted.last().toString(), posted.last().toString().contains("s3cret"));
+    }
+
+    @Test
+    public void theEndNamesTheUserWhoElevatedWhenTheSessionHoldsAnotherUser() {
+        service.elevate(request, "password", "s3cret", null);
+
+        service.resolve(request, user("bob", "/users/cd/bob", false));
+
+        assertEquals("SUDO_ELEVATION_ENDED", posted.types().get(1));
+        assertEquals(alice.getLocalPath(), posted.last().get("actorPath"));
+        assertEquals("session user changed", posted.last().get("reason"));
+    }
+
+    @Test
+    public void postsTheEndOfAnElevationThatExpired() {
+        service.elevate(request, "password", "s3cret", null);
+        now += 24 * 3_600_000L;
+
+        service.resolve(request, alice);
+        service.resolve(request, alice);
+
+        assertEquals(List.of("SUDO_ELEVATION_STARTED", "SUDO_ELEVATION_ENDED"), posted.types());
+        assertEquals("expired", posted.last().get("reason"));
+    }
+
+    @Test
+    public void postsOneEventForARevocationOfEveryElevation() {
+        service.revokeAll();
+
+        assertEquals(List.of("SUDO_ELEVATIONS_REVOKED"), posted.types());
+        assertEquals("success", posted.last().get("outcome"));
+        assertEquals("THIS_SERVER", posted.last().get("reach"));
     }
 
     @Test

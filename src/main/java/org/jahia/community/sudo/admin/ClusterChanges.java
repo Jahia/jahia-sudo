@@ -49,8 +49,8 @@ final class ClusterChanges implements ClusterListener {
     }
 
     /** A save of the page on this node writes this revision. */
-    void announceSave(String revision, String user) {
-        tracker.expect(revision, user);
+    void announceSave(String revision, String user, String address) {
+        tracker.expect(revision, user, address);
         if (isCluster()) {
             try {
                 cluster.publish(ClusterMessage.saved(cluster.nodeId(), SudoAudit.cleanText(user), revision));

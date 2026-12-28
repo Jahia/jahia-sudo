@@ -1,5 +1,6 @@
 package org.jahia.community.sudo.admin;
 
+import org.jahia.community.sudo.audit.PostedEvents;
 import org.jahia.community.sudo.SudoConstants;
 import org.jahia.community.sudo.audit.AuditTrail;
 import org.jahia.community.sudo.cluster.ClusterState;
@@ -163,6 +164,21 @@ public class SettingsAdminServiceTest {
 
         assertEquals(0, store.writes);
         assertEquals(List.of("WARN sudo: SETTINGS_SAVE_REFUSED reason=FORBIDDEN user=bob ip=192.0.2.10"), audit.lines());
+    }
+
+    @Test
+    public void postsARefusalOfTheSettings() {
+        PostedEvents posted = new PostedEvents();
+        service.setSecurityEvents(posted.on(System::currentTimeMillis));
+        when(access.isAllowed()).thenReturn(false);
+        when(access.currentUserName()).thenReturn("bob");
+
+        assertThrows(SettingsAccessDeniedException.class, () -> service.read(request));
+
+        assertEquals(List.of("SUDO_SETTINGS_REFUSED"), posted.types());
+        assertEquals("bob", posted.last().get("actor"));
+        assertEquals("READ", posted.last().get("operation"));
+        assertEquals("denied", posted.last().get("outcome"));
     }
 
     @Test
