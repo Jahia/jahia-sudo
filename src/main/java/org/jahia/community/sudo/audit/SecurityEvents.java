@@ -63,10 +63,10 @@ public class SecurityEvents {
     private final AtomicReference<EventAdmin> eventAdmin = new AtomicReference<>();
     private final LongSupplier clock;
     private final RateBudget rootRefusals;
-    private final Map<String, RateBudget> userBudgets = new BoundedMap<>(MAX_BUDGETS);
+    private final Map<String, RateBudget> userBudgets = boundedMap(MAX_BUDGETS);
     /** Apart from the users: a client with many addresses must not push out the limits of the users. */
-    private final Map<String, RateBudget> addressBudgets = new BoundedMap<>(MAX_BUDGETS);
-    private final Set<String> endedElevations = Collections.newSetFromMap(new BoundedMap<>(MAX_ENDED));
+    private final Map<String, RateBudget> addressBudgets = boundedMap(MAX_BUDGETS);
+    private final Set<String> endedElevations = Collections.newSetFromMap(boundedMap(MAX_ENDED));
 
     public SecurityEvents() {
         this(null, System::currentTimeMillis);
@@ -224,9 +224,7 @@ public class SecurityEvents {
     }
 
     private boolean isFirstEnd(String elevationId) {
-        synchronized (endedElevations) {
-            return endedElevations.add(elevationId);
-        }
+        return endedElevations.add(elevationId);
     }
 
     private static String addressKey(String address) {
@@ -234,9 +232,7 @@ public class SecurityEvents {
     }
 
     private RateBudget budget(Map<String, RateBudget> budgets, String key) {
-        synchronized (budgets) {
-            return budgets.computeIfAbsent(key, k -> new RateBudget(clock, REFUSALS_PER_MINUTE, MINUTE_MILLIS));
-        }
+        return budgets.computeIfAbsent(key, k -> new RateBudget(clock, REFUSALS_PER_MINUTE, MINUTE_MILLIS));
     }
 
     /** Adds the number of events that the limit left out since the last one, when there are some. */
@@ -268,20 +264,16 @@ public class SecurityEvents {
         }
     }
 
-    /** Keeps the last used entries, up to a number. Not thread-safe. */
-    private static final class BoundedMap<V> extends LinkedHashMap<String, V> {
-        private static final long serialVersionUID = 1L;
-        private final int maxEntries;
+    /** A thread-safe map that keeps the last used entries, up to a number. */
+    private static <V> Map<String, V> boundedMap(int maxEntries) {
+        return Collections.synchronizedMap(new LinkedHashMap<>(16, 0.75f, true) {
+            private static final long serialVersionUID = 1L;
 
-        private BoundedMap(int maxEntries) {
-            super(16, 0.75f, true);
-            this.maxEntries = maxEntries;
-        }
-
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<String, V> eldest) {
-            return size() > maxEntries;
-        }
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, V> eldest) {
+                return size() > maxEntries;
+            }
+        });
     }
 
     /** The name and the path of an account. Immutable. */
