@@ -193,6 +193,25 @@ public class ElevationServiceTest {
     }
 
     @Test
+    public void postsNoPasswordThatTheUserPutInTheFieldOfTheProofType() {
+        service.elevate(request, "s3cret", "password", null);
+
+        assertEquals("unknown", posted.last().get("proofType"));
+        assertFalse(posted.last().toString(), posted.last().toString().contains("s3cret"));
+    }
+
+    @Test
+    public void theEndNamesTheUserWhoElevatedWhenTheSessionHoldsAnotherUser() {
+        service.elevate(request, "password", "s3cret", null);
+
+        service.resolve(request, user("bob", "/users/cd/bob", false));
+
+        assertEquals("SUDO_ELEVATION_ENDED", posted.types().get(1));
+        assertEquals(alice.getLocalPath(), posted.last().get("actorPath"));
+        assertEquals("session user changed", posted.last().get("reason"));
+    }
+
+    @Test
     public void postsTheEndOfAnElevationThatExpired() {
         service.elevate(request, "password", "s3cret", null);
         now += 24 * 3_600_000L;

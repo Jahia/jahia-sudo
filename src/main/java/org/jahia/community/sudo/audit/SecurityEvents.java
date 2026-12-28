@@ -12,9 +12,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
 
@@ -38,6 +40,11 @@ public class SecurityEvents {
     /** The most users and addresses that the limit remembers. The oldest one leaves first. */
     static final int MAX_BUDGETS = 10_000;
 
+    /** The most ended elevations that a node remembers, to post the end of each one only once. */
+    static final int MAX_ENDED = 10_000;
+    /** The longest text of an IPv6 address. A longer one is not an address, and must not fill the memory. */
+    private static final int MAX_ADDRESS_LENGTH = 45;
+
     private static final Logger LOGGER = LoggerFactory.getLogger(SecurityEvents.class);
     private static final long MINUTE_MILLIS = 60_000L;
     private static final char REPLACEMENT = ' ';
@@ -56,12 +63,10 @@ public class SecurityEvents {
     private final AtomicReference<EventAdmin> eventAdmin = new AtomicReference<>();
     private final LongSupplier clock;
     private final RateBudget rootRefusals;
-    private final Map<String, RateBudget> budgets = new LinkedHashMap<>(16, 0.75f, true) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<String, RateBudget> eldest) {
-            return size() > MAX_BUDGETS;
-        }
-    };
+    private final Map<String, RateBudget> userBudgets = new BoundedMap<>(MAX_BUDGETS);
+    /** Apart from the users: a client with many addresses must not push out the limits of the users. */
+    private final Map<String, RateBudget> addressBudgets = new BoundedMap<>(MAX_BUDGETS);
+    private final Set<String> endedElevations = Collections.newSetFromMap(new BoundedMap<>(MAX_ENDED));
 
     public SecurityEvents() {
         this(null, System::currentTimeMillis);
@@ -118,12 +123,18 @@ public class SecurityEvents {
     }
 
     /**
-     * An elevation ends.
+     * An elevation ends. Requests that a page sends in parallel can all find the same end: this node
+     * posts it once.
      *
+     * @param elevationId the identifier of the elevation, or null when the record cannot be read. The
+     *                    event does not hold it.
      * @param target  the target account, or null when the record cannot be read
      * @param address the address of the client, or null when it is not known
      */
-    public void elevationEnded(Account user, Account target, String reason, String address) {
+    public void elevationEnded(String elevationId, Account user, Account target, String reason, String address) {
+        if (elevationId != null && !isFirstEnd(elevationId)) {
+            return;
+        }
         Map<String, Object> properties = accounts(user, target);
         put(properties, REASON, reason);
         put(properties, SOURCE_IP, address);
@@ -161,12 +172,13 @@ public class SecurityEvents {
         put(properties, "remoteAddress", remote);
         put(properties, "method", method);
         put(properties, "path", path);
-        long silenced = budget("root/" + address).admit();
+        long silenced = budget(addressBudgets, addressKey(address)).admit();
         if (silenced == RateBudget.REFUSED) {
             return;
         }
         long silencedOnTheNode = rootRefusals.admit();
         if (silencedOnTheNode == RateBudget.REFUSED) {
+            rootRefusals.addSilenced(silenced);
             return;
         }
         sendCounted("ROOT_LOGIN_REFUSED", DENIED, properties, silenced + silencedOnTheNode);
@@ -187,7 +199,7 @@ public class SecurityEvents {
         put(properties, ACTOR, user);
         put(properties, "operation", operation);
         put(properties, SOURCE_IP, address);
-        sendLimited("SUDO_SETTINGS_REFUSED", DENIED, properties, "settings/" + user);
+        sendLimited("SUDO_SETTINGS_REFUSED", DENIED, properties, "settings/" + operation + '/' + user);
     }
 
     private static Map<String, Object> accounts(Account user, Account target) {
@@ -205,13 +217,23 @@ public class SecurityEvents {
 
     /** Posts an event that a client can repeat at will, within the limit of its key. */
     private void sendLimited(String type, String outcome, Map<String, Object> properties, String key) {
-        long silenced = budget(key).admit();
+        long silenced = budget(userBudgets, key).admit();
         if (silenced != RateBudget.REFUSED) {
             sendCounted(type, outcome, properties, silenced);
         }
     }
 
-    private RateBudget budget(String key) {
+    private boolean isFirstEnd(String elevationId) {
+        synchronized (endedElevations) {
+            return endedElevations.add(elevationId);
+        }
+    }
+
+    private static String addressKey(String address) {
+        return address != null && address.length() > MAX_ADDRESS_LENGTH ? "tooLong" : address;
+    }
+
+    private RateBudget budget(Map<String, RateBudget> budgets, String key) {
         synchronized (budgets) {
             return budgets.computeIfAbsent(key, k -> new RateBudget(clock, REFUSALS_PER_MINUTE, MINUTE_MILLIS));
         }
@@ -243,6 +265,22 @@ public class SecurityEvents {
     private static void put(Map<String, Object> properties, String name, String value) {
         if (value != null && !value.isEmpty()) {
             properties.put(name, SafeText.replaceUnsafe(value, REPLACEMENT));
+        }
+    }
+
+    /** Keeps the last used entries, up to a number. Not thread-safe. */
+    private static final class BoundedMap<V> extends LinkedHashMap<String, V> {
+        private static final long serialVersionUID = 1L;
+        private final int maxEntries;
+
+        private BoundedMap(int maxEntries) {
+            super(16, 0.75f, true);
+            this.maxEntries = maxEntries;
+        }
+
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, V> eldest) {
+            return size() > maxEntries;
         }
     }
 

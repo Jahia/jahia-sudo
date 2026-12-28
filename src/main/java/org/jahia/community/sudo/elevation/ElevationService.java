@@ -455,9 +455,20 @@ public class ElevationService {
 
     private ElevationResult refuse(Attempt attempt, ElevationError error) {
         auditRefusal(attempt, error);
-        securityEvents.get().elevationRefused(attempt.user == null ? null : accountOf(attempt.user), attempt.targetName,
-                attempt.proof, error.name(), error == ElevationError.PROOF_FAILED, attempt.request.getRemoteAddr());
+        securityEvents.get().elevationRefused(attempt.user == null ? null : accountOf(attempt.user), startOf(attempt.targetName),
+                knownProof(attempt.proof), error.name(), error == ElevationError.PROOF_FAILED, attempt.request.getRemoteAddr());
         return ElevationResult.refused(error, status(attempt.request));
+    }
+
+    /** The start of the target name that the user typed: a longer name is no account. */
+    private static String startOf(String targetName) {
+        return targetName == null || targetName.length() <= MAX_TARGET_LENGTH ? targetName
+                : targetName.substring(0, MAX_TARGET_LENGTH);
+    }
+
+    /** The type of the proof when it exists. A caller can put the proof itself here by mistake. */
+    private String knownProof(String proof) {
+        return proof != null && findVerifier(proof) != null ? proof : "unknown";
     }
 
     /**
@@ -599,10 +610,10 @@ public class ElevationService {
             // not live on.
             SudoAudit.error("sudo: SESSION_INVALIDATED the session of {} holds its elevation target {}",
                     elevation.getRealUserPath(), sessionUserPath);
-            securityEvents.get().sessionInvalidated(Account.ofPath(elevation.getRealUserPath()),
-                    Account.ofPath(sessionUserPath), "the session holds the target account");
             rememberTheEnd(elevation);
             session.invalidate();
+            securityEvents.get().sessionInvalidated(Account.ofPath(elevation.getRealUserPath()),
+                    Account.ofPath(sessionUserPath), "the session holds the target account");
         } else {
             endOne(session, sessionUser, elevation, "session user changed");
         }
@@ -662,7 +673,8 @@ public class ElevationService {
         session.removeAttribute(SudoConstants.SESSION_ATTR_ELEVATION);
         SudoAudit.info("sudo: ENDED reason={} user={} target={}", reason, sessionUser.getUsername(),
                 elevation == null ? null : elevation.getTargetUserPath());
-        securityEvents.get().elevationEnded(accountOf(sessionUser), targetOf(elevation), reason, null);
+        securityEvents.get().elevationEnded(idOf(elevation), realUserOf(elevation, sessionUser), targetOf(elevation),
+                reason, null);
         return Optional.empty();
     }
 
@@ -744,8 +756,8 @@ public class ElevationService {
                 session.removeAttribute(SudoConstants.SESSION_ATTR_ELEVATION);
                 SudoAudit.info("sudo: DROPPED user={} ip={}", user == null ? null : user.getUsername(),
                         request.getRemoteAddr());
-                securityEvents.get().elevationEnded(user == null ? null : accountOf(user),
-                        targetOf(dropped.orElse(null)), "ended by the user", request.getRemoteAddr());
+                securityEvents.get().elevationEnded(idOf(dropped.orElse(null)),
+                        realUserOf(dropped.orElse(null), user), targetOf(dropped.orElse(null)), "ended by the user", request.getRemoteAddr());
             }
         } catch (IllegalStateException e) {
             LOGGER.debug("The session ended before its elevation was dropped", e);
@@ -804,6 +816,19 @@ public class ElevationService {
 
     private static Account accountOf(JahiaUser user) {
         return new Account(user.getUsername(), user.getLocalPath());
+    }
+
+    private static String idOf(Elevation elevation) {
+        return elevation == null ? null : elevation.getId();
+    }
+
+    /** The user who elevated. The session can hold another user since then, who had no elevation. */
+    private static Account realUserOf(Elevation elevation, JahiaUser sessionUser) {
+        if (elevation != null && (sessionUser == null
+                || !elevation.getRealUserPath().equals(sessionUser.getLocalPath()))) {
+            return Account.ofPath(elevation.getRealUserPath());
+        }
+        return sessionUser == null ? null : accountOf(sessionUser);
     }
 
     private static Account targetOf(Elevation elevation) {

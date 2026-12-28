@@ -126,11 +126,56 @@ public class SecurityEventsTest {
 
     @Test
     public void theNameOfAPathIsItsLastPart() {
-        events.elevationEnded(ALICE, Account.ofPath("/sites/acme/users/ab/bob"), "expired", null);
+        events.elevationEnded(null, ALICE, Account.ofPath("/sites/acme/users/ab/bob"), "expired", null);
 
         assertEquals("bob", posted.last().get("target"));
         assertEquals("/sites/acme/users/ab/bob", posted.last().get("targetPath"));
         assertFalse(posted.last().containsKey("sourceIp"));
+    }
+
+    @Test
+    public void postsTheEndOfOneElevationOnce() {
+        events.elevationEnded("one", ALICE, ROOT, "expired", null);
+        events.elevationEnded("one", ALICE, ROOT, "expired", null);
+        events.elevationEnded("two", ALICE, ROOT, "expired", null);
+
+        assertEquals(2, posted.types().size());
+        assertFalse(posted.last().containsValue("two"));
+    }
+
+    @Test
+    public void theLimitOfTheNodeKeepsTheCountOfTheLimitOfAnAddress() {
+        for (int i = 0; i < 25; i++) {
+            events.rootLoginRefused("form", ADDRESS, "127.0.0.1", "POST", "/cms/login");
+        }
+        now += 60_000L;
+        for (int i = 0; i < SecurityEvents.ROOT_REFUSALS_PER_MINUTE; i++) {
+            events.rootLoginRefused("form", "203.0.113." + i, "127.0.0.1", "POST", "/cms/login");
+        }
+        events.rootLoginRefused("form", ADDRESS, "127.0.0.1", "POST", "/cms/login");
+        now += 60_000L;
+        events.rootLoginRefused("form", ADDRESS, "127.0.0.1", "POST", "/cms/login");
+
+        assertEquals(16L, posted.last().get("silencedEvents"));
+    }
+
+    @Test
+    public void textsThatAreTooLongToBeAnAddressShareOneLimit() {
+        for (int i = 0; i < 25; i++) {
+            events.rootLoginRefused("form", "x".repeat(100) + i, "127.0.0.1", "POST", "/cms/login");
+        }
+
+        assertEquals(10, posted.types().size());
+    }
+
+    @Test
+    public void refusedReadsOfTheSettingsHideNoRefusedSave() {
+        for (int i = 0; i < 25; i++) {
+            events.settingsRefused("alice", "READ", ADDRESS);
+        }
+        events.settingsRefused("alice", "SAVE", ADDRESS);
+
+        assertEquals("SAVE", posted.last().get("operation"));
     }
 
     @Test
@@ -140,21 +185,21 @@ public class SecurityEventsTest {
         bound.setEventAdmin(old);
         bound.setEventAdmin(posted);
         bound.unsetEventAdmin(old);
-        bound.elevationEnded(ALICE, ROOT, "expired", null);
+        bound.elevationEnded(null, ALICE, ROOT, "expired", null);
         assertEquals(1, posted.types().size());
 
         bound.unsetEventAdmin(posted);
-        bound.elevationEnded(ALICE, ROOT, "expired", null);
+        bound.elevationEnded(null, ALICE, ROOT, "expired", null);
         assertEquals(1, posted.types().size());
     }
 
     @Test
     public void neverFailsWithNoBusOrWithABusThatFails() {
-        new SecurityEvents().elevationEnded(ALICE, ROOT, "expired", null);
+        new SecurityEvents().elevationEnded(null, ALICE, ROOT, "expired", null);
 
         EventAdmin broken = mock(EventAdmin.class);
         doThrow(new IllegalStateException("the bus is gone")).when(broken).postEvent(any());
-        new SecurityEvents(broken, () -> now).elevationEnded(ALICE, ROOT, "expired", null);
+        new SecurityEvents(broken, () -> now).elevationEnded(null, ALICE, ROOT, "expired", null);
 
         verify(broken).postEvent(any());
     }

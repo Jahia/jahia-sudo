@@ -364,10 +364,10 @@ public class SudoFilter extends AbstractServletFilter {
                     && !storedPath.equals(realUser.getLocalPath())) {
                 SudoAudit.error("sudo: SESSION_INVALIDATED an elevated request of {} stored {} in the session",
                         realUser.getLocalPath(), storedPath);
+                session.invalidate();
                 securityEvents.sessionInvalidated(new Account(realUser.getUsername(), realUser.getLocalPath()),
                         new Account(targetUser.getUsername(), storedPath),
                         "an elevated request stored the target account in the session");
-                session.invalidate();
             }
         } catch (IllegalStateException e) {
             LOGGER.debug("The session ended during the elevated request: nothing to check", e);

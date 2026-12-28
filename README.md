@@ -1293,28 +1293,35 @@ The topic of an event is `org/jahia/community/security/audit/` and the event typ
 
 The field `actor` is the real user, and `target` is the account that the user acts as. The fields
 `actorPath` and `targetPath` give their JCR paths. The field `sourceIp` is the address of the client.
-For `ROOT_LOGIN_REFUSED`, it is the address that the module compared with the allow-list. The field
-`remoteAddress` is then the address that Tomcat gives.
+For `ROOT_LOGIN_REFUSED`, it is the address that the module compared with the allow-list. When the
+module does not know that address, `sourceIp` is the address that Tomcat gives. The field
+`remoteAddress` always gives the address of Tomcat.
 
-An event never holds a proof. A refusal with no signed-in user gives neither the target nor the type
-of the proof, because the caller can type any text there.
+An event never holds a proof. When the type of the proof does not exist, `proofType` is `unknown`. A
+refusal with no signed-in user gives neither the target nor the type of the proof, because the caller
+can type any text there.
 
 These events have limits:
 
 - The module finds an expired or revoked elevation at the next request of its session. With no later
   request, there is no `SUDO_ELEVATION_ENDED` event. The time of `SUDO_ELEVATION_STARTED` plus
   `durationSeconds` is the latest end of an elevation. Such an end has no `sourceIp`.
+- A sign-out ends the elevation with the session, and it posts no `SUDO_ELEVATION_ENDED` event. A second
+  elevation in the same session replaces the first one, and only the second one has an end.
+- In a cluster, two nodes can each post the end of the same elevation.
 - A change of the settings ends every elevation. It does not post `SUDO_ELEVATIONS_REVOKED`.
 - The module does not post an event for each elevated request. Use the `REQUEST` lines of the audit
   log for that.
 - A change of the configuration file posts no event here. Security Event Log records the changes of
   the OSGi configuration itself.
 - `sudo:revoke-all` posts no `actor`, because the command does not know the Jahia user.
-- A client can repeat a refusal at will, so each node limits them. In a minute, it posts 10
-  `SUDO_ELEVATION_REFUSED` events for each user and each reason, and 10 `SUDO_SETTINGS_REFUSED` events
-  for each user. It posts 10 `ROOT_LOGIN_REFUSED` events for each address, and 100 for all
-  addresses. The next event after a pause has the field `silencedEvents`, the number of events that
-  the node left out.
+- A client can repeat a refusal at will, so each node limits the events of a minute:
+  - 10 `SUDO_ELEVATION_REFUSED` events for each user and each reason. All the requests with no signed-in
+    user share one limit.
+  - 10 `SUDO_SETTINGS_REFUSED` events for each user and each operation.
+  - 10 `ROOT_LOGIN_REFUSED` events for each address, and 100 for all the addresses.
+- The next event of the same kind after a pause has the field `silencedEvents`. It is the number of events
+  that the node left out. The audit log still has a line for each refusal of a signed-in user.
 
 ## Direct login of the root account
 
