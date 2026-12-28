@@ -1269,6 +1269,53 @@ pattern of an appender to print it.
 The JCR records the target account as the author of a change made during an elevation. Use the
 `REQUEST` events to find the real user.
 
+## Security events for a SIEM
+
+The module also posts its main security events on the OSGi event bus of Jahia. The module
+[Security Event Log](https://github.com/Jahia/security-event-log) writes them to its JSON log, which
+a SIEM can read. There is nothing to configure, and Security Event Log is optional. When it is not
+installed, the event bus drops the events. The [audit log](#audit-log) does not change, and it stays
+the complete trail.
+
+The topic of an event is `org/jahia/community/security/audit/` and the event type. The category is
+`sudo`.
+
+| Event type | Outcome | When the module posts it |
+| -- | -- | -- |
+| `SUDO_ELEVATION_STARTED` | `success` | A user starts to act as the target account. The event has the fields `rule`, `proofType` and `durationSeconds`. |
+| `SUDO_ELEVATION_REFUSED` | `failure` for a wrong proof, else `denied` | The module refuses an elevation. The `reason` is the error code of the API, such as `PROOF_FAILED` or `NOT_ALLOWED`. |
+| `SUDO_ELEVATION_ENDED` | `success` | An elevation ends. The `reason` tells why: the user ended it, it expired, or it was revoked, for example. |
+| `SUDO_ELEVATIONS_REVOKED` | `success` or `failure` | An operator runs `sudo:revoke-all`. The event has the fields `reach`, `kept` and `silentNodes`. The outcome is `failure` when a node could still honour an elevation. |
+| `SUDO_SESSION_INVALIDATED` | `success` | The module ends an HTTP session that holds the target account of its own elevation. |
+| `SUDO_SETTINGS_CHANGED` | `success` | A user saves the settings page. The fields `changedSettings` and `removedSettings` give the names of the keys, never their values. |
+| `SUDO_SETTINGS_REFUSED` | `denied` | A user with no permission `adminSudo` asks for the settings. The field `operation` is `READ` or `SAVE`. |
+| `ROOT_LOGIN_REFUSED` | `denied` | The module refuses the direct login of root. The event has the fields `via`, `method`, `path` and `remoteAddress`. |
+
+The field `actor` is the real user, and `target` is the account that the user acts as. The fields
+`actorPath` and `targetPath` give their JCR paths. The field `sourceIp` is the address of the client.
+For `ROOT_LOGIN_REFUSED`, it is the address that the module compared with the allow-list. The field
+`remoteAddress` is then the address that Tomcat gives.
+
+An event never holds a proof. A refusal with no signed-in user gives neither the target nor the type
+of the proof, because the caller can type any text there.
+
+These events have limits:
+
+- The module finds an expired or revoked elevation at the next request of its session. With no later
+  request, there is no `SUDO_ELEVATION_ENDED` event. The time of `SUDO_ELEVATION_STARTED` plus
+  `durationSeconds` is the latest end of an elevation. Such an end has no `sourceIp`.
+- A change of the settings ends every elevation. It does not post `SUDO_ELEVATIONS_REVOKED`.
+- The module does not post an event for each elevated request. Use the `REQUEST` lines of the audit
+  log for that.
+- A change of the configuration file posts no event here. Security Event Log records the changes of
+  the OSGi configuration itself.
+- `sudo:revoke-all` posts no `actor`, because the command does not know the Jahia user.
+- A client can repeat a refusal at will, so each node limits them. In a minute, it posts 10
+  `SUDO_ELEVATION_REFUSED` events for each user and each reason, and 10 `SUDO_SETTINGS_REFUSED` events
+  for each user. It posts 10 `ROOT_LOGIN_REFUSED` events for each address, and 100 for all
+  addresses. The next event after a pause has the field `silencedEvents`, the number of events that
+  the node left out.
+
 ## Direct login of the root account
 
 By default, the root account can sign in directly. The value `rootLogin = deny` refuses root however

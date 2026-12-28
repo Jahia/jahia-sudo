@@ -1,6 +1,7 @@
 package org.jahia.community.sudo.filter;
 
 import org.jahia.api.Constants;
+import org.jahia.community.sudo.audit.PostedEvents;
 import org.jahia.community.sudo.SudoConstants;
 import org.jahia.community.sudo.audit.AuditTrail;
 import org.jahia.community.sudo.config.SudoSettings;
@@ -390,6 +391,36 @@ public class SudoFilterTest {
         filter.doFilter(request, response, chain);
 
         verify(session).invalidate();
+    }
+
+    @Test
+    public void postsTheEndOfASessionThatHoldsTheTargetUser() throws Exception {
+        PostedEvents posted = new PostedEvents();
+        filter.setSecurityEvents(posted.on(System::currentTimeMillis));
+        elevateAliceToRoot();
+        HttpSession session = mock(HttpSession.class);
+        when(request.getSession(false)).thenReturn(session);
+        when(session.getAttribute(Constants.SESSION_USER)).thenReturn(root);
+
+        filter.doFilter(request, response, chain);
+
+        assertEquals(java.util.List.of("SUDO_SESSION_INVALIDATED"), posted.types());
+        assertEquals("alice", posted.last().get("actor"));
+        assertEquals("root", posted.last().get("target"));
+    }
+
+    @Test
+    public void postsTheRefusalOfRootThatSignedInDuringTheRequest() throws Exception {
+        PostedEvents posted = new PostedEvents();
+        filter.setSecurityEvents(posted.on(System::currentTimeMillis));
+        configure("rootLogin", "deny");
+        aLoginInsideTheRequestStoresRootInTheSession();
+
+        filter.doFilter(request, response, chain);
+
+        assertEquals(java.util.List.of("ROOT_LOGIN_REFUSED"), posted.types());
+        assertEquals("request", posted.last().get("via"));
+        assertEquals("203.0.113.7", posted.last().get("sourceIp"));
     }
 
     @Test

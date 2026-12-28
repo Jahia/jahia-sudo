@@ -4,6 +4,8 @@ import org.jahia.api.Constants;
 import org.jahia.bin.filters.AbstractServletFilter;
 import org.jahia.community.sudo.SudoConstants;
 import org.jahia.community.sudo.audit.RequestPaths;
+import org.jahia.community.sudo.audit.SecurityEvents;
+import org.jahia.community.sudo.audit.SecurityEvents.Account;
 import org.jahia.community.sudo.audit.SudoAudit;
 import org.jahia.community.sudo.elevation.ActiveElevation;
 import org.jahia.community.sudo.elevation.ElevationService;
@@ -84,6 +86,7 @@ public class SudoFilter extends AbstractServletFilter {
     private ElevationService elevationService;
     private JCRSessionFactory sessionFactory;
     private PermissionService permissionService;
+    private SecurityEvents securityEvents = new SecurityEvents();
 
     public SudoFilter() {
         setFilterName("SudoFilter");
@@ -106,6 +109,12 @@ public class SudoFilter extends AbstractServletFilter {
     @Reference
     public void setPermissionService(PermissionService permissionService) {
         this.permissionService = permissionService;
+    }
+
+    /** The events for a security log; they go nowhere until OSGi gives the service. */
+    @Reference
+    public void setSecurityEvents(SecurityEvents securityEvents) {
+        this.securityEvents = securityEvents;
     }
 
     @Override
@@ -317,7 +326,7 @@ public class SudoFilter extends AbstractServletFilter {
     }
 
     /** Never throws: the request is refused whatever happens here. */
-    private static void endRefusedRequest(HttpServletRequest request, ServletResponse response,
+    private void endRefusedRequest(HttpServletRequest request, ServletResponse response,
             RootLoginSettings rootLogin) {
         try {
             if (response instanceof HttpServletResponse && !response.isCommitted()) {
@@ -330,10 +339,12 @@ public class SudoFilter extends AbstractServletFilter {
         }
     }
 
-    private static void auditRootRefusal(String via, HttpServletRequest request, RootLoginSettings rootLogin) {
+    private void auditRootRefusal(String via, HttpServletRequest request, RootLoginSettings rootLogin) {
+        String address = rootLogin.getClientAddressSource().resolve(request);
+        String mappedPath = RequestPaths.mappedPath(request);
         SudoAudit.warn("sudo: ROOT_LOGIN_REFUSED via={} address={} remote={} method={} uri={} mapped-path={}", via,
-                rootLogin.getClientAddressSource().resolve(request), request.getRemoteAddr(),
-                request.getMethod(), request.getRequestURI(), RequestPaths.mappedPath(request));
+                address, request.getRemoteAddr(), request.getMethod(), request.getRequestURI(), mappedPath);
+        securityEvents.rootLoginRefused(via, address, request.getRemoteAddr(), request.getMethod(), mappedPath);
     }
 
     /**
@@ -353,6 +364,9 @@ public class SudoFilter extends AbstractServletFilter {
                     && !storedPath.equals(realUser.getLocalPath())) {
                 SudoAudit.error("sudo: SESSION_INVALIDATED an elevated request of {} stored {} in the session",
                         realUser.getLocalPath(), storedPath);
+                securityEvents.sessionInvalidated(new Account(realUser.getUsername(), realUser.getLocalPath()),
+                        new Account(targetUser.getUsername(), storedPath),
+                        "an elevated request stored the target account in the session");
                 session.invalidate();
             }
         } catch (IllegalStateException e) {

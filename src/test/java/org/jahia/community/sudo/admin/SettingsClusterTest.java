@@ -1,5 +1,6 @@
 package org.jahia.community.sudo.admin;
 
+import org.jahia.community.sudo.audit.PostedEvents;
 import org.jahia.community.sudo.audit.AuditTrail;
 import org.jahia.community.sudo.cluster.FakeTopic;
 import org.jahia.community.sudo.cluster.SudoCluster;
@@ -149,6 +150,20 @@ public class SettingsClusterTest {
         properties.put(key, value);
         processing.service.modified(new HashMap<>(properties));
         browsing.service.modified(new HashMap<>(properties));
+    }
+
+    @Test
+    public void aSavePostsOneEventInTheClusterAndAnEditOfTheFilePostsNone() throws IOException {
+        PostedEvents posted = new PostedEvents();
+        browsing.service.setSecurityEvents(posted.on(System::currentTimeMillis));
+        processing.service.setSecurityEvents(posted.on(System::currentTimeMillis));
+
+        browsing.save(60);
+        editFile("elevation.maxAttempts", "7");
+
+        assertEquals(java.util.List.of("SUDO_SETTINGS_CHANGED"), posted.types());
+        assertEquals("jane", posted.last().get("actor"));
+        assertEquals("elevation.durationSeconds", posted.last().get("changedSettings"));
     }
 
     @Test

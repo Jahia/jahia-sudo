@@ -3,6 +3,8 @@ package org.jahia.community.sudo.elevation;
 import org.jahia.community.sudo.SudoConstants;
 import org.jahia.community.sudo.admin.ConfigProperties;
 import org.jahia.community.sudo.audit.Silenced;
+import org.jahia.community.sudo.audit.SecurityEvents;
+import org.jahia.community.sudo.audit.SecurityEvents.Account;
 import org.jahia.community.sudo.audit.SudoAudit;
 import org.jahia.community.sudo.cluster.ClusterState;
 import org.jahia.community.sudo.cluster.EndedElevation;
@@ -104,6 +106,7 @@ public class ElevationService {
     private volatile boolean hasGivenWriteScheduler;
     private final AtomicReference<JahiaUserManagerService> userManager = new AtomicReference<>();
     private final AtomicReference<JahiaGroupManagerService> groupManager = new AtomicReference<>();
+    private final AtomicReference<SecurityEvents> securityEvents = new AtomicReference<>(new SecurityEvents());
 
     // ------------------------------------------------------------ wiring
 
@@ -130,6 +133,12 @@ public class ElevationService {
     @Reference
     public void setCluster(SudoCluster sudoCluster) {
         cluster.set(new ClusterElevations(sudoCluster, revocation, limiter, this::getSettings, this::now));
+    }
+
+    /** The events for a security log; they go nowhere until OSGi gives the service. */
+    @Reference
+    public void setSecurityEvents(SecurityEvents securityEvents) {
+        this.securityEvents.set(securityEvents);
     }
 
     /** Replaces the clock; for tests. */
@@ -438,12 +447,16 @@ public class ElevationService {
         SudoAudit.info("sudo: GRANTED user={} path={} target={} rule={} proof={} seconds={} ip={}",
                 user.getUsername(), user.getLocalPath(), target.user.getUsername(), rule.getId(), attempt.proof,
                 current.getDurationSeconds(), attempt.request.getRemoteAddr());
+        securityEvents.get().elevationStarted(accountOf(user), new Account(target.user.getUsername(), target.path),
+                rule.getId(), attempt.proof, current.getDurationSeconds(), attempt.request.getRemoteAddr());
         return ElevationResult.success(ElevationStatus.elevated(user.getUsername(), target.user.getUsername(),
                 expiresAt, elevation.remainingSecondsAt(grantedAt)));
     }
 
     private ElevationResult refuse(Attempt attempt, ElevationError error) {
         auditRefusal(attempt, error);
+        securityEvents.get().elevationRefused(attempt.user == null ? null : accountOf(attempt.user), attempt.targetName,
+                attempt.proof, error.name(), error == ElevationError.PROOF_FAILED, attempt.request.getRemoteAddr());
         return ElevationResult.refused(error, status(attempt.request));
     }
 
@@ -586,6 +599,8 @@ public class ElevationService {
             // not live on.
             SudoAudit.error("sudo: SESSION_INVALIDATED the session of {} holds its elevation target {}",
                     elevation.getRealUserPath(), sessionUserPath);
+            securityEvents.get().sessionInvalidated(Account.ofPath(elevation.getRealUserPath()),
+                    Account.ofPath(sessionUserPath), "the session holds the target account");
             rememberTheEnd(elevation);
             session.invalidate();
         } else {
@@ -647,6 +662,7 @@ public class ElevationService {
         session.removeAttribute(SudoConstants.SESSION_ATTR_ELEVATION);
         SudoAudit.info("sudo: ENDED reason={} user={} target={}", reason, sessionUser.getUsername(),
                 elevation == null ? null : elevation.getTargetUserPath());
+        securityEvents.get().elevationEnded(accountOf(sessionUser), targetOf(elevation), reason, null);
         return Optional.empty();
     }
 
@@ -722,12 +738,14 @@ public class ElevationService {
             if (stored != null) {
                 // Remembered and told before the record goes: a request of the same session that
                 // read it before can write it back afterwards.
-                if (stored instanceof String) {
-                    Elevation.decode((String) stored).ifPresent(this::rememberTheEnd);
-                }
+                Optional<Elevation> dropped = stored instanceof String ? Elevation.decode((String) stored)
+                        : Optional.empty();
+                dropped.ifPresent(this::rememberTheEnd);
                 session.removeAttribute(SudoConstants.SESSION_ATTR_ELEVATION);
                 SudoAudit.info("sudo: DROPPED user={} ip={}", user == null ? null : user.getUsername(),
                         request.getRemoteAddr());
+                securityEvents.get().elevationEnded(user == null ? null : accountOf(user),
+                        targetOf(dropped.orElse(null)), "ended by the user", request.getRemoteAddr());
             }
         } catch (IllegalStateException e) {
             LOGGER.debug("The session ended before its elevation was dropped", e);
@@ -756,14 +774,15 @@ public class ElevationService {
             kept = revocation.isKept();
             if (messages == null || !messages.isClusterOn()) {
                 auditRevokedHere(kept);
-                return new RevocationReport(RevocationReach.THIS_SERVER, kept, List.of(), List.of());
+                return reported(new RevocationReport(RevocationReach.THIS_SERVER, kept, List.of(), List.of()));
             }
             expected = messages.recentNodes();
             messages.expectAcks(epoch);
             announced = messages.announceEpoch(epoch, EpochReason.REVOKE);
             if (!announced) {
                 auditRevokedHereOnly(messages.nodeId(), kept);
-                return new RevocationReport(RevocationReach.THIS_NODE_ONLY, kept, List.of(), List.copyOf(expected));
+                return reported(new RevocationReport(RevocationReach.THIS_NODE_ONLY, kept, List.of(),
+                        List.copyOf(expected)));
             }
         }
         // Outside the lock: the answers come on the threads of the cluster.
@@ -771,7 +790,24 @@ public class ElevationService {
         List<String> silent = new ArrayList<>(expected);
         silent.removeAll(acknowledged);
         auditRevokedEverywhere(messages.nodeId(), acknowledged, silent, kept);
-        return new RevocationReport(RevocationReach.EVERY_NODE, kept, acknowledged, silent);
+        return reported(new RevocationReport(RevocationReach.EVERY_NODE, kept, acknowledged, silent));
+    }
+
+    /** Posts the revocation. It is complete when the node kept it and no known node is silent. */
+    private RevocationReport reported(RevocationReport report) {
+        boolean isComplete = report.isKept() && report.getSilent().isEmpty()
+                && report.getReach() != RevocationReach.THIS_NODE_ONLY;
+        securityEvents.get().allElevationsEnded(report.getReach().name(), report.isKept(), report.getSilent().size(),
+                isComplete);
+        return report;
+    }
+
+    private static Account accountOf(JahiaUser user) {
+        return new Account(user.getUsername(), user.getLocalPath());
+    }
+
+    private static Account targetOf(Elevation elevation) {
+        return elevation == null ? null : Account.ofPath(elevation.getTargetUserPath());
     }
 
     private static final String KEPT_FIELD = " kept=false";

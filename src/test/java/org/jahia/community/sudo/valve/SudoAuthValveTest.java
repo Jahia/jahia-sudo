@@ -1,6 +1,7 @@
 package org.jahia.community.sudo.valve;
 
 import org.jahia.api.Constants;
+import org.jahia.community.sudo.audit.PostedEvents;
 import org.jahia.community.sudo.audit.AuditTrail;
 import org.jahia.community.sudo.config.SudoSettings;
 import org.jahia.community.sudo.elevation.ActiveElevation;
@@ -30,6 +31,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -139,6 +141,21 @@ public class SudoAuthValveTest {
         Elevation elevation = new Elevation("/users/alice", "/users/root", 1L, 2L, "admins", "password",
                 new Elevation.Stamp("g", 0L));
         when(elevationService.resolve(request, alice)).thenReturn(Optional.of(new ActiveElevation(elevation, root)));
+    }
+
+    @Test
+    public void postsTheRefusalOfRootWithoutThePassword() throws Exception {
+        PostedEvents posted = new PostedEvents();
+        valve.setSecurityEvents(posted.on(System::currentTimeMillis));
+        configure("rootLogin", "deny");
+        postLoginForm("root");
+
+        valve.invoke(authContext, valveContext);
+
+        assertEquals(List.of("ROOT_LOGIN_REFUSED"), posted.types());
+        assertEquals("form", posted.last().get("via"));
+        assertEquals("203.0.113.7", posted.last().get("sourceIp"));
+        assertFalse(posted.last().toString(), posted.last().toString().contains("a-password"));
     }
 
     @Test

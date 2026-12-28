@@ -2,6 +2,7 @@ package org.jahia.community.sudo.admin;
 
 import org.jahia.community.sudo.SudoConstants;
 import org.jahia.community.sudo.audit.AuditList;
+import org.jahia.community.sudo.audit.SecurityEvents;
 import org.jahia.community.sudo.audit.SudoAudit;
 import org.jahia.community.sudo.cluster.ClusterState;
 import org.jahia.community.sudo.cluster.SudoCluster;
@@ -60,6 +61,7 @@ public class SettingsAdminService {
     private final AtomicReference<MailScheduler> scheduler = new AtomicReference<>();
     private final AtomicReference<ClusterChanges> origins = new AtomicReference<>();
     private final AtomicReference<Runnable> subscription = new AtomicReference<>();
+    private final AtomicReference<SecurityEvents> securityEvents = new AtomicReference<>(new SecurityEvents());
 
     @Reference
     public void setConfigurationAdmin(ConfigurationAdmin configurationAdmin) {
@@ -70,6 +72,12 @@ public class SettingsAdminService {
     @Reference
     public void setCluster(SudoCluster sudoCluster) {
         cluster.set(sudoCluster);
+    }
+
+    /** The events for a security log; they go nowhere until OSGi gives the service. */
+    @Reference
+    public void setSecurityEvents(SecurityEvents securityEvents) {
+        this.securityEvents.set(securityEvents);
     }
 
     /** Replaces what runs the end of the wait of a change; for tests. Call it before {@link #activate}. */
@@ -194,6 +202,10 @@ public class SettingsAdminService {
         } else {
             auditChanged("sudo: SETTINGS_CHANGED via={} user={} keys={}" + removed, change, hasRemoved,
                     change.getOrigin().label(), change.getUser(), keys);
+        }
+        if (change.getOrigin() == ConfigChange.Origin.PAGE) {
+            // Only the node of the page knows the user first-hand, so each save posts one event in a cluster.
+            securityEvents.get().settingsChanged(change.getUser(), change.getKeys(), change.getRemovedKeys());
         }
         ChangeNotifier current = notifier.get();
         if (current != null && (messages == null || messages.isProcessingServer())) {
@@ -399,6 +411,7 @@ public class SettingsAdminService {
         if (!check.isAllowed()) {
             SudoAudit.warn("sudo: SETTINGS_{}_REFUSED reason=FORBIDDEN user={} ip={}", operation, user,
                     request.getRemoteAddr());
+            securityEvents.get().settingsRefused(user, operation, request.getRemoteAddr());
             throw new SettingsAccessDeniedException();
         }
         return user;

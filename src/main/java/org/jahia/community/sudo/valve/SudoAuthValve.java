@@ -1,6 +1,7 @@
 package org.jahia.community.sudo.valve;
 
 import org.jahia.community.sudo.audit.RequestPaths;
+import org.jahia.community.sudo.audit.SecurityEvents;
 import org.jahia.community.sudo.audit.SudoAudit;
 import org.jahia.community.sudo.config.SudoSettings;
 import org.jahia.community.sudo.elevation.ElevationService;
@@ -58,6 +59,7 @@ public class SudoAuthValve extends BaseAuthValve {
     private Pipeline authPipeline;
     private ElevationService elevationService;
     private JahiaUserManagerService userManager;
+    private SecurityEvents securityEvents = new SecurityEvents();
 
     @Reference(service = Pipeline.class, target = "(type=authentication)")
     public void setAuthPipeline(Pipeline authPipeline) {
@@ -72,6 +74,12 @@ public class SudoAuthValve extends BaseAuthValve {
     @Reference
     public void setUserManager(JahiaUserManagerService userManager) {
         this.userManager = userManager;
+    }
+
+    /** The events for a security log; they go nowhere until OSGi gives the service. */
+    @Reference
+    public void setSecurityEvents(SecurityEvents securityEvents) {
+        this.securityEvents = securityEvents;
     }
 
     @Activate
@@ -214,12 +222,14 @@ public class SudoAuthValve extends BaseAuthValve {
         }
     }
 
-    private static void auditRefusal(String via, HttpServletRequest request, RootLoginSettings rootLogin) {
+    private void auditRefusal(String via, HttpServletRequest request, RootLoginSettings rootLogin) {
         // "address" is what the allow-list was asked about, and "remote" what the container gives:
         // they differ behind a proxy, and "address=-" means that the module knows no address.
+        String address = rootLogin.getClientAddressSource().resolve(request);
+        String mappedPath = RequestPaths.mappedPath(request);
         SudoAudit.warn("sudo: ROOT_LOGIN_REFUSED via={} address={} remote={} method={} uri={} mapped-path={}", via,
-                rootLogin.getClientAddressSource().resolve(request), request.getRemoteAddr(),
-                request.getMethod(), request.getRequestURI(), RequestPaths.mappedPath(request));
+                address, request.getRemoteAddr(), request.getMethod(), request.getRequestURI(), mappedPath);
+        securityEvents.rootLoginRefused(via, address, request.getRemoteAddr(), request.getMethod(), mappedPath);
     }
 
     /**
