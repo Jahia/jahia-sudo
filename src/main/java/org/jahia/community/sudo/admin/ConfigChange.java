@@ -38,22 +38,32 @@ public final class ConfigChange {
         }
     }
 
+    /** Who made a change, and from where: what is not known is null. */
+    private static final class Source {
+
+        private final Origin origin;
+        private final String user;
+        private final String node;
+        private final String address;
+
+        private Source(Origin origin, String user, String node, String address) {
+            this.origin = origin;
+            this.user = user;
+            this.node = node;
+            this.address = address;
+        }
+    }
+
     private final List<KeyChange> changes;
-    private final Origin origin;
-    private final String user;
-    private final String node;
-    private final String address;
+    private final Source source;
     private final long time;
     private final boolean notifyBefore;
     private final boolean notifyAfter;
 
-    private ConfigChange(List<KeyChange> changes, Origin origin, String user, String node,
-            String address, long time, boolean notifyBefore, boolean notifyAfter) {
+    private ConfigChange(List<KeyChange> changes, Source source, long time, boolean notifyBefore,
+            boolean notifyAfter) {
         this.changes = Collections.unmodifiableList(new ArrayList<>(changes));
-        this.origin = origin;
-        this.user = user;
-        this.node = node;
-        this.address = address;
+        this.source = source;
         this.time = time;
         this.notifyBefore = notifyBefore;
         this.notifyAfter = notifyAfter;
@@ -98,8 +108,8 @@ public final class ConfigChange {
     static ConfigChange of(Map<String, String> before, Map<String, String> after, Origin origin, String user,
             String node, long time) {
         boolean hasAuthor = origin == Origin.PAGE || origin == Origin.CLUSTER;
-        return new ConfigChange(diff(before, after), origin, hasAuthor ? user : null,
-                origin == Origin.CLUSTER ? node : null, null, time,
+        Source source = new Source(origin, hasAuthor ? user : null, origin == Origin.CLUSTER ? node : null, null);
+        return new ConfigChange(diff(before, after), source, time,
                 SudoSettings.fromProperties(before).isNotifyOnConfigChange(),
                 SudoSettings.fromProperties(after).isNotifyOnConfigChange());
     }
@@ -109,12 +119,14 @@ public final class ConfigChange {
      *         node announced it after the change arrived
      */
     ConfigChange fromCluster(String author, String origin) {
-        return new ConfigChange(changes, Origin.CLUSTER, author, origin, address, time, notifyBefore, notifyAfter);
+        return new ConfigChange(changes, new Source(Origin.CLUSTER, author, origin, source.address), time, notifyBefore,
+                notifyAfter);
     }
 
     /** @return the same change, saved by a client with this address */
     ConfigChange from(String clientAddress) {
-        return new ConfigChange(changes, origin, user, node, clientAddress, time, notifyBefore, notifyAfter);
+        return new ConfigChange(changes, new Source(source.origin, source.user, source.node, clientAddress), time,
+                notifyBefore, notifyAfter);
     }
 
     public boolean isEmpty() {
@@ -140,22 +152,22 @@ public final class ConfigChange {
     }
 
     public Origin getOrigin() {
-        return origin;
+        return source.origin;
     }
 
     /** @return the real user who saved the page; null for a change of the file */
     public String getUser() {
-        return user;
+        return source.user;
     }
 
     /** @return the node of the cluster where the page saved the change; null when it is not a change of the cluster */
     public String getNode() {
-        return node;
+        return source.node;
     }
 
     /** @return the address of the client that saved the page of this node; null for another change */
     public String getAddress() {
-        return address;
+        return source.address;
     }
 
     public long getTime() {
