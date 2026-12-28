@@ -42,16 +42,18 @@ public final class ConfigChange {
     private final Origin origin;
     private final String user;
     private final String node;
+    private final String address;
     private final long time;
     private final boolean notifyBefore;
     private final boolean notifyAfter;
 
-    private ConfigChange(List<KeyChange> changes, Origin origin, String user, String node, long time,
-            boolean notifyBefore, boolean notifyAfter) {
+    private ConfigChange(List<KeyChange> changes, Origin origin, String user, String node,
+            String address, long time, boolean notifyBefore, boolean notifyAfter) {
         this.changes = Collections.unmodifiableList(new ArrayList<>(changes));
         this.origin = origin;
         this.user = user;
         this.node = node;
+        this.address = address;
         this.time = time;
         this.notifyBefore = notifyBefore;
         this.notifyAfter = notifyAfter;
@@ -97,7 +99,7 @@ public final class ConfigChange {
             String node, long time) {
         boolean hasAuthor = origin == Origin.PAGE || origin == Origin.CLUSTER;
         return new ConfigChange(diff(before, after), origin, hasAuthor ? user : null,
-                origin == Origin.CLUSTER ? node : null, time,
+                origin == Origin.CLUSTER ? node : null, null, time,
                 SudoSettings.fromProperties(before).isNotifyOnConfigChange(),
                 SudoSettings.fromProperties(after).isNotifyOnConfigChange());
     }
@@ -107,7 +109,12 @@ public final class ConfigChange {
      *         node announced it after the change arrived
      */
     ConfigChange fromCluster(String author, String origin) {
-        return new ConfigChange(changes, Origin.CLUSTER, author, origin, time, notifyBefore, notifyAfter);
+        return new ConfigChange(changes, Origin.CLUSTER, author, origin, address, time, notifyBefore, notifyAfter);
+    }
+
+    /** @return the same change, saved by a client with this address */
+    ConfigChange from(String clientAddress) {
+        return new ConfigChange(changes, origin, user, node, clientAddress, time, notifyBefore, notifyAfter);
     }
 
     public boolean isEmpty() {
@@ -144,6 +151,11 @@ public final class ConfigChange {
     /** @return the node of the cluster where the page saved the change; null when it is not a change of the cluster */
     public String getNode() {
         return node;
+    }
+
+    /** @return the address of the client that saved the page of this node; null for another change */
+    public String getAddress() {
+        return address;
     }
 
     public long getTime() {

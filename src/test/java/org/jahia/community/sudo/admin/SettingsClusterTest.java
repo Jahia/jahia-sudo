@@ -163,6 +163,7 @@ public class SettingsClusterTest {
 
         assertEquals(java.util.List.of("SUDO_SETTINGS_CHANGED"), posted.types());
         assertEquals("jane", posted.last().get("actor"));
+        assertEquals("192.0.2.10", posted.last().get("sourceIp"));
         assertEquals("elevation.durationSeconds", posted.last().get("changedSettings"));
     }
 

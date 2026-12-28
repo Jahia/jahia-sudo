@@ -1287,7 +1287,7 @@ The topic of an event is `org/jahia/community/security/audit/` and the event typ
 | `SUDO_ELEVATION_ENDED` | `success` | An elevation ends. The `reason` tells why: the user ended it, it expired, or it was revoked, for example. |
 | `SUDO_ELEVATIONS_REVOKED` | `success` or `failure` | An operator runs `sudo:revoke-all`. The event has the fields `reach`, `kept` and `silentNodes`. The outcome is `failure` when a node could still honour an elevation. |
 | `SUDO_SESSION_INVALIDATED` | `success` | The module ends an HTTP session that holds the target account of its own elevation. |
-| `SUDO_SETTINGS_CHANGED` | `success` | A user saves the settings page. The fields `changedSettings` and `removedSettings` give the names of the keys, never their values. |
+| `SUDO_SETTINGS_CHANGED` | `success` | A user saves the settings page. The fields `changedSettings` and `removedSettings` give the names of the keys, never their values. A key that is not set any more is in both fields. |
 | `SUDO_SETTINGS_REFUSED` | `denied` | A user with no permission `adminSudo` asks for the settings. The field `operation` is `READ` or `SAVE`. |
 | `ROOT_LOGIN_REFUSED` | `denied` | The module refuses the direct login of root. The event has the fields `via`, `method`, `path` and `remoteAddress`. |
 

@@ -205,7 +205,8 @@ public class SettingsAdminService {
         }
         if (change.getOrigin() == ConfigChange.Origin.PAGE) {
             // Only the node of the page knows the user first-hand, so each save posts one event in a cluster.
-            securityEvents.get().settingsChanged(change.getUser(), change.getKeys(), change.getRemovedKeys());
+            securityEvents.get().settingsChanged(change.getUser(), change.getAddress(), change.getKeys(),
+                    change.getRemovedKeys());
         }
         ChangeNotifier current = notifier.get();
         if (current != null && (messages == null || messages.isProcessingServer())) {
@@ -327,7 +328,7 @@ public class SettingsAdminService {
             if (written.equals(revision)) {
                 return SaveOutcome.unchanged(revision);
             }
-            announceSave(written, user);
+            announceSave(written, user, ip);
             try {
                 requireStore().write(merged);
             } catch (IOException | RuntimeException e) {
@@ -344,12 +345,12 @@ public class SettingsAdminService {
     }
 
     /** Tells this node, and the other nodes of a cluster, who saves the revision. */
-    private void announceSave(String revision, String user) {
+    private void announceSave(String revision, String user, String address) {
         ClusterChanges changes = origins.get();
         if (changes == null) {
-            tracker.expect(revision, user);
+            tracker.expect(revision, user, address);
         } else {
-            changes.announceSave(revision, user);
+            changes.announceSave(revision, user, address);
         }
     }
 

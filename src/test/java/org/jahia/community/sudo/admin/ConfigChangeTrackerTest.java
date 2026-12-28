@@ -67,7 +67,7 @@ public class ConfigChangeTrackerTest {
     @Test
     public void aChangeThatThePageAnnouncedComesFromThePageAndItsUser() {
         Map<String, String> saved = of("enabled", "false", "elevation.durationSeconds", "900");
-        tracker.expect(ConfigProperties.revision(saved), "alice");
+        tracker.expect(ConfigProperties.revision(saved), "alice", "192.0.2.10");
 
         ConfigChange change = tracker.update(saved);
 
@@ -77,7 +77,7 @@ public class ConfigChangeTrackerTest {
 
     @Test
     public void anyOtherChangeComesFromTheFileWithNoAuthor() {
-        tracker.expect(ConfigProperties.revision(of("enabled", "false")), "alice");
+        tracker.expect(ConfigProperties.revision(of("enabled", "false")), "alice", "192.0.2.10");
 
         ConfigChange change = tracker.update(of("enabled", "true", "elevation.durationSeconds", "300"));
 
@@ -88,7 +88,7 @@ public class ConfigChangeTrackerTest {
     @Test
     public void anAnnouncementCountsOnce() {
         Map<String, String> saved = of("enabled", "false");
-        tracker.expect(ConfigProperties.revision(saved), "alice");
+        tracker.expect(ConfigProperties.revision(saved), "alice", "192.0.2.10");
         tracker.update(saved);
         tracker.update(of("enabled", "true"));
 
@@ -101,8 +101,8 @@ public class ConfigChangeTrackerTest {
     public void twoSavesThatWaitAtTheSameTimeKeepTheirOwnUsers() {
         Map<String, String> first = of("enabled", "false");
         Map<String, String> second = of("enabled", "false", "elevation.maxAttempts", "5");
-        tracker.expect(ConfigProperties.revision(first), "alice");
-        tracker.expect(ConfigProperties.revision(second), "bob");
+        tracker.expect(ConfigProperties.revision(first), "alice", "192.0.2.10");
+        tracker.expect(ConfigProperties.revision(second), "bob", "192.0.2.10");
 
         ConfigChange firstChange = tracker.update(first);
         ConfigChange secondChange = tracker.update(second);
@@ -115,7 +115,7 @@ public class ConfigChangeTrackerTest {
     @Test
     public void anAnnouncementThatIsTooOldCountsNoMore() {
         Map<String, String> saved = of("enabled", "false");
-        tracker.expect(ConfigProperties.revision(saved), "alice");
+        tracker.expect(ConfigProperties.revision(saved), "alice", "192.0.2.10");
         now.addAndGet(ConfigChangeTracker.PENDING_PATIENCE_MILLIS + 1);
 
         assertEquals(ConfigChange.Origin.FILE, tracker.update(saved).getOrigin());
@@ -125,7 +125,7 @@ public class ConfigChangeTrackerTest {
     public void aForgottenAnnouncementCountsNoMore() {
         Map<String, String> saved = of("enabled", "false");
         String revision = ConfigProperties.revision(saved);
-        tracker.expect(revision, "alice");
+        tracker.expect(revision, "alice", "192.0.2.10");
         tracker.forget(revision);
 
         assertEquals(ConfigChange.Origin.FILE, tracker.update(saved).getOrigin());
@@ -173,7 +173,7 @@ public class ConfigChangeTrackerTest {
         fresh.start(of());
         fresh.startedWithoutConfiguration();
         Map<String, String> saved = of("enabled", "true", "elevation.durationSeconds", "600");
-        fresh.expect(ConfigProperties.revision(saved), "alice");
+        fresh.expect(ConfigProperties.revision(saved), "alice", "192.0.2.10");
 
         ConfigChange save = fresh.update(saved);
         ConfigChange next = fresh.update(of("enabled", "true", "elevation.durationSeconds", "300"));
@@ -188,7 +188,7 @@ public class ConfigChangeTrackerTest {
     @Test
     public void aSaveOfThisNodeHasNoNode() {
         Map<String, String> saved = of("enabled", "false", "elevation.durationSeconds", "900");
-        tracker.expect(ConfigProperties.revision(saved), "jane");
+        tracker.expect(ConfigProperties.revision(saved), "jane", "192.0.2.10");
 
         ConfigChange change = tracker.update(saved);
 

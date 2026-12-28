@@ -185,9 +185,10 @@ public class SecurityEvents {
     }
 
     /** A user saves the settings on the settings page. The event names the keys, never their values. */
-    public void settingsChanged(String user, Collection<String> keys, Collection<String> removedKeys) {
+    public void settingsChanged(String user, String address, Collection<String> keys, Collection<String> removedKeys) {
         Map<String, Object> properties = new HashMap<>();
         put(properties, ACTOR, user);
+        put(properties, SOURCE_IP, address);
         put(properties, "changedSettings", String.join(", ", keys));
         put(properties, "removedSettings", String.join(", ", removedKeys));
         send("SUDO_SETTINGS_CHANGED", SUCCESS, properties);

@@ -64,16 +64,21 @@ final class ConfigChangeTracker {
                 : ConfigChange.Origin.FILE;
         awaitsFirstFile = awaitsFirstFile && !holdsKeys;
         ConfigChange change = save == null ? ConfigChange.of(current, properties, fileOrigin, null, now)
-                : ConfigChange.of(current, properties, save.origin(), save.user, save.node, now);
+                : ConfigChange.of(current, properties, save.origin(), save.user, save.node, now)
+                        .from(save.address);
         current = Collections.unmodifiableMap(new TreeMap<>(properties));
         currentRevision = revision;
         notifyAll();
         return change;
     }
 
-    /** Announces the revision that a save of the page writes, and who saves it. */
-    synchronized void expect(String revision, String user) {
-        expect(revision, user, null);
+    /**
+     * Announces the revision that a save of the page writes, and who saves it.
+     *
+     * @param address the address of the client that saves
+     */
+    synchronized void expect(String revision, String user, String address) {
+        expect(revision, user, null, address);
     }
 
     /**
@@ -82,12 +87,12 @@ final class ConfigChangeTracker {
      * @param node the node of the cluster where the user saves
      */
     synchronized void expectFromCluster(String revision, String user, String node) {
-        expect(revision, user, node);
+        expect(revision, user, node, null);
     }
 
-    private void expect(String revision, String user, String node) {
+    private void expect(String revision, String user, String node, String address) {
         pending.remove(revision);
-        pending.put(revision, new Pending(user, node, clock.getAsLong() + PENDING_PATIENCE_MILLIS));
+        pending.put(revision, new Pending(user, node, address, clock.getAsLong() + PENDING_PATIENCE_MILLIS));
         while (pending.size() > MAX_PENDING) {
             pending.remove(pending.keySet().iterator().next());
         }
@@ -120,11 +125,14 @@ final class ConfigChangeTracker {
         private final String user;
         /** The node of the cluster where the page saved; null for this node. */
         private final String node;
+        /** The address of the client that saved; null for a save on another node. */
+        private final String address;
         private final long deadline;
 
-        private Pending(String user, String node, long deadline) {
+        private Pending(String user, String node, String address, long deadline) {
             this.user = user;
             this.node = node;
+            this.address = address;
             this.deadline = deadline;
         }
 
